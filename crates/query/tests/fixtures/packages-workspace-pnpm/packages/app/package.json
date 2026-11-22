@@ -1,0 +1,10 @@
+{
+  "name": "app",
+  "dependencies": {
+    "@fixture/shared": "workspace:*",
+    "mod": "^2.0.0"
+  },
+  "optionalDependencies": {
+    "mod-optional": "~1.0.0"
+  }
+}

@@ -1,0 +1,34 @@
+[
+  {
+    "name": "label",
+    "type": "string",
+    "optional": true,
+    "default": "'Save'",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 3
+      },
+      "end": {
+        "line": 4,
+        "column": 17
+      }
+    }
+  },
+  {
+    "name": "disabled",
+    "type": "boolean",
+    "optional": false,
+    "default": null,
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 3
+      },
+      "end": {
+        "line": 5,
+        "column": 20
+      }
+    }
+  }
+]

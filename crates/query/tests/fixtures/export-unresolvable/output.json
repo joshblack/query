@@ -1,0 +1,6 @@
+{
+  "error": [
+    "Cannot resolve \"./does-not-exist\"",
+    "input.ts"
+  ]
+}

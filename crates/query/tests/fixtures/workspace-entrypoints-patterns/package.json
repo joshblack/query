@@ -1,0 +1,15 @@
+{
+  "name": "t",
+  "exports": {
+    "./feature/*": "./src/features/*.ts",
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs",
+      "default": "./src/index.cjs"
+    },
+    "./runtime": {
+      "import": "./src/index.mjs",
+      "types": "./src/index.d.ts"
+    }
+  }
+}

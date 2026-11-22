@@ -1,0 +1,9 @@
+{
+  "name": "fixture-package",
+  "exports": {
+    "./feature": {
+      "import": "./feature.mts",
+      "default": "./fallback.cjs"
+    }
+  }
+}

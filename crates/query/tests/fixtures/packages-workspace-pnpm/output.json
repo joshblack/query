@@ -1,0 +1,10 @@
+[
+  {
+    "name": "mod",
+    "version": "2.3.0"
+  },
+  {
+    "name": "mod-optional",
+    "version": "~1.0.0"
+  }
+]

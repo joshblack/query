@@ -1,0 +1,11 @@
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "mod": "^1.0.0",
+    "mod-shared": "^3.0.0"
+  }
+}

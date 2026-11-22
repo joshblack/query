@@ -1,0 +1,14 @@
+[
+  {
+    "kind": "module",
+    "id": "@input.tsx"
+  },
+  {
+    "kind": "module",
+    "id": "@values.ts"
+  },
+  {
+    "kind": "component",
+    "id": "@input.tsx#T1"
+  }
+]

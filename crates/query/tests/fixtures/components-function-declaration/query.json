@@ -1,0 +1,6 @@
+{
+  "query": "list_components",
+  "args": {
+    "module": "@input.tsx"
+  }
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "id": "@src/forward.ts",
+    "degree": 1
+  },
+  {
+    "id": "@types.ts",
+    "degree": 1
+  },
+  {
+    "id": "@src/leaf.ts",
+    "degree": 2
+  }
+]

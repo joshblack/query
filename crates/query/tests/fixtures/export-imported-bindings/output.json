@@ -1,0 +1,58 @@
+[
+  {
+    "binding": "Inline",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 10
+      },
+      "end": {
+        "line": 5,
+        "column": 26
+      }
+    }
+  },
+  {
+    "binding": "Missing",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 15
+      },
+      "end": {
+        "line": 4,
+        "column": 27
+      }
+    }
+  },
+  {
+    "binding": "Public",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 10
+      },
+      "end": {
+        "line": 3,
+        "column": 25
+      }
+    }
+  },
+  {
+    "binding": "ns",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 27
+      },
+      "end": {
+        "line": 3,
+        "column": 29
+      }
+    }
+  }
+]

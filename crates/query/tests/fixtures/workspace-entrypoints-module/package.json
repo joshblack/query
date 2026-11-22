@@ -1,0 +1,5 @@
+{
+  "name": "t",
+  "main": "./index.cjs",
+  "module": "./index.mjs"
+}

@@ -1,0 +1,8 @@
+{
+  "query": "list_package_entrypoint_exports",
+  "args": {
+    "package": "@fixture/ui",
+    "version": "1.2.0",
+    "subpath": "./feature"
+  }
+}

@@ -1,0 +1,36 @@
+lockfileVersion: '9.0'
+
+importers:
+  .:
+    dependencies:
+      mod:
+        specifier: ^1.0.0
+        version: 1.2.0
+      mod-root:
+        specifier: ^1.0.0
+        version: 1.1.0
+  packages/app:
+    dependencies:
+      '@fixture/shared':
+        specifier: workspace:*
+        version: link:../shared
+      mod:
+        specifier: ^2.0.0
+        version: 2.3.0
+  packages/shared: {}
+
+packages:
+  mod@1.2.0:
+    resolution:
+      tarball: https://registry.npmjs.org/mod/-/mod-1.2.0.tgz
+  mod@2.3.0:
+    resolution:
+      tarball: https://registry.npmjs.org/mod/-/mod-2.3.0.tgz
+  mod-root@1.1.0:
+    resolution:
+      tarball: https://registry.npmjs.org/mod-root/-/mod-root-1.1.0.tgz
+
+snapshots:
+  mod@1.2.0: {}
+  mod@2.3.0: {}
+  mod-root@1.1.0: {}

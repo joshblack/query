@@ -1,0 +1,10 @@
+{
+  "overrides": [
+    {
+      "files": ["crates/query/tests/fixtures/**/*.json"],
+      "options": {
+        "printWidth": 1
+      }
+    }
+  ]
+}

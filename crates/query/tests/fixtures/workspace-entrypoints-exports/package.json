@@ -1,0 +1,8 @@
+{
+  "name": "t",
+  "main": "./legacy.cjs",
+  "exports": {
+    "./feature": "./src/feature.ts",
+    ".": "./src/index.ts"
+  }
+}

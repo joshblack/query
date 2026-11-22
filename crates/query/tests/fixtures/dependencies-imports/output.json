@@ -1,0 +1,18 @@
+[
+  {
+    "id": "@setup.ts",
+    "degree": 1
+  },
+  {
+    "id": "@types.ts",
+    "degree": 1
+  },
+  {
+    "id": "@values.ts",
+    "degree": 1
+  },
+  {
+    "id": "@leaf.ts",
+    "degree": 2
+  }
+]

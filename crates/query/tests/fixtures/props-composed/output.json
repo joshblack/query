@@ -1,0 +1,50 @@
+[
+  {
+    "name": "label",
+    "type": "string",
+    "optional": false,
+    "default": null,
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 3
+      },
+      "end": {
+        "line": 2,
+        "column": 16
+      }
+    }
+  },
+  {
+    "name": "disabled",
+    "type": "boolean",
+    "optional": true,
+    "default": null,
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 3
+      },
+      "end": {
+        "line": 4,
+        "column": 21
+      }
+    }
+  },
+  {
+    "name": "count",
+    "type": "number",
+    "optional": false,
+    "default": null,
+    "span": {
+      "start": {
+        "line": 8,
+        "column": 3
+      },
+      "end": {
+        "line": 8,
+        "column": 16
+      }
+    }
+  }
+]

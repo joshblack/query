@@ -1,0 +1,8 @@
+{
+  "query": "list_dependencies",
+  "args": {
+    "module": "@input.ts",
+    "offset": 1,
+    "limit": 1
+  }
+}

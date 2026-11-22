@@ -1,0 +1,6 @@
+{
+  "error": [
+    "./unavailable",
+    "./dist/not-built.js"
+  ]
+}

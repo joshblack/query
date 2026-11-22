@@ -1,0 +1,18 @@
+[
+  {
+    "name": "mod",
+    "version": "1.2.0"
+  },
+  {
+    "name": "mod",
+    "version": "2.3.0"
+  },
+  {
+    "name": "mod-shared",
+    "version": "3.1.0"
+  },
+  {
+    "name": "mod-test",
+    "version": "4.0.1"
+  }
+]

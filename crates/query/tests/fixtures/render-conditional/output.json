@@ -1,0 +1,24 @@
+[
+  {
+    "kind": "element",
+    "tag": "Menu.Item",
+    "attributes": [],
+    "children": [
+      {
+        "kind": "expression",
+        "value": "title && <strong>{title}</strong>"
+      }
+    ]
+  },
+  {
+    "kind": "element",
+    "tag": "span",
+    "attributes": [],
+    "children": [
+      {
+        "kind": "expression",
+        "value": "title"
+      }
+    ]
+  }
+]

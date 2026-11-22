@@ -1,0 +1,28 @@
+[
+  {
+    "binding": "T1",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 7
+      },
+      "end": {
+        "line": 3,
+        "column": 20
+      }
+    }
+  },
+  {
+    "binding": "T2",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 7
+      },
+      "end": {
+        "line": 4,
+        "column": 25
+      }
+    }
+  }
+]

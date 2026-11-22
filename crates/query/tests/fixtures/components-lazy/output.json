@@ -1,0 +1,15 @@
+[
+  {
+    "binding": "T",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 14
+      },
+      "end": {
+        "line": 3,
+        "column": 50
+      }
+    }
+  }
+]

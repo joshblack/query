@@ -1,0 +1,6 @@
+{
+  "query": "list_dependencies",
+  "args": {
+    "module": "@input.ts"
+  }
+}

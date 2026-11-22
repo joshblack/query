@@ -1,0 +1,14 @@
+[
+  {
+    "id": "@z.tsx#Z",
+    "binding": "Z",
+    "moduleId": "@z.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@leaf.tsx#Leaf",
+    "binding": "Leaf",
+    "moduleId": "@leaf.tsx",
+    "degree": 2
+  }
+]

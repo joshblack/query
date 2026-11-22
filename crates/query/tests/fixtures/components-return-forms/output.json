@@ -1,0 +1,67 @@
+[
+  {
+    "binding": "T1",
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 14
+      },
+      "end": {
+        "line": 5,
+        "column": 37
+      }
+    }
+  },
+  {
+    "binding": "T2",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 14
+      },
+      "end": {
+        "line": 4,
+        "column": 40
+      }
+    }
+  },
+  {
+    "binding": "T3",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 14
+      },
+      "end": {
+        "line": 3,
+        "column": 59
+      }
+    }
+  },
+  {
+    "binding": "T4",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 14
+      },
+      "end": {
+        "line": 2,
+        "column": 49
+      }
+    }
+  },
+  {
+    "binding": "T5",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 16
+      },
+      "end": {
+        "line": 1,
+        "column": 48
+      }
+    }
+  }
+]

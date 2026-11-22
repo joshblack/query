@@ -1,0 +1,7 @@
+{
+  "query": "list_dependencies",
+  "args": {
+    "module": "@input.ts",
+    "maxDepth": 1
+  }
+}

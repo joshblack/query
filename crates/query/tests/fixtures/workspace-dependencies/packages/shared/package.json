@@ -1,0 +1,7 @@
+{
+  "name": "@fixture/shared",
+  "version": "1.0.0",
+  "dependencies": {
+    "mod-transitive": "^1.0.0"
+  }
+}

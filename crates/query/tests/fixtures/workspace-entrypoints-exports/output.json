@@ -1,0 +1,12 @@
+[
+  {
+    "id": "@.#.",
+    "subpath": ".",
+    "moduleId": "@src/index.ts"
+  },
+  {
+    "id": "@.#./feature",
+    "subpath": "./feature",
+    "moduleId": "@src/feature.ts"
+  }
+]

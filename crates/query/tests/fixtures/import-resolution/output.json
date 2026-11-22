@@ -1,0 +1,66 @@
+[
+  {
+    "specifier": "@src/z",
+    "source": "@src/z.ts",
+    "imported": "z",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 1
+      },
+      "end": {
+        "line": 1,
+        "column": 27
+      }
+    }
+  },
+  {
+    "specifier": "./a.js",
+    "source": "@a.ts",
+    "imported": "a",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 1
+      },
+      "end": {
+        "line": 2,
+        "column": 27
+      }
+    }
+  },
+  {
+    "specifier": "./dir",
+    "source": "@dir/index.ts",
+    "imported": "index",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 1
+      },
+      "end": {
+        "line": 3,
+        "column": 30
+      }
+    }
+  },
+  {
+    "specifier": "fixture-package/feature",
+    "source": "@feature.mts",
+    "imported": "pkg",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 1
+      },
+      "end": {
+        "line": 4,
+        "column": 46
+      }
+    }
+  }
+]

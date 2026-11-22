@@ -1,0 +1,50 @@
+[
+  {
+    "specifier": "./z.js",
+    "source": "@z.js",
+    "imported": "z",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 1
+      },
+      "end": {
+        "line": 1,
+        "column": 27
+      }
+    }
+  },
+  {
+    "specifier": "./missing",
+    "source": null,
+    "imported": "a",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 1
+      },
+      "end": {
+        "line": 2,
+        "column": 30
+      }
+    }
+  },
+  {
+    "specifier": "./b",
+    "source": "@b.ts",
+    "imported": "b",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 1
+      },
+      "end": {
+        "line": 3,
+        "column": 24
+      }
+    }
+  }
+]

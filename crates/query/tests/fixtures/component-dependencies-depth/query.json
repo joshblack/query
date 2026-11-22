@@ -1,0 +1,7 @@
+{
+  "query": "list_component_dependencies",
+  "args": {
+    "component": "@input.tsx#T1",
+    "maxDepth": 1
+  }
+}

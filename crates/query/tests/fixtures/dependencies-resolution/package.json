@@ -1,0 +1,6 @@
+{
+  "name": "fixture-graph",
+  "exports": {
+    "./types": "./types.ts"
+  }
+}

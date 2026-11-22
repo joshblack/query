@@ -1,0 +1,10 @@
+[
+  {
+    "id": "@forward.ts",
+    "degree": 1
+  },
+  {
+    "id": "@values.ts",
+    "degree": 1
+  }
+]

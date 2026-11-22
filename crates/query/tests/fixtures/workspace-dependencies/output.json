@@ -1,0 +1,32 @@
+[
+  {
+    "name": "@fixture/shared",
+    "kind": "dependencies",
+    "specifier": "workspace:*",
+    "workspaceId": "@packages/shared"
+  },
+  {
+    "name": "mod",
+    "kind": "dependencies",
+    "specifier": "^1.0.0",
+    "workspaceId": null
+  },
+  {
+    "name": "mod",
+    "kind": "peerDependencies",
+    "specifier": ">=1.0.0",
+    "workspaceId": null
+  },
+  {
+    "name": "mod-optional",
+    "kind": "optionalDependencies",
+    "specifier": "~1.0.0",
+    "workspaceId": null
+  },
+  {
+    "name": "mod-test",
+    "kind": "devDependencies",
+    "specifier": "^2.0.0",
+    "workspaceId": null
+  }
+]

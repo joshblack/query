@@ -1,0 +1,6 @@
+{
+  "query": "list_imports",
+  "args": {
+    "module": "@input.ts"
+  }
+}
