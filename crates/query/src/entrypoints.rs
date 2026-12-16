@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Export, Project, exports,
+    Export, ListPage, Pagination, Project, exports,
     id::{EntrypointId, ModuleId, WorkspaceId},
     project::{Manifest, is_module, normalize},
 };
@@ -22,7 +22,8 @@ impl Project {
     pub fn list_workspace_entrypoints(
         &self,
         workspace: &WorkspaceId,
-    ) -> Result<Vec<WorkspaceEntrypoint>> {
+        pagination: Pagination,
+    ) -> Result<ListPage<WorkspaceEntrypoint>> {
         let (directory, manifest) = self.workspace(workspace)?;
         let targets = Targets::from_manifest(manifest);
         let mut rows = Vec::new();
@@ -42,13 +43,14 @@ impl Project {
                 subpath,
             });
         }
-        Ok(rows)
+        Ok(pagination.collect(rows.into_iter()))
     }
 
     pub fn list_workspace_entrypoint_exports(
         &self,
         entrypoint: &EntrypointId,
-    ) -> Result<Vec<Export>> {
+        pagination: Pagination,
+    ) -> Result<ListPage<Export>> {
         let (directory, manifest) = self.workspace(&entrypoint.workspace())?;
         let targets = Targets::from_manifest(manifest);
         let explicit = targets
@@ -69,7 +71,7 @@ impl Project {
             bail!("unknown workspace entrypoint {entrypoint}");
         };
         let module = self.entrypoint_module(directory, &subpath, &target)?;
-        exports::list(self, &module)
+        exports::list(self, &module, pagination)
     }
 
     /// Concrete public subpaths. Wildcards expand to matching module files.

@@ -1,14 +1,20 @@
+mod components;
 mod entrypoints;
 mod exports;
 mod id;
 mod imports;
+mod pagination;
 mod project;
+mod render;
 mod resolution;
 mod syntax;
 
+pub use components::{Component, ProjectComponent, ProjectComponents};
 pub use entrypoints::WorkspaceEntrypoint;
 pub use exports::{Export, ExportKind};
 pub use id::{EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
+pub use pagination::{ListPage, Pagination};
 pub use project::{Package, Project, Workspace, WorkspaceDependency, WorkspaceModule};
+pub use render::{RenderAttribute, RenderAttributeValue, RenderNode};
 pub use syntax::{Position, Span};

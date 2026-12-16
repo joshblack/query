@@ -25,6 +25,12 @@ A module's workspace is its nearest workspace, or none. The fixture runner
 translates placeholders into IDs before it runs a query and compares the
 result.
 
+List fixtures can use `args.offset` and `args.limit` to select rows after
+the query applies its sort order. The default is offset `0` with no limit.
+Fixture outputs contain only the selected rows. The CLI wraps list rows
+with `totalRows`, `page`, and `pageSize`, and accepts one-based `--page`
+and `--per-page` (10 rows by default when paging).
+
 ```json
 {
   "query": "list_imports",
@@ -82,6 +88,12 @@ components are omitted. Results are sorted by binding. The query recognizes
 `memo`, `forwardRef`, and `lazy` imported from `react`, including aliases. It
 does not open `lazy` targets or use return type annotations. Anonymous default
 components use the binding `default`.
+
+`list_project_components` takes empty `args` and applies the same rules to
+each source module in the project, including workspaces. It skips ignored
+files and `node_modules`. Rows add a `moduleId` and a literal project-relative
+`path`, and sort by path, then binding. Modules with syntax errors are
+omitted and reported as diagnostics.
 
 Components, imports, and exports include a `span` with `start` and `end`.
 Lines and UTF-16 columns are one-based; the end is exclusive. Component
@@ -188,8 +200,9 @@ must point to a fixture file. Workspace selectors must point to a fixture
 manifest, and entrypoint selectors must name a public subpath.
 `project_workspace_fixtures` and `module_import_export_fixtures` compare
 results for project and workspace queries and for module imports and exports,
-respectively.
+respectively. `component_render_fixtures` compares component lists and
+render trees.
 
 ```sh
-cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures) | test(module_import_export_fixtures)'
+cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures) | test(module_import_export_fixtures) | test(component_render_fixtures)'
 ```

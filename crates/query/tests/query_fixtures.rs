@@ -1,6 +1,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
+use query::Pagination;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -16,6 +17,7 @@ enum Request {
     ListDependencies(ModuleArgs),
     ListExports(ModuleArgs),
     ListImports(ModuleArgs),
+    ListProjectComponents(ProjectArgs),
     ListComponentDependencies(ComponentArgs),
     Props(ComponentArgs),
     Render(ComponentArgs),
@@ -34,7 +36,10 @@ enum Request {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ProjectArgs {}
+struct ProjectArgs {
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,10 +47,8 @@ struct ModuleArgs {
     module: String,
     #[serde(rename = "maxDepth")]
     _max_depth: Option<usize>,
-    #[serde(rename = "offset")]
-    _offset: Option<usize>,
-    #[serde(rename = "limit")]
-    _limit: Option<usize>,
+    offset: Option<usize>,
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -64,12 +67,16 @@ struct ComponentArgs {
 #[serde(deny_unknown_fields)]
 struct WorkspaceArgs {
     workspace: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EntrypointArgs {
     entrypoint: String,
+    offset: Option<usize>,
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -99,7 +106,9 @@ struct PackageImportArgs {
 impl Request {
     fn validate(self, case: &Path) -> Result<()> {
         match self {
-            Self::ListWorkspaces(_) | Self::ListPackages(_) => Ok(()),
+            Self::ListWorkspaces(_) | Self::ListPackages(_) | Self::ListProjectComponents(_) => {
+                Ok(())
+            }
             Self::ListComponents(args)
             | Self::ListDependencies(args)
             | Self::ListExports(args)
@@ -267,6 +276,16 @@ fn project_workspace_fixtures() -> Result<()> {
 }
 
 #[test]
+fn component_render_fixtures() -> Result<()> {
+    assert_fixtures("component or render", |request| {
+        matches!(
+            request,
+            Request::ListComponents(_) | Request::ListProjectComponents(_) | Request::Render(_)
+        )
+    })
+}
+
+#[test]
 fn module_import_export_fixtures() -> Result<()> {
     assert_fixtures("module import or export", |request| {
         matches!(request, Request::ListImports(_) | Request::ListExports(_))
@@ -313,50 +332,129 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
         ids.translate(&mut output, field);
         Ok(output)
     };
+    let pagination =
+        |offset: Option<usize>, limit| Pagination::new(offset.unwrap_or_default(), limit);
     Ok(match request {
+        Request::ListComponents(args) => (
+            serde_json::to_value(
+                project
+                    .list_components(
+                        &ids.module(&args.module)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
+            )?,
+            expected("component")?,
+        ),
+        Request::ListProjectComponents(args) => (
+            serde_json::to_value(
+                project
+                    .list_project_components(pagination(args.offset, args.limit))?
+                    .page
+                    .rows,
+            )?,
+            expected("component")?,
+        ),
+        Request::Render(args) => {
+            let (module, binding) = args
+                .component
+                .rsplit_once('#')
+                .context("missing component binding")?;
+            (
+                serde_json::to_value(project.render(&ids.module(module)?, binding)?)?,
+                expected("render")?,
+            )
+        }
         Request::ListImports(args) => (
-            serde_json::to_value(project.list_imports(&ids.module(&args.module)?)?)?,
+            serde_json::to_value(
+                project
+                    .list_imports(
+                        &ids.module(&args.module)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
+            )?,
             expected("import")?,
         ),
         Request::ListExports(args) => (
-            serde_json::to_value(project.list_exports(&ids.module(&args.module)?)?)?,
+            serde_json::to_value(
+                project
+                    .list_exports(
+                        &ids.module(&args.module)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
+            )?,
             expected("export")?,
         ),
-        Request::ListWorkspaces(_) => (
-            serde_json::to_value(project.list_workspaces()?)?,
+        Request::ListWorkspaces(args) => (
+            serde_json::to_value(
+                project
+                    .list_workspaces(pagination(args.offset, args.limit))?
+                    .rows,
+            )?,
             expected("workspace")?,
         ),
-        Request::ListPackages(_) => (
-            serde_json::to_value(project.list_packages()?)?,
+        Request::ListPackages(args) => (
+            serde_json::to_value(
+                project
+                    .list_packages(pagination(args.offset, args.limit))?
+                    .rows,
+            )?,
             expected("workspace")?,
         ),
         Request::ListWorkspaceDependencies(args) => (
             serde_json::to_value(
-                project.list_workspace_dependencies(&ids.workspace(&args.workspace)?)?,
+                project
+                    .list_workspace_dependencies(
+                        &ids.workspace(&args.workspace)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
             )?,
             expected("workspace")?,
         ),
         Request::ListWorkspaceEntrypoints(args) => (
             serde_json::to_value(
-                project.list_workspace_entrypoints(&ids.workspace(&args.workspace)?)?,
+                project
+                    .list_workspace_entrypoints(
+                        &ids.workspace(&args.workspace)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
             )?,
             expected("entrypoint")?,
         ),
         Request::ListWorkspaceModules(args) => (
             serde_json::to_value(
-                project.list_workspace_modules(&ids.workspace(&args.workspace)?)?,
+                project
+                    .list_workspace_modules(
+                        &ids.workspace(&args.workspace)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
             )?,
             expected("module")?,
         ),
         Request::ListWorkspacePackages(args) => (
             serde_json::to_value(
-                project.list_workspace_packages(&ids.workspace(&args.workspace)?)?,
+                project
+                    .list_workspace_packages(
+                        &ids.workspace(&args.workspace)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
             )?,
             expected("workspace")?,
         ),
         Request::ListWorkspaceEntrypointExports(args) => (
             serde_json::to_value(
-                project.list_workspace_entrypoint_exports(&ids.entrypoint(&args.entrypoint)?)?,
+                project
+                    .list_workspace_entrypoint_exports(
+                        &ids.entrypoint(&args.entrypoint)?,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
             )?,
             expected("workspace")?,
         ),
@@ -374,7 +472,8 @@ impl Placeholders {
     fn new(project: &query::Project) -> Result<Self> {
         Ok(Self {
             workspaces: project
-                .list_workspaces()?
+                .list_workspaces(Pagination::default())?
+                .rows
                 .into_iter()
                 .map(|workspace| workspace.id)
                 .collect(),

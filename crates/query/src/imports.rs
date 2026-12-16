@@ -4,7 +4,7 @@ use oxc_ast::ast::Statement;
 use serde::Serialize;
 
 use crate::{
-    ModuleId, Project, Span,
+    ListPage, ModuleId, Pagination, Project, Span,
     resolution::Resolver,
     syntax::{import_binding, is_type, parse, span_at},
 };
@@ -28,7 +28,11 @@ pub enum ImportKind {
 
 impl Project {
     /// Lists the module's static import bindings in source order.
-    pub fn list_imports(&self, module: &ModuleId) -> Result<Vec<Import>> {
+    pub fn list_imports(
+        &self,
+        module: &ModuleId,
+        pagination: Pagination,
+    ) -> Result<ListPage<Import>> {
         let path = self.module_path(module)?;
         let source = self.read_module(&path)?;
         let allocator = Allocator::default();
@@ -70,6 +74,6 @@ impl Project {
                 }
             }));
         }
-        Ok(rows)
+        Ok(pagination.collect(rows.into_iter()))
     }
 }

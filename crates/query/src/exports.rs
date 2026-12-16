@@ -13,7 +13,7 @@ use oxc_span::GetSpan;
 use serde::Serialize;
 
 use crate::{
-    ModuleId, Project, Span,
+    ListPage, ModuleId, Pagination, Project, Span,
     resolution::Resolver,
     syntax::{import_binding, is_type, parse, span_at},
 };
@@ -35,8 +35,12 @@ pub enum ExportKind {
 
 impl Project {
     /// Lists the module's named and default exports, sorted by binding.
-    pub fn list_exports(&self, module: &ModuleId) -> Result<Vec<Export>> {
-        list(self, &self.module_path(module)?)
+    pub fn list_exports(
+        &self,
+        module: &ModuleId,
+        pagination: Pagination,
+    ) -> Result<ListPage<Export>> {
+        list(self, &self.module_path(module)?, pagination)
     }
 }
 
@@ -369,7 +373,11 @@ impl ExportReader<'_> {
     }
 }
 
-pub(crate) fn list(project: &Project, path: &str) -> Result<Vec<Export>> {
+pub(crate) fn list(
+    project: &Project,
+    path: &str,
+    pagination: Pagination,
+) -> Result<ListPage<Export>> {
     let mut reader = ExportReader {
         project,
         resolver: Resolver::new(project),
@@ -377,15 +385,11 @@ pub(crate) fn list(project: &Project, path: &str) -> Result<Vec<Export>> {
     };
     let module = reader.module(path)?;
     let mut active = HashSet::new();
-    module
-        .named
-        .iter()
-        .map(|(binding, (_, span))| {
-            Ok(Export {
-                binding: binding.clone(),
-                export_kind: reader.export_kind(path, binding, &mut active)?,
-                span: *span,
-            })
+    pagination.try_collect(module.named.iter().map(|(binding, (_, span))| {
+        Ok(Export {
+            binding: binding.clone(),
+            export_kind: reader.export_kind(path, binding, &mut active)?,
+            span: *span,
         })
-        .collect()
+    }))
 }

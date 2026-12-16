@@ -4,9 +4,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use query::{EntrypointId, Project, WorkspaceId};
+use query::{EntrypointId, ListPage, Pagination, Project, WorkspaceId};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,66 +33,183 @@ fn json(rows: impl Serialize) -> Result<Value> {
     Ok(serde_json::to_value(rows)?)
 }
 
+fn list(root: &Path, args: &[&str]) -> Result<Value> {
+    let mut response = query(root, args)?;
+    Ok(response
+        .get_mut("rows")
+        .context("missing list rows")?
+        .take())
+}
+
+fn json_page<T: Serialize>(page: ListPage<T>) -> Result<(Value, usize)> {
+    Ok((json(page.rows)?, page.total_rows))
+}
+
 #[test]
-fn workspace_commands_match_the_library() -> Result<()> {
-    type Expected = fn(&Project) -> Result<Value>;
-    let cases: &[(&str, &[&str], Expected)] = &[
-        ("workspaces-pnpm", &["workspace", "list"], |project| {
-            json(project.list_workspaces()?)
-        }),
-        ("packages-project-npm", &["package", "list"], |project| {
-            json(project.list_packages()?)
-        }),
+fn list_commands_share_pagination() -> Result<()> {
+    type Query = fn(&Project, Pagination) -> Result<(Value, usize)>;
+    let cases: &[(&str, &[&str], Query)] = &[
+        (
+            "workspaces-pnpm",
+            &["workspace", "list"],
+            |project, page| json_page(project.list_workspaces(page)?),
+        ),
+        (
+            "packages-project-npm",
+            &["package", "list"],
+            |project, page| json_page(project.list_packages(page)?),
+        ),
         (
             "workspace-dependencies",
             &["workspace", "dependency", "list", "packages/app"],
-            |project| {
-                json(project.list_workspace_dependencies(&WorkspaceId::from_path("packages/app"))?)
+            |project, page| {
+                json_page(
+                    project.list_workspace_dependencies(
+                        &WorkspaceId::from_path("packages/app"),
+                        page,
+                    )?,
+                )
             },
         ),
         (
             "workspace-entrypoints-patterns",
             &["workspace", "entrypoint", "list", "."],
-            |project| json(project.list_workspace_entrypoints(&WorkspaceId::from_path("."))?),
+            |project, page| {
+                json_page(project.list_workspace_entrypoints(&WorkspaceId::from_path("."), page)?)
+            },
         ),
         (
-            "workspace-entrypoint-exports-subpath",
-            &["workspace", "entrypoint", "export", "list", ".#./feature"],
-            |project| {
-                let id = EntrypointId::new(WorkspaceId::from_path("."), "./feature");
-                json(project.list_workspace_entrypoint_exports(&id)?)
+            "workspace-entrypoint-exports-root",
+            &["workspace", "entrypoint", "export", "list", ".#."],
+            |project, page| {
+                let id = EntrypointId::new(WorkspaceId::from_path("."), ".");
+                json_page(project.list_workspace_entrypoint_exports(&id, page)?)
             },
         ),
         (
             "workspace-modules",
             &["workspace", "module", "list", "packages/t1"],
-            |project| json(project.list_workspace_modules(&WorkspaceId::from_path("packages/t1"))?),
+            |project, page| {
+                json_page(
+                    project.list_workspace_modules(&WorkspaceId::from_path("packages/t1"), page)?,
+                )
+            },
         ),
         (
             "packages-workspace-pnpm",
             &["workspace", "package", "list", "packages/app"],
-            |project| {
-                json(project.list_workspace_packages(&WorkspaceId::from_path("packages/app"))?)
+            |project, page| {
+                json_page(
+                    project
+                        .list_workspace_packages(&WorkspaceId::from_path("packages/app"), page)?,
+                )
+            },
+        ),
+        (
+            "components-project",
+            &["component", "list"],
+            |project, page| json_page(project.list_project_components(page)?.page),
+        ),
+        (
+            "components-reference-graph",
+            &["module", "component", "list", "input.tsx"],
+            |project, page| {
+                json_page(project.list_components(&project.module_id_for_path("input.tsx")?, page)?)
+            },
+        ),
+        (
+            "export-declarations",
+            &["module", "export", "list", "input.ts"],
+            |project, page| {
+                json_page(project.list_exports(&project.module_id_for_path("input.ts")?, page)?)
+            },
+        ),
+        (
+            "import-mixed",
+            &["module", "import", "list", "input.ts"],
+            |project, page| {
+                json_page(project.list_imports(&project.module_id_for_path("input.ts")?, page)?)
             },
         ),
     ];
-    for (name, args, expected) in cases {
+    for (name, args, run) in cases {
         let root = fixture(name);
         let project = Project::open(&root)?;
-        assert_eq!(query(&root, args)?, expected(&project)?, "{name}");
+        let (all_rows, total) = run(&project, Pagination::default())?;
+        assert_eq!(
+            total,
+            all_rows.as_array().context("missing list rows")?.len(),
+            "{name}"
+        );
+        ensure!(total > 1, "{name} needs at least two rows");
+        assert_eq!(
+            query(&root, args)?,
+            json!({"rows": all_rows, "totalRows": total, "page": 1, "pageSize": total}),
+            "{name}"
+        );
+        let second = json!([all_rows[1]]);
+        assert_eq!(
+            run(&project, Pagination::new(1, Some(1)))?,
+            (second.clone(), total),
+            "{name}"
+        );
+        let mut paged_args = args.to_vec();
+        paged_args.extend(["--page", "2", "--per-page", "1"]);
+        assert_eq!(
+            query(&root, &paged_args)?,
+            json!({"rows": second, "totalRows": total, "page": 2, "pageSize": 1}),
+            "{name}"
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn list_pagination_keeps_total_for_partial_and_empty_pages() -> Result<()> {
+    let root = fixture("workspaces-pnpm");
+    let all = list(&root, &["workspace", "list"])?;
+    assert_eq!(
+        query(&root, &["workspace", "list", "--page", "1"])?,
+        json!({"rows": all, "totalRows": 3, "page": 1, "pageSize": 10}),
+    );
+    assert_eq!(
+        query(
+            &root,
+            &["workspace", "list", "--page", "2", "--per-page", "2"]
+        )?,
+        json!({"rows": [all[2]], "totalRows": 3, "page": 2, "pageSize": 2}),
+    );
+    let last_page = usize::MAX;
+    assert_eq!(
+        query(
+            &root,
+            &[
+                "workspace",
+                "list",
+                "--page",
+                &last_page.to_string(),
+                "--per-page",
+                "2"
+            ]
+        )?,
+        json!({"rows": [], "totalRows": 3, "page": last_page, "pageSize": 2}),
+    );
+    let project = Project::open(&root)?;
+    let empty = project.list_workspaces(Pagination::new(0, Some(0)))?;
+    assert!(empty.rows.is_empty());
+    assert_eq!(empty.total_rows, 3);
     Ok(())
 }
 
 #[test]
 fn returned_ids_select_the_same_items_as_paths() -> Result<()> {
     let root = fixture("workspace-entrypoint-exports-subpath");
-    let workspace = query(&root, &["workspace", "list"])?[0]["id"].clone();
+    let workspace = list(&root, &["workspace", "list"])?[0]["id"].clone();
     let workspace = workspace.as_str().unwrap_or_default();
-    let entrypoints = query(&root, &["workspace", "entrypoint", "list", workspace])?;
+    let entrypoints = list(&root, &["workspace", "entrypoint", "list", workspace])?;
     assert_eq!(
         entrypoints,
-        query(&root, &["workspace", "entrypoint", "list", "."])?
+        list(&root, &["workspace", "entrypoint", "list", "."])?
     );
     let feature = entrypoints
         .as_array()
@@ -100,11 +217,11 @@ fn returned_ids_select_the_same_items_as_paths() -> Result<()> {
         .and_then(|row| row["id"].as_str())
         .unwrap_or_default();
     assert_eq!(
-        query(
+        list(
             &root,
             &["workspace", "entrypoint", "export", "list", feature]
         )?,
-        query(
+        list(
             &root,
             &["workspace", "entrypoint", "export", "list", ".#./feature"]
         )?
@@ -115,22 +232,15 @@ fn returned_ids_select_the_same_items_as_paths() -> Result<()> {
 #[test]
 fn workspace_lookup_accepts_id_path_and_name() -> Result<()> {
     let root = fixture("workspaces-package-json");
-    let rows = query(&root, &["workspace", "list"])?;
+    let rows = list(&root, &["workspace", "list"])?;
     let workspace = &rows[1];
     let id = workspace["id"].as_str().context("missing workspace ID")?;
     for selector in [id, "./packages/t1/", "t1"] {
         assert_eq!(&query(&root, &["workspace", "get", selector])?, workspace);
     }
     assert_eq!(
-        query(&root, &["workspace", "module", "list", "t1"])?,
-        query(&root, &["workspace", "module", "list", id])?,
-    );
-    assert_eq!(
-        query(
-            &root,
-            &["workspace", "list", "--page", "2", "--per-page", "1"]
-        )?,
-        serde_json::json!([workspace]),
+        list(&root, &["workspace", "module", "list", "t1"])?,
+        list(&root, &["workspace", "module", "list", id])?,
     );
     let project = Project::open(&root)?;
     assert!(project.lookup_workspace("not-a-workspace").is_err());
@@ -140,25 +250,84 @@ fn workspace_lookup_accepts_id_path_and_name() -> Result<()> {
 #[test]
 fn module_commands_follow_ids_across_workspaces() -> Result<()> {
     let root = fixture("import-workspace");
-    let modules = query(&root, &["workspace", "module", "list", "."])?;
+    let modules = list(&root, &["workspace", "module", "list", "."])?;
     let input = modules[0]["id"]
         .as_str()
         .context("missing input module ID")?;
-    let imports = query(&root, &["module", "import", "list", input])?;
+    let imports = list(&root, &["module", "import", "list", input])?;
     assert_eq!(
         imports,
-        query(&root, &["module", "import", "list", "./input.ts"])?,
+        list(&root, &["module", "import", "list", "./input.ts"])?,
     );
 
     let source = imports[0]["source"]
         .as_str()
         .context("missing source module ID")?;
-    let exports = query(&root, &["module", "export", "list", source])?;
+    let exports = list(&root, &["module", "export", "list", source])?;
     let project = Project::open(&root)?;
     let id = project.module_id_for_path("packages/shared/t.ts")?;
     assert_eq!(source, id.to_string());
-    assert_eq!(exports, json(project.list_exports(&id)?)?);
+    assert_eq!(
+        exports,
+        json(project.list_exports(&id, Pagination::default())?.rows)?
+    );
     assert_eq!(exports[0]["binding"], "t");
+    Ok(())
+}
+
+#[test]
+fn component_commands_list_and_render_by_binding() -> Result<()> {
+    let root = fixture("render-elements");
+    let project = Project::open(&root)?;
+    let module = project.module_id_for_path("input.tsx")?;
+    let components = list(&root, &["module", "component", "list", "input.tsx"])?;
+    assert_eq!(
+        components,
+        json(
+            project
+                .list_components(&module, Pagination::default())?
+                .rows
+        )?
+    );
+    let binding = components[0]["binding"]
+        .as_str()
+        .context("missing component binding")?;
+    let selector = format!("{module}#{binding}");
+    let renders = query(&root, &["component", "render", &selector])?;
+    assert_eq!(renders, json(project.render(&module, binding)?)?);
+    assert_eq!(renders[0]["tag"], "section");
+    Ok(())
+}
+
+#[test]
+fn component_list_scans_the_project() -> Result<()> {
+    let root = fixture("components-project");
+    let output = Command::new(env!("CARGO_BIN_EXE_query"))
+        .current_dir(&root)
+        .args(["component", "list"])
+        .output()?;
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("warning: Invalid module invalid.tsx"),
+        "{stderr}"
+    );
+    let response: Value = serde_json::from_slice(&output.stdout)?;
+    let rows = response["rows"]
+        .as_array()
+        .context("expected component rows")?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["path"], "input.tsx");
+    assert_eq!(rows[1]["path"], "packages/ui/view.tsx");
+    let module = rows[1]["moduleId"].as_str().context("missing module ID")?;
+    let binding = rows[1]["binding"]
+        .as_str()
+        .context("missing component binding")?;
+    let renders = query(
+        &root,
+        &["component", "render", &format!("{module}#{binding}")],
+    )?;
+    assert_eq!(renders[0]["tag"], "span");
     Ok(())
 }
 

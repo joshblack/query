@@ -12,7 +12,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::id::{ModuleId, WorkspaceId};
+use crate::{
+    ListPage, Pagination,
+    id::{ModuleId, WorkspaceId},
+};
 
 #[derive(Debug, Serialize)]
 pub struct Workspace {
@@ -183,17 +186,16 @@ impl Project {
         })
     }
 
-    pub fn list_workspaces(&self) -> Result<Vec<Workspace>> {
-        if self.workspaces.len() < 64 {
-            return self.workspaces().collect();
+    pub fn list_workspaces(&self, pagination: Pagination) -> Result<ListPage<Workspace>> {
+        if pagination != Pagination::default() || self.workspaces.len() < 64 {
+            return pagination.try_collect(self.workspaces());
         }
         let paths: Vec<_> = self.workspaces.keys().collect();
-        paths
+        let rows: Vec<_> = paths
             .into_par_iter()
             .map(|path| self.workspace_row(path))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .collect()
+            .collect();
+        pagination.try_collect(rows.into_iter())
     }
 
     /// Iterates in path order, reading manifests only for the rows consumed.
@@ -217,7 +219,7 @@ impl Project {
             return self.workspace_row(&path);
         }
         let mut matched = None;
-        for workspace in self.list_workspaces()? {
+        for workspace in self.list_workspaces(Pagination::default())?.rows {
             if workspace.name.as_deref() != Some(selector) {
                 continue;
             }
@@ -251,17 +253,23 @@ impl Project {
         })
     }
 
-    pub fn list_workspace_modules(&self, workspace: &WorkspaceId) -> Result<Vec<WorkspaceModule>> {
+    pub fn list_workspace_modules(
+        &self,
+        workspace: &WorkspaceId,
+        pagination: Pagination,
+    ) -> Result<ListPage<WorkspaceModule>> {
         let (directory, _) = self.workspace(workspace)?;
-        Ok(self
+        let files: Vec<_> = self
             .module_files(directory)?
             .into_iter()
             .filter(|file| self.owner(file) == Some(directory))
-            .map(|path| WorkspaceModule {
+            .collect();
+        Ok(
+            pagination.collect(files.into_iter().map(|path| WorkspaceModule {
                 id: ModuleId::new(Some(*workspace), &path),
                 path,
-            })
-            .collect())
+            })),
+        )
     }
 
     /// The nearest workspace directory that contains `file`.
@@ -385,7 +393,8 @@ impl Project {
     pub fn list_workspace_dependencies(
         &self,
         workspace: &WorkspaceId,
-    ) -> Result<Vec<WorkspaceDependency>> {
+        pagination: Pagination,
+    ) -> Result<ListPage<WorkspaceDependency>> {
         let (path, manifest) = self.workspace(workspace)?;
         let lockfile = self.lockfile()?;
         let mut rows = Vec::new();
@@ -401,27 +410,30 @@ impl Project {
             });
         }
         rows.sort_by(|a, b| (&a.name, a.kind).cmp(&(&b.name, b.kind)));
-        Ok(rows)
+        Ok(pagination.collect(rows.into_iter()))
     }
 
-    pub fn list_packages(&self) -> Result<Vec<Package>> {
+    pub fn list_packages(&self, pagination: Pagination) -> Result<ListPage<Package>> {
         let lockfile = self.lockfile()?;
         let mut packages = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
             packages.extend(self.packages(path, manifest, &lockfile));
         }
-        Ok(packages.into_iter().collect())
+        Ok(pagination.collect(packages.into_iter()))
     }
 
-    pub fn list_workspace_packages(&self, workspace: &WorkspaceId) -> Result<Vec<Package>> {
+    pub fn list_workspace_packages(
+        &self,
+        workspace: &WorkspaceId,
+        pagination: Pagination,
+    ) -> Result<ListPage<Package>> {
         let (path, manifest) = self.workspace(workspace)?;
         let lockfile = self.lockfile()?;
-        Ok(self
+        let packages = self
             .packages(path, manifest, &lockfile)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect())
+            .collect::<BTreeSet<_>>();
+        Ok(pagination.collect(packages.into_iter()))
     }
 
     pub(crate) fn workspace(&self, workspace: &WorkspaceId) -> Result<(&str, &Manifest)> {

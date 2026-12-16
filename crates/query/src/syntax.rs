@@ -1,4 +1,6 @@
-use anyhow::{Result, bail};
+use std::{error::Error, fmt};
+
+use anyhow::Result;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{ImportDeclarationSpecifier, ImportOrExportKind, Program};
 use oxc_parser::Parser;
@@ -17,6 +19,20 @@ pub struct Position {
     pub column: usize,
 }
 
+#[derive(Debug)]
+pub(crate) struct InvalidModule {
+    path: String,
+    diagnostic: String,
+}
+
+impl fmt::Display for InvalidModule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Invalid module {}: {}", self.path, self.diagnostic)
+    }
+}
+
+impl Error for InvalidModule {}
+
 pub(crate) fn parse<'a>(
     allocator: &'a Allocator,
     source: &'a str,
@@ -25,7 +41,11 @@ pub(crate) fn parse<'a>(
     let source_type = SourceType::from_path(path).map_err(|error| anyhow::anyhow!("{error}"))?;
     let parsed = Parser::new(allocator, source, source_type).parse();
     if let Some(error) = parsed.diagnostics.first() {
-        bail!("Invalid module {path}: {error}");
+        return Err(InvalidModule {
+            path: path.into(),
+            diagnostic: error.to_string(),
+        }
+        .into());
     }
     Ok(parsed.program)
 }
