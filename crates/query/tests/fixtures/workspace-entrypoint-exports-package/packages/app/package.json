@@ -1,0 +1,6 @@
+{
+  "name": "app",
+  "exports": {
+    ".": "./index.ts"
+  }
+}

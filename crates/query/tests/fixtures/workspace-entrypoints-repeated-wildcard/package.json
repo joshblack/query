@@ -1,0 +1,6 @@
+{
+  "name": "t",
+  "exports": {
+    "./features/*": "./src/*/index.*.ts"
+  }
+}

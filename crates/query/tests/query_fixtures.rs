@@ -227,8 +227,7 @@ fn validate_fixture(case: &Path) -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn query_fixture_specs() -> Result<()> {
+fn fixture_cases() -> Result<Vec<fs::DirEntry>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let mut cases = fs::read_dir(&root)
         .with_context(|| format!("list {}", root.display()))?
@@ -236,13 +235,197 @@ fn query_fixture_specs() -> Result<()> {
     cases.retain(|entry| entry.path().is_dir());
     cases.sort_by_key(fs::DirEntry::file_name);
     ensure!(!cases.is_empty(), "no fixture cases in {}", root.display());
+    Ok(cases)
+}
 
+#[test]
+fn query_fixture_specs() -> Result<()> {
     let mut failures = Vec::new();
-    for case in cases {
+    for case in fixture_cases()? {
         if let Err(error) = validate_fixture(&case.path()) {
             failures.push(format!("{}: {error:#}", case.file_name().to_string_lossy()));
         }
     }
     ensure!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+    Ok(())
+}
+
+#[test]
+fn project_workspace_fixtures() -> Result<()> {
+    let mut failures = Vec::new();
+    let mut count = 0;
+    for case in fixture_cases()? {
+        let path = case.path();
+        let request: Request = read_json(&path.join("query.json"))?;
+        if !matches!(
+            request,
+            Request::ListWorkspaces(_)
+                | Request::ListPackages(_)
+                | Request::ListWorkspaceDependencies(_)
+                | Request::ListWorkspaceEntrypoints(_)
+                | Request::ListWorkspaceModules(_)
+                | Request::ListWorkspacePackages(_)
+                | Request::ListWorkspaceEntrypointExports(_)
+        ) {
+            continue;
+        }
+        count += 1;
+        let raw: Value = read_json(&path.join("output.json"))?;
+        let actual = run_project_workspace_query(&path, request);
+        let comparison = match (raw.get("error"), actual) {
+            (Some(fragments), Err(error)) => {
+                let message = format!("{error:#}");
+                ensure_fragments(fragments, &message)
+            }
+            (Some(_), Ok((rows, _))) => Err(anyhow::anyhow!("expected an error, got {rows}")),
+            (None, actual) => actual.and_then(|(rows, expected)| {
+                ensure!(rows == expected, "expected {expected}\ngot {rows}");
+                Ok(())
+            }),
+        };
+        if let Err(error) = comparison {
+            failures.push(format!("{}: {error:#}", case.file_name().to_string_lossy()));
+        }
+    }
+    ensure!(count > 0, "no project or workspace fixtures executed");
+    ensure!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+    Ok(())
+}
+
+fn run_project_workspace_query(path: &Path, request: Request) -> Result<(Value, Value)> {
+    let project = query::Project::open(path)?;
+    let ids = Placeholders::new(&project);
+    let expected = |field: &str| -> Result<Value> {
+        let mut output: Value = read_json(&path.join("output.json"))?;
+        ids.translate(&mut output, field);
+        Ok(output)
+    };
+    Ok(match request {
+        Request::ListWorkspaces(_) => (
+            serde_json::to_value(project.list_workspaces())?,
+            expected("workspace")?,
+        ),
+        Request::ListPackages(_) => (
+            serde_json::to_value(project.list_packages()?)?,
+            expected("workspace")?,
+        ),
+        Request::ListWorkspaceDependencies(args) => (
+            serde_json::to_value(
+                project.list_workspace_dependencies(&ids.workspace(&args.workspace)?)?,
+            )?,
+            expected("workspace")?,
+        ),
+        Request::ListWorkspaceEntrypoints(args) => (
+            serde_json::to_value(
+                project.list_workspace_entrypoints(&ids.workspace(&args.workspace)?)?,
+            )?,
+            expected("entrypoint")?,
+        ),
+        Request::ListWorkspaceModules(args) => (
+            serde_json::to_value(
+                project.list_workspace_modules(&ids.workspace(&args.workspace)?)?,
+            )?,
+            expected("module")?,
+        ),
+        Request::ListWorkspacePackages(args) => (
+            serde_json::to_value(
+                project.list_workspace_packages(&ids.workspace(&args.workspace)?)?,
+            )?,
+            expected("workspace")?,
+        ),
+        Request::ListWorkspaceEntrypointExports(args) => (
+            serde_json::to_value(
+                project.list_workspace_entrypoint_exports(&ids.entrypoint(&args.entrypoint)?)?,
+            )?,
+            expected("workspace")?,
+        ),
+        _ => anyhow::bail!("not a project or workspace query"),
+    })
+}
+
+/// Translates fixture placeholders (`@path`, `@workspace#subpath`) into the
+/// IDs that queries return.
+struct Placeholders {
+    workspaces: std::collections::HashSet<query::WorkspaceId>,
+}
+
+impl Placeholders {
+    fn new(project: &query::Project) -> Self {
+        Self {
+            workspaces: project
+                .list_workspaces()
+                .into_iter()
+                .map(|workspace| workspace.id)
+                .collect(),
+        }
+    }
+
+    fn path(placeholder: &str) -> Result<&str> {
+        placeholder
+            .strip_prefix('@')
+            .with_context(|| format!("expected a @placeholder, got {placeholder:?}"))
+    }
+
+    fn workspace(&self, placeholder: &str) -> Result<query::WorkspaceId> {
+        Ok(query::WorkspaceId::from_path(Self::path(placeholder)?))
+    }
+
+    fn entrypoint(&self, placeholder: &str) -> Result<query::EntrypointId> {
+        let (workspace, subpath) = Self::path(placeholder)?
+            .split_once('#')
+            .with_context(|| format!("expected @workspace#subpath, got {placeholder:?}"))?;
+        Ok(query::EntrypointId::new(
+            query::WorkspaceId::from_path(workspace),
+            subpath,
+        ))
+    }
+
+    fn module(&self, placeholder: &str) -> Result<query::ModuleId> {
+        let path = Self::path(placeholder)?;
+        let owner = Path::new(path)
+            .ancestors()
+            .skip(1)
+            .map(|ancestor| query::WorkspaceId::from_path(ancestor.to_str().unwrap_or_default()))
+            .find(|workspace| self.workspaces.contains(workspace));
+        Ok(query::ModuleId::new(owner, path))
+    }
+
+    /// `id` holds an ID of kind `id_kind`; `workspaceId` and `moduleId` fields
+    /// always hold their named kinds.
+    fn translate(&self, output: &mut Value, id_kind: &str) {
+        let Some(rows) = output.as_array_mut() else {
+            return;
+        };
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            for (field, value) in row.iter_mut() {
+                let Some(placeholder) = value.as_str() else {
+                    continue;
+                };
+                let id = match (field.as_str(), id_kind) {
+                    ("workspaceId", _) | ("id", "workspace") => {
+                        self.workspace(placeholder).map(|id| id.to_string())
+                    }
+                    ("moduleId", _) | ("id", "module") => {
+                        self.module(placeholder).map(|id| id.to_string())
+                    }
+                    ("id", "entrypoint") => self.entrypoint(placeholder).map(|id| id.to_string()),
+                    _ => continue,
+                };
+                if let Ok(id) = id {
+                    *value = Value::String(id);
+                }
+            }
+        }
+    }
+}
+
+fn ensure_fragments(fragments: &Value, message: &str) -> Result<()> {
+    for fragment in fragments.as_array().context("expected error fragments")? {
+        let fragment = fragment.as_str().context("expected a string fragment")?;
+        ensure!(
+            message.contains(fragment),
+            "expected {fragment:?} in {message:?}"
+        );
+    }
     Ok(())
 }

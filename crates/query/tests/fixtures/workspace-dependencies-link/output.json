@@ -1,0 +1,14 @@
+[
+  {
+    "name": "mod",
+    "kind": "dependencies",
+    "specifier": "^1.0.0",
+    "workspaceId": null
+  },
+  {
+    "name": "shared",
+    "kind": "dependencies",
+    "specifier": "link:../shared",
+    "workspaceId": "@packages/shared"
+  }
+]

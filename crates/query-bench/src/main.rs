@@ -110,10 +110,10 @@ fn run(cli: Cli) -> Result<Verdict> {
         Command::List => {
             for case in &manifest.cases {
                 println!(
-                    "{}\t{}\tquery {}",
+                    "{}\t{}\t{}",
                     case.name,
                     manifest.projects[case.project].name,
-                    case.args.join(" ")
+                    commands(case)
                 );
             }
             Ok(Verdict::Pass)
@@ -202,7 +202,7 @@ impl Runner {
         let log = self
             .logs
             .join(format!("{}.{which}.stderr", slug(&case.name)));
-        measure::sample(&binary.path, dir, &case.args, case.threads, &log)
+        measure::sample(&binary.path, dir, &case.steps, case.threads, &log)
     }
 }
 
@@ -220,11 +220,19 @@ fn print_header(lines: &[(&str, &str)], runs: usize) {
 fn print_case(manifest: &Manifest, case: &Case) {
     println!();
     println!(
-        "{} ({}: query {})",
+        "{} ({}: {})",
         case.name,
         manifest.projects[case.project].name,
-        case.args.join(" ")
+        commands(case)
     );
+}
+
+fn commands(case: &Case) -> String {
+    case.steps
+        .iter()
+        .map(|args| format!("query {}", args.join(" ")))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn check(

@@ -11,8 +11,8 @@ track how runtime and memory shift as features land.
 - [Record results](#record-results), L:54
 - [Inputs and cache](#inputs-and-cache), L:71
 - [Add a workload](#add-a-workload), L:89
-- [Change an input revision](#change-an-input-revision), L:103
-- [Synthetic inputs](#synthetic-inputs), L:114
+- [Change an input revision](#change-an-input-revision), L:117
+- [Synthetic inputs](#synthetic-inputs), L:128
 
 ## Run the check
 
@@ -62,7 +62,7 @@ mise run perf:record     # as the last step before committing a change
 ```
 
 Commit the appended rows with the change they measure. Compare rows only when
-`machine`, `input`, and `args` match.
+`machine`, `input`, and `args` (or `steps`) match.
 
 ```sh
 jq -c '{parent: .parent[:12], workload, ms: .time_ms.median, mib: (.peak_rss_bytes.median / 1048576 * 10 | round / 10)}' benchmarks/results.jsonl
@@ -98,6 +98,20 @@ name = "primer-react/error-list"
 project = "primer-react"
 args = ["error", "list"]
 threads = [1, 8] # optional; omit to use Rayon's default
+```
+
+To measure a session of related queries against the same input, use `steps`
+instead of `args`. Steps run in order as separate processes. Time is the sum
+across steps, and peak RSS is the largest step's.
+
+```toml
+[[workload]]
+name = "primer-react/session"
+project = "primer-react"
+steps = [
+  ["workspace", "list"],
+  ["workspace", "module", "list", "packages/react"],
+]
 ```
 
 ## Change an input revision

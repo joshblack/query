@@ -2,6 +2,7 @@
   "name": "root",
   "private": true,
   "dependencies": {
+    "local": "link:./local",
     "mod": "^1.0.0"
   },
   "peerDependencies": {
