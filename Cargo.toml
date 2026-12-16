@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/query",
+  "crates/query-bench",
   "crates/query-cli",
 ]
 resolver = "3"

@@ -1,6 +1,6 @@
 ---
 name: benchmark
-description: Use when measuring Query's runtime or peak memory on representative projects, comparing Rayon thread counts, or investigating what drives a memory peak. Do not use for correctness checks or unrelated performance work.
+description: Use when checking a change for runtime or peak memory regressions, measuring Query's runtime or peak memory on representative projects, comparing Rayon thread counts, or investigating what drives a memory peak. Do not use for correctness checks or unrelated performance work.
 ---
 
 # Benchmark
@@ -17,4 +17,5 @@ description: Use when measuring Query's runtime or peak memory on representative
 
 | Reference | When to use |
 | --- | --- |
+| [Regression check](./references/regression-check.md) | Compare a change against `HEAD` with `mise run perf:check`, record results with `mise run perf:record`, or add workloads and inputs. |
 | [Peak memory on macOS](./references/peak-memory-macos.md) | Measure a whole-project scan, compare Rayon thread counts, or investigate what contributes to the peak. |

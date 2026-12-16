@@ -24,3 +24,14 @@ run = "cargo clippy --workspace --all-targets -- -D warnings"
 [tasks.test]
 run = "cargo nextest run --workspace --no-fail-fast"
 
+[tasks."perf:check"]
+description = "Compare Query's runtime and peak memory against HEAD on pinned projects"
+run = "cargo run --quiet --release --package query-bench -- check"
+
+[tasks."perf:record"]
+description = "Append the working copy's runtime and peak memory to benchmarks/results.jsonl"
+run = "cargo run --quiet --release --package query-bench -- record"
+
+[tasks."perf:clean"]
+description = "Remove downloaded benchmark inputs and cached baseline builds"
+run = "rm -rf .bench"
