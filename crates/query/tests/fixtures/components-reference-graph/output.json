@@ -1,0 +1,93 @@
+[
+  {
+    "binding": "T1",
+    "span": {
+      "start": {
+        "line": 10,
+        "column": 14
+      },
+      "end": {
+        "line": 10,
+        "column": 63
+      }
+    }
+  },
+  {
+    "binding": "T2",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 7
+      },
+      "end": {
+        "line": 3,
+        "column": 24
+      }
+    }
+  },
+  {
+    "binding": "T3",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 7
+      },
+      "end": {
+        "line": 4,
+        "column": 26
+      }
+    }
+  },
+  {
+    "binding": "T4",
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 7
+      },
+      "end": {
+        "line": 5,
+        "column": 20
+      }
+    }
+  },
+  {
+    "binding": "T5",
+    "span": {
+      "start": {
+        "line": 11,
+        "column": 14
+      },
+      "end": {
+        "line": 11,
+        "column": 27
+      }
+    }
+  },
+  {
+    "binding": "T6",
+    "span": {
+      "start": {
+        "line": 6,
+        "column": 7
+      },
+      "end": {
+        "line": 6,
+        "column": 24
+      }
+    }
+  },
+  {
+    "binding": "T7",
+    "span": {
+      "start": {
+        "line": 7,
+        "column": 7
+      },
+      "end": {
+        "line": 7,
+        "column": 28
+      }
+    }
+  }
+]

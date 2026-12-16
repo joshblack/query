@@ -1,0 +1,58 @@
+[
+  {
+    "binding": "t1",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 10
+      },
+      "end": {
+        "line": 1,
+        "column": 12
+      }
+    }
+  },
+  {
+    "binding": "t3",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 14
+      },
+      "end": {
+        "line": 1,
+        "column": 22
+      }
+    }
+  },
+  {
+    "binding": "t4",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 1
+      },
+      "end": {
+        "line": 2,
+        "column": 31
+      }
+    }
+  },
+  {
+    "binding": "t5",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 10
+      },
+      "end": {
+        "line": 4,
+        "column": 17
+      }
+    }
+  }
+]

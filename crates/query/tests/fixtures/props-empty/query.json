@@ -1,0 +1,6 @@
+{
+  "query": "props",
+  "args": {
+    "component": "@input.tsx#T"
+  }
+}

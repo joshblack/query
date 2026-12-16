@@ -1,0 +1,27 @@
+# End-to-end benchmark inputs and workloads for `query-bench`.
+#
+# Each project is a GitHub repository pinned to a full commit SHA so results
+# stay comparable. Changing `rev` changes the input: treat the next run as a
+# new baseline, not as a Query regression or improvement.
+#
+# Resolve a new revision with:
+#   gh api repos/<owner>/<name>/commits/HEAD --jq .sha
+#
+# Each workload runs `query <args>` from the project root. `threads` sets
+# `RAYON_NUM_THREADS`; omit it to use Rayon's default.
+#
+# Add private projects to `workloads.local.toml` next to this file. It uses
+# the same format, is ignored by Git, and its results are written to the
+# ignored `results.local.jsonl`.
+
+# Small to medium monorepo.
+[[project]]
+name = "primer-react"
+github = "primer/react"
+rev = "3a87b767beab6427e343327fd8f1e93a6b6f1111"
+
+# Builds the whole project (discovery and parsing) before listing workspaces.
+[[workload]]
+name = "primer-react/workspace-list"
+project = "primer-react"
+args = ["workspace", "list", "--page", "1"]

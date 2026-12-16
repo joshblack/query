@@ -1,0 +1,33 @@
+[
+  {
+    "kind": "element",
+    "tag": "section",
+    "attributes": [
+      {
+        "name": "aria-label",
+        "value": "Example"
+      },
+      {
+        "spread": "props"
+      },
+      {
+        "name": "hidden",
+        "value": {
+          "expression": "false"
+        }
+      }
+    ],
+    "children": [
+      {
+        "kind": "element",
+        "tag": "T2",
+        "attributes": [],
+        "children": []
+      },
+      {
+        "kind": "text",
+        "value": "Text"
+      }
+    ]
+  }
+]

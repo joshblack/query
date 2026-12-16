@@ -1,0 +1,31 @@
+[
+  {
+    "kind": "element",
+    "tag": "em",
+    "attributes": [],
+    "children": []
+  },
+  {
+    "kind": "fragment",
+    "children": [
+      {
+        "kind": "element",
+        "tag": "span",
+        "attributes": [
+          {
+            "name": "title",
+            "value": {
+              "expression": "value"
+            }
+          }
+        ],
+        "children": [
+          {
+            "kind": "expression",
+            "value": "value"
+          }
+        ]
+      }
+    ]
+  }
+]

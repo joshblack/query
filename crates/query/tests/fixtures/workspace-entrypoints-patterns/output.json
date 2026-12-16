@@ -1,0 +1,22 @@
+[
+  {
+    "id": "@.#.",
+    "subpath": ".",
+    "moduleId": "@src/index.d.ts"
+  },
+  {
+    "id": "@.#./feature/nested/a",
+    "subpath": "./feature/nested/a",
+    "moduleId": "@src/features/nested/a.ts"
+  },
+  {
+    "id": "@.#./feature/z",
+    "subpath": "./feature/z",
+    "moduleId": "@src/features/z.ts"
+  },
+  {
+    "id": "@.#./runtime",
+    "subpath": "./runtime",
+    "moduleId": "@src/index.mjs"
+  }
+]

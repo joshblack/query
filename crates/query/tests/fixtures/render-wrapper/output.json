@@ -1,0 +1,13 @@
+[
+  {
+    "kind": "element",
+    "tag": "input",
+    "attributes": [
+      {
+        "name": "disabled",
+        "value": true
+      }
+    ],
+    "children": []
+  }
+]

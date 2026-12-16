@@ -1,0 +1,6 @@
+{
+  "query": "list_workspace_modules",
+  "args": {
+    "workspace": "@packages/t1"
+  }
+}

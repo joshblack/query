@@ -1,0 +1,58 @@
+[
+  {
+    "binding": "M",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 15
+      },
+      "end": {
+        "line": 3,
+        "column": 21
+      }
+    }
+  },
+  {
+    "binding": "a-b",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 10
+      },
+      "end": {
+        "line": 5,
+        "column": 20
+      }
+    }
+  },
+  {
+    "binding": "default",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 7,
+        "column": 16
+      },
+      "end": {
+        "line": 7,
+        "column": 23
+      }
+    }
+  },
+  {
+    "binding": "z",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 10
+      },
+      "end": {
+        "line": 2,
+        "column": 22
+      }
+    }
+  }
+]

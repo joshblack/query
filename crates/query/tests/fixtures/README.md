@@ -1,0 +1,160 @@
+# Query fixtures
+
+Add one folder per case with `query.json`, `output.json`, and any inputs
+such as `input.ts` or `package.json`.
+Keep any supporting modules in the same folder. Put query arguments in
+`args`. For an error case, put one or more message fragments in `output.json`,
+for example `{"error": ["Cannot resolve", "./missing"]}`. The query must fail
+and its error must include every fragment.
+
+Each case folder is the project root. Queries take and return module IDs, not
+paths. In fixtures, write a module ID as `@<path>`, where `<path>` is relative
+to the case folder. This keeps fixtures independent of the eventual ID format.
+
+```json
+{
+  "query": "list_imports",
+  "args": {
+    "module": "@input.ts"
+  }
+}
+```
+
+```json
+[
+  {
+    "specifier": "./values",
+    "source": "@values.ts",
+    "imported": "t",
+    "importKind": "value",
+    "span": {
+      "start": { "line": 1, "column": 1 },
+      "end": { "line": 1, "column": 29 }
+    }
+  }
+]
+```
+
+Use `t` for a single binding, or `t1`, `t2`, `t3`, and so on for multiple
+bindings. For `export const t = 1`, `list_exports` returns `t` as a value
+export. Results are sorted by binding.
+Default exports use `default` as the binding. Named re-exports follow the
+referenced declaration to distinguish `type` from `value`.
+
+`list_imports` returns imports in source order. `specifier` is the string as
+written. `source` is the ID of the resolved module, or `null` when the
+specifier does not resolve to a file in the project (for example, `mod`).
+Default imports use `default` as the imported name, namespace imports use
+`*`, and aliased imports use the original name. Imports marked `type` have
+`"importKind": "type"`; other imports have `"importKind": "value"`.
+
+`list_dependencies` follows static imports and re-exports transitively,
+including type-only and side-effect imports. Each in-project JS or TS module
+appears once, with its lowest degree (a direct dependency has degree `1`):
+`[{ "id": "@forward.ts", "degree": 1 }]`. Unresolved specifiers and the
+starting module are excluded.
+
+Set `args.maxDepth` to cap traversal (`0` returns no dependencies). Results
+sort by degree, then module ID, before applying `args.offset` and `args.limit`.
+By default, depth and page size are unlimited, and the offset is `0`.
+
+`list_components` starts with exported JSX-producing components and follows
+their references to other components in the same file. Unrelated private
+components are omitted. Results are sorted by binding. The query recognizes
+`memo`, `forwardRef`, and `lazy` imported from `react`, including aliases. It
+does not open `lazy` targets or use return type annotations. Anonymous default
+components use the binding `default`.
+
+Components, imports, and exports include a `span` with `start` and `end`.
+Lines and UTF-16 columns are one-based; the end is exclusive. Component
+spans cover their local definitions, import spans cover the import statement,
+and export spans point to the declaration, specifier, or expression in the
+queried file, not to the target of a re-export.
+
+`render` fixtures use `args.component` with an `@path#binding` placeholder,
+such as `@input.tsx#T`.
+
+The expected output lists possible JSX trees in source order. `null` returns
+do not add a tree. Child components stay as JSX tags without expanding their
+definitions. Attributes are ordered, including spreads, and expressions keep
+their source text instead of being evaluated.
+
+`props` fixtures use the same `args.component` selector. Output lists public
+prop names in declaration order, with type text, optionality, default
+expression, and span. Inline object types and same-file aliases and
+interfaces supply declared props, including props the component does not
+read. Destructuring supplies defaults and names when there is no type.
+Aliases in destructuring do not change public names, and rest bindings do
+not add props. A missing type or default is `null`. Optionality is `null`
+if there is no declaration or default to establish it. Spans point to the
+type member when present, or the destructuring entry otherwise.
+
+`list_component_dependencies` uses `args.component` and the same `maxDepth`,
+`offset`, and `limit` options as `list_dependencies`. Each row includes the
+component `id`, its local `binding`, its `moduleId`, and its shortest `degree`
+from the starting component. IDs use `@path#binding` in fixtures. Named and
+default imports refer to the component's definition, not the import alias.
+Only components appear in the results, each once, and the starting component
+is excluded. Results sort by degree, then module ID and binding, before
+pagination.
+
+`list_workspaces` runs from the case root with `"args": {}`. Results are
+objects with an `id`, ordered by project-relative directory. `@.` denotes
+the root workspace when it has a `package.json`. Child workspaces must have
+a `package.json` and match the root's `workspaces` patterns in `package.json`
+or its `packages` patterns in `pnpm-workspace.yaml`. The pnpm case also
+covers an exclusion pattern.
+
+Workspace-scoped specs use `args.workspace` with an ID from `list_workspaces`.
+
+- `list_workspace_modules` returns `{ id }` rows for JS and TS modules,
+  ordered by project-relative path. A module belongs to its nearest workspace.
+  Manifests and modules owned by other workspaces are excluded.
+- `list_workspace_dependencies` lists direct manifest declarations, ordered
+  by name, then manifest field. Each row has `name`, `kind` (the manifest
+  field), `specifier` (the declared range or protocol), and `workspaceId`
+  (`null` for external packages).
+- `list_workspace_entrypoints` returns `{ id, subpath, moduleId }` rows in
+  subpath order. `exports` supplies public subpaths. Conditional targets follow
+  the project resolver's conditions and manifest order. Wildcards expand to
+  concrete subpaths backed by matching files. An explicit entrypoint with a
+  missing target returns an error. Without `exports`,
+  `module` takes precedence over `main` for the root entrypoint (`.`).
+  Fixture IDs are `@workspace#subpath`, such as `@.#./feature`.
+- `list_workspace_entrypoint_exports` takes `args.entrypoint` and uses the
+  `list_exports` output shape for the selected entrypoint's module, including
+  named re-exports and their spans.
+
+Package specs cover direct external dependencies and public entrypoints:
+
+- `list_packages` takes empty `args` and combines declarations from the root
+  and all workspaces. `list_workspace_packages` takes `args.workspace` and
+  includes only that workspace's declarations. Both return `{ name, version }`
+  rows sorted by name and then version. Identical rows appear once. Versions
+  come from the declaring workspace's npm or pnpm lockfile resolution, or from
+  the manifest's semver range when no resolution is available. Transitive
+  packages and local workspace links are not listed.
+- `list_package_entrypoints` takes `args.package` and `args.version`, and
+  returns `{ subpath, moduleId }` rows in subpath order.
+  `list_package_entrypoint_exports` also takes `args.subpath` and returns the
+  `list_exports` rows for that entrypoint's module.
+- `list_package_dependents` takes `args.package` and `args.version`. It lists
+  declaring workspaces as `{ kind: "workspace", id }` and project modules
+  that import the package as `{ kind: "module", id }`. Root and subpath
+  imports both count. Workspace rows come first, then module rows; each group
+  is sorted by ID.
+- `list_package_import_dependents` also takes `args.subpath` and
+  `args.imported`. Module rows identify files that import that binding.
+  Component rows (`{ kind: "component", id }`) identify components that
+  reference it. Use the exported name, not the local alias. A matching name
+  from a different entrypoint does not count. Module rows come first, then
+  component rows; each group is sorted by ID.
+
+`query_fixture_specs` checks each request and its matching JSON output,
+without running queries or comparing results. Module and component selectors
+must point to a fixture file. Workspace selectors must point to a fixture
+manifest, and entrypoint selectors must name a public subpath.
+
+```sh
+cargo nextest run --workspace -E 'test(query_fixture_specs)'
+```

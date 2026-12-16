@@ -1,0 +1,12 @@
+{
+  "name": "query",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format": "oxfmt --write 'crates/query/tests/fixtures/**/*.json'",
+    "format:check": "oxfmt --check 'crates/query/tests/fixtures/**/*.json'"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.82.0"
+  }
+}

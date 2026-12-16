@@ -1,0 +1,6 @@
+{
+  "query": "render",
+  "args": {
+    "component": "@input.tsx#T"
+  }
+}

@@ -1,0 +1,8 @@
+[
+  {
+    "id": "@packages/t1/src/index.ts"
+  },
+  {
+    "id": "@packages/t1/src/nested/values.js"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "name": "root",
+  "private": true,
+  "dependencies": {
+    "mod": "^1.0.0",
+    "mod-root": "^1.0.0"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "app",
+  "dependencies": {
+    "mod": "^2.0.0",
+    "mod-shared": "^3.0.0"
+  },
+  "devDependencies": {
+    "mod-test": "~4.0.0"
+  }
+}

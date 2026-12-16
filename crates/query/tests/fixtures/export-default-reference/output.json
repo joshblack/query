@@ -1,0 +1,16 @@
+[
+  {
+    "binding": "default",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 16
+      },
+      "end": {
+        "line": 2,
+        "column": 17
+      }
+    }
+  }
+]

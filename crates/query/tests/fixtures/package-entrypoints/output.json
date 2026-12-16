@@ -1,0 +1,10 @@
+[
+  {
+    "subpath": ".",
+    "moduleId": "@node_modules/@fixture/ui/index.js"
+  },
+  {
+    "subpath": "./feature",
+    "moduleId": "@node_modules/@fixture/ui/feature.js"
+  }
+]

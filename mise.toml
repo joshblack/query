@@ -12,8 +12,11 @@ mr-boxington = { version = "1.30.0", postinstall = "mbx setup --yes" }
 cargo-binstall = "1.27.0"
 "cargo:cargo-nextest" = { version = "0.9.152", lazy = true, lazy_bins = ["cargo-nextest"] }
 
-[tasks.fmt]
-run = "cargo fmt --all --check"
+[tasks.format]
+run = ["cargo fmt --all", "npm run format"]
+
+[tasks."format:check"]
+run = ["cargo fmt --all --check", "npm run format:check"]
 
 [tasks.lint]
 run = "cargo clippy --workspace --all-targets -- -D warnings"
@@ -21,3 +24,14 @@ run = "cargo clippy --workspace --all-targets -- -D warnings"
 [tasks.test]
 run = "cargo nextest run --workspace --no-fail-fast"
 
+[tasks."perf:check"]
+description = "Compare Query's runtime and peak memory against HEAD on pinned projects"
+run = "cargo run --quiet --release --package query-bench -- check"
+
+[tasks."perf:record"]
+description = "Append the working copy's runtime and peak memory to benchmarks/results.jsonl"
+run = "cargo run --quiet --release --package query-bench -- record"
+
+[tasks."perf:clean"]
+description = "Remove downloaded benchmark inputs and cached baseline builds"
+run = "rm -rf .bench"

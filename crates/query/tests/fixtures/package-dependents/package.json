@@ -1,0 +1,11 @@
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "@fixture/ui": "1.2.0",
+    "@fixture/ui-other": "1.2.0"
+  }
+}

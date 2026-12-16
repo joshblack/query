@@ -1,0 +1,18 @@
+[
+  {
+    "kind": "workspace",
+    "id": "@."
+  },
+  {
+    "kind": "workspace",
+    "id": "@packages/app"
+  },
+  {
+    "kind": "module",
+    "id": "@input.ts"
+  },
+  {
+    "kind": "module",
+    "id": "@packages/app/input.ts"
+  }
+]

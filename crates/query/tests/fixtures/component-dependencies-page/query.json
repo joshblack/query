@@ -1,0 +1,8 @@
+{
+  "query": "list_component_dependencies",
+  "args": {
+    "component": "@input.tsx#T1",
+    "offset": 1,
+    "limit": 1
+  }
+}
