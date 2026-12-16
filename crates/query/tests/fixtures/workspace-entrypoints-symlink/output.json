@@ -1,0 +1,7 @@
+[
+  {
+    "id": "@packages/a#.",
+    "subpath": ".",
+    "moduleId": "@packages/a/index.ts"
+  }
+]

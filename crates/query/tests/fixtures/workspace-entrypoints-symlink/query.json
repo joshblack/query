@@ -1,0 +1,6 @@
+{
+  "query": "list_workspace_entrypoints",
+  "args": {
+    "workspace": "@packages/a"
+  }
+}

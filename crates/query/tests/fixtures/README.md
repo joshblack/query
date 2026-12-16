@@ -117,7 +117,8 @@ objects with an `id`, ordered by project-relative directory. `@.` denotes
 the root workspace when it has a `package.json`. Child workspaces must have
 a `package.json` and match the root's `workspaces` patterns in `package.json`
 or its `packages` patterns in `pnpm-workspace.yaml`. The pnpm case also
-covers an exclusion pattern.
+covers an exclusion pattern. A `**` pattern can match a directory symlink,
+but discovery does not search inside it, so symlink cycles end.
 
 Workspace-scoped specs use `args.workspace` with an ID from `list_workspaces`.
 
@@ -129,17 +130,26 @@ Workspace-scoped specs use `args.workspace` with an ID from `list_workspaces`.
 - `list_workspace_dependencies` lists direct manifest declarations, ordered
   by name, then manifest field. Each row has `name`, `kind` (the manifest
   field), `specifier` (the declared range or protocol), and `workspaceId`
-  (`null` for external packages).
+  (`null` for external packages). A `link:` specifier resolves relative to
+  the declaring workspace, with or without a lockfile.
 - `list_workspace_entrypoints` returns `{ id, subpath, moduleId }` rows in
   subpath order. `exports` supplies public subpaths. Conditional targets follow
   the project resolver's conditions and manifest order. Wildcards expand to
-  concrete subpaths backed by matching files. An explicit entrypoint with a
+  concrete subpaths backed by matching files, including files that ignore
+  rules hide, such as build output. Every `*` in a target takes the same
+  capture. A symlinked workspace contains the files under its target
+  directory. An explicit entrypoint with a
   missing target returns an error. Without `exports`,
   `module` takes precedence over `main` for the root entrypoint (`.`).
   Fixture IDs are `@workspace#subpath`, such as `@.#./feature`.
 - `list_workspace_entrypoint_exports` takes `args.entrypoint` and uses the
   `list_exports` output shape for the selected entrypoint's module, including
-  named re-exports and their spans.
+  named re-exports and their spans. Named re-exports resolve through
+  `export *` barrels and through package specifiers. A package specifier
+  resolves from `node_modules`, searching up from the importing module, and
+  then from a workspace with that package name. When a type and a value share
+  a name, the row uses the value's kind and span. A namespace is a value when
+  it declares runtime bindings, and a type otherwise.
 
 Package specs cover direct external dependencies and public entrypoints:
 
@@ -149,7 +159,8 @@ Package specs cover direct external dependencies and public entrypoints:
   rows sorted by name and then version. Identical rows appear once. Versions
   come from the declaring workspace's npm or pnpm lockfile resolution, or from
   the manifest's semver range when no resolution is available. Transitive
-  packages and local workspace links are not listed.
+  packages and local links (`workspace:` and `link:` specifiers, or lockfile
+  links) are not listed.
 - `list_package_entrypoints` takes `args.package` and `args.version`, and
   returns `{ subpath, moduleId }` rows in subpath order.
   `list_package_entrypoint_exports` also takes `args.subpath` and returns the

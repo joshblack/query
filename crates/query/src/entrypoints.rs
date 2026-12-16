@@ -86,20 +86,18 @@ impl Project {
                 subpaths.insert(subpath.to_owned());
             } else if let Some(target) = target
                 && let Some(target) = normalize(directory, target)
-                && let Some((head, tail)) = target.split_once('*')
+                && let Some((head, _)) = target.split_once('*')
             {
                 let files = match &mut files {
                     Some(files) => files,
-                    slot @ None => slot.insert(self.module_files(directory)?),
+                    slot @ None => slot.insert(self.export_target_files(directory)?),
                 };
                 for file in files.range(head.to_owned()..) {
-                    let Some(rest) = file.strip_prefix(head) else {
+                    if !file.starts_with(head) {
                         break;
-                    };
+                    }
                     if file.starts_with(&prefix)
-                        && let Some(capture) = rest
-                            .strip_suffix(tail)
-                            .filter(|capture| !capture.is_empty())
+                        && let Some(capture) = capture(&target, file)
                     {
                         subpaths.insert(subpath.replace('*', capture));
                     }
@@ -118,9 +116,17 @@ impl Project {
             .with_context(label)?;
         let path = self.root.join(&module);
         let resolved = path.canonicalize().with_context(label)?;
-        let workspace = self.root.join(directory);
+        // Compare canonical paths so a symlinked workspace contains its files.
+        let workspace = self
+            .root
+            .join(directory)
+            .canonicalize()
+            .with_context(label)?;
         ensure!(
-            resolved.starts_with(workspace) && resolved.is_file() && is_module(&path),
+            resolved.starts_with(&workspace)
+                && resolved.starts_with(&self.root)
+                && resolved.is_file()
+                && is_module(&path),
             "{}",
             label()
         );
@@ -134,10 +140,29 @@ pub(crate) fn deserialize_exports<'de, D: Deserializer<'de>>(
     Value::deserialize(deserializer).map(Some)
 }
 
-struct Targets<'a>(Vec<(&'a str, Option<&'a str>)>);
+/// The text `*` stands for when `target` expands to `file`. Every `*` in a
+/// target is replaced by the same capture.
+fn capture<'f>(target: &str, file: &'f str) -> Option<&'f str> {
+    let (head, tail) = target.split_once('*')?;
+    let rest = file.strip_prefix(head)?;
+    if !tail.contains('*') {
+        return rest
+            .strip_suffix(tail)
+            .filter(|capture| !capture.is_empty());
+    }
+    let (_, last) = target.rsplit_once('*')?;
+    if !rest.ends_with(last) {
+        return None;
+    }
+    rest.char_indices()
+        .map(|(start, character)| &rest[..start + character.len_utf8()])
+        .find(|capture| target.replace('*', capture) == file)
+}
+
+pub(crate) struct Targets<'a>(Vec<(&'a str, Option<&'a str>)>);
 
 impl<'a> Targets<'a> {
-    fn from_manifest(manifest: &'a Manifest) -> Self {
+    pub(crate) fn from_manifest(manifest: &'a Manifest) -> Self {
         let targets = match &manifest.exports {
             Some(Value::Object(map)) if map.keys().any(|key| key.starts_with('.')) => map
                 .iter()
@@ -155,7 +180,7 @@ impl<'a> Targets<'a> {
         Self(targets)
     }
 
-    fn find(&self, subpath: &str) -> Option<(Option<String>, bool)> {
+    pub(crate) fn find(&self, subpath: &str) -> Option<(Option<String>, bool)> {
         if let Some((_, target)) = self.0.iter().find(|(key, _)| *key == subpath) {
             return Some((target.map(str::to_owned), false));
         }

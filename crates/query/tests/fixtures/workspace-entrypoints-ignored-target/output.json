@@ -1,0 +1,7 @@
+[
+  {
+    "id": "@.#./feature",
+    "subpath": "./feature",
+    "moduleId": "@dist/feature.js"
+  }
+]

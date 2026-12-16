@@ -1,0 +1,6 @@
+{
+  "query": "list_workspace_dependencies",
+  "args": {
+    "workspace": "@packages/app"
+  }
+}

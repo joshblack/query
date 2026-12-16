@@ -1,0 +1,7 @@
+{
+  "name": "app",
+  "dependencies": {
+    "mod": "^1.0.0",
+    "shared": "link:../shared"
+  }
+}

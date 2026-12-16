@@ -9,13 +9,17 @@ use anyhow::{Context, Result, bail, ensure};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Declaration, ExportDefaultDeclarationKind, ImportDeclarationSpecifier, ImportOrExportKind,
-    Statement,
+    Statement, TSNamespaceDeclarationBody,
 };
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use serde::Serialize;
 
-use crate::{Project, project::normalize};
+use crate::{
+    Project,
+    entrypoints::Targets,
+    project::{Manifest, normalize},
+};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,7 +29,7 @@ pub struct Export {
     pub span: Span,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportKind {
     Type,
@@ -54,11 +58,24 @@ enum Binding {
 struct Module {
     locals: HashMap<String, Binding>,
     named: BTreeMap<String, (Binding, Span)>,
+    /// Sources of `export * from`, and whether each is `export type *`. They
+    /// resolve named lookups but are not listed as the module's own exports.
+    stars: Vec<(String, bool)>,
 }
 
 impl Module {
     fn add_declaration(&mut self, declaration: &Declaration<'_>, source: &str, exported: bool) {
         let mut add = |name: &str, kind, span| {
+            // A type and a value with the same name merge. The value decides
+            // the kind and the span, whatever the declaration order.
+            if kind == ExportKind::Type
+                && matches!(
+                    self.locals.get(name),
+                    Some(Binding::Declared(ExportKind::Value))
+                )
+            {
+                return;
+            }
             self.locals.insert(name.into(), Binding::Declared(kind));
             if exported {
                 self.named.insert(
@@ -93,6 +110,14 @@ impl Module {
             }
             Declaration::TSEnumDeclaration(node) => {
                 add(node.id.name.as_str(), ExportKind::Value, node.span);
+            }
+            Declaration::TSNamespaceDeclaration(node) => {
+                let kind = if namespace_has_values(&node.body) {
+                    ExportKind::Value
+                } else {
+                    ExportKind::Type
+                };
+                add(node.id.name.as_str(), kind, node.span);
             }
             _ => {}
         }
@@ -147,6 +172,26 @@ impl Module {
                     }
                 }
                 Statement::ExportDefaultDeclaration(node) => {
+                    let local = match &node.declaration {
+                        ExportDefaultDeclarationKind::FunctionDeclaration(function) => function
+                            .id
+                            .as_ref()
+                            .map(|id| (id.name.as_str(), ExportKind::Value)),
+                        ExportDefaultDeclarationKind::ClassDeclaration(class) => class
+                            .id
+                            .as_ref()
+                            .map(|id| (id.name.as_str(), ExportKind::Value)),
+                        ExportDefaultDeclarationKind::TSInterfaceDeclaration(interface) => {
+                            Some((interface.id.name.as_str(), ExportKind::Type))
+                        }
+                        _ => None,
+                    };
+                    if let Some((name, kind)) = local {
+                        module
+                            .locals
+                            .entry(name.into())
+                            .or_insert(Binding::Declared(kind));
+                    }
                     let binding = match &node.declaration {
                         ExportDefaultDeclarationKind::Identifier(identifier) => {
                             Binding::Local(identifier.name.to_string())
@@ -170,6 +215,15 @@ impl Module {
                             name.name().to_string(),
                             (Binding::Declared(kind.unwrap_or(ExportKind::Value)), span),
                         );
+                    } else {
+                        module.stars.push((
+                            node.source
+                                .value
+                                .as_str()
+                                .context("invalid export source")?
+                                .into(),
+                            kind.is_some(),
+                        ));
                     }
                 }
                 Statement::ImportDeclaration(node) => {
@@ -220,6 +274,33 @@ impl Module {
     }
 }
 
+/// Whether a namespace creates a runtime object. Namespaces that hold only
+/// types are types themselves.
+fn namespace_has_values(body: &TSNamespaceDeclarationBody<'_>) -> bool {
+    match body {
+        TSNamespaceDeclarationBody::TSNamespaceDeclaration(node) => {
+            namespace_has_values(&node.body)
+        }
+        TSNamespaceDeclarationBody::TSModuleBlock(block) => {
+            block.body.iter().any(|statement| match statement {
+                Statement::ExportDeclaration(node) => declaration_has_values(&node.declaration),
+                Statement::EmptyStatement(_) => false,
+                statement => statement
+                    .as_declaration()
+                    .is_none_or(declaration_has_values),
+            })
+        }
+    }
+}
+
+fn declaration_has_values(declaration: &Declaration<'_>) -> bool {
+    match declaration {
+        Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => false,
+        Declaration::TSNamespaceDeclaration(node) => namespace_has_values(&node.body),
+        _ => true,
+    }
+}
+
 fn is_type(first: ImportOrExportKind, second: ImportOrExportKind) -> bool {
     first == ImportOrExportKind::Type || second == ImportOrExportKind::Type
 }
@@ -249,20 +330,66 @@ impl ExportReader<'_> {
     }
 
     fn resolve(&self, from: &str, specifier: &str) -> Result<String> {
-        let candidate = (specifier.starts_with("./") || specifier.starts_with("../"))
-            .then(|| {
-                normalize(
-                    from.rsplit_once('/').map_or(".", |(parent, _)| parent),
-                    specifier,
-                )
-            })
-            .flatten()
-            .with_context(|| format!("Cannot resolve {specifier:?} from {from}"))?;
+        let unresolved = || format!("Cannot resolve {specifier:?} from {from}");
+        let candidate = if specifier.starts_with("./") || specifier.starts_with("../") {
+            normalize(parent(from), specifier)
+        } else {
+            self.resolve_package(from, specifier)?
+        };
+        candidate
+            .and_then(|candidate| self.resolve_file(&candidate))
+            .with_context(unresolved)
+    }
+
+    /// Resolves `name` or `name/subpath` to the file its manifest names. It
+    /// looks in `node_modules` from the importing module upward, then in
+    /// workspaces by package name, so it works before dependencies install.
+    fn resolve_package(&self, from: &str, specifier: &str) -> Result<Option<String>> {
+        let split = if specifier.starts_with('@') {
+            specifier.match_indices('/').nth(1).map(|(index, _)| index)
+        } else {
+            specifier.find('/')
+        };
+        let (name, subpath) = match split {
+            Some(index) => (&specifier[..index], format!(".{}", &specifier[index..])),
+            None => (specifier, ".".to_owned()),
+        };
+        if name.is_empty() || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
+            return Ok(None);
+        }
+        let mut directory = parent(from);
+        loop {
+            let package = join(directory, &format!("node_modules/{name}"));
+            if self
+                .project
+                .root
+                .join(&package)
+                .join("package.json")
+                .is_file()
+            {
+                let manifest = self.project.read_manifest(&package)?;
+                return Ok(package_target(&manifest, &subpath)
+                    .and_then(|target| normalize(&package, &target)));
+            }
+            if directory == "." {
+                break;
+            }
+            directory = parent(directory);
+        }
+        Ok(self
+            .project
+            .workspace_named(name)?
+            .and_then(|(directory, manifest)| {
+                package_target(manifest, &subpath).and_then(|target| normalize(directory, &target))
+            }))
+    }
+
+    fn resolve_file(&self, candidate: &str) -> Option<String> {
         let exists = |path: &str| {
             self.project.root.join(path).is_file() && crate::project::is_module(Path::new(path))
         };
-        if exists(&candidate) {
-            return Ok(candidate);
+        if exists(candidate) {
+            return Some(candidate.to_owned());
         }
         if let Some((base, extension)) = candidate.rsplit_once('.') {
             let alternatives: &[&str] = match extension {
@@ -274,19 +401,19 @@ impl ExportReader<'_> {
             for extension in alternatives {
                 let path = format!("{base}.{extension}");
                 if exists(&path) {
-                    return Ok(path);
+                    return Some(path);
                 }
             }
         }
-        for stem in [candidate.clone(), format!("{candidate}/index")] {
+        for stem in [candidate.to_owned(), format!("{candidate}/index")] {
             for extension in ["ts", "tsx", "d.ts", "js", "jsx", "mts", "cts", "mjs", "cjs"] {
                 let path = format!("{stem}.{extension}");
                 if exists(&path) {
-                    return Ok(path);
+                    return Some(path);
                 }
             }
         }
-        bail!("Cannot resolve {specifier:?} from {from}");
+        None
     }
 
     fn kind(
@@ -318,19 +445,73 @@ impl ExportReader<'_> {
         name: &str,
         active: &mut HashSet<(String, String)>,
     ) -> Result<ExportKind> {
+        self.find_export(path, name, active)?
+            .with_context(|| format!("cannot resolve export {name:?} in {path}"))
+    }
+
+    /// The kind of `name` exported by `path`, or `None` when no named export
+    /// or `export *` source provides it. A lookup already in progress returns
+    /// `None`, so export cycles end instead of recursing.
+    fn find_export(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ExportKind>> {
         let key = (path.to_owned(), name.to_owned());
-        ensure!(
-            active.insert(key.clone()),
-            "cyclic export {name:?} in {path}"
-        );
-        let module = self.module(path)?;
-        let (reference, _) = module
-            .named
-            .get(name)
-            .with_context(|| format!("cannot resolve export {name:?} in {path}"))?;
-        let kind = self.kind(path, &module, reference, active);
+        if !active.insert(key.clone()) {
+            return Ok(None);
+        }
+        let found = self.find_own_export(path, name, active);
         active.remove(&key);
-        kind
+        found
+    }
+
+    fn find_own_export(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ExportKind>> {
+        let module = self.module(path)?;
+        if let Some((reference, _)) = module.named.get(name) {
+            return self.kind(path, &module, reference, active).map(Some);
+        }
+        // `export *` never forwards a default export.
+        if name == "default" {
+            return Ok(None);
+        }
+        for (source, type_only) in &module.stars {
+            let target = self.resolve(path, source)?;
+            if let Some(kind) = self.find_export(&target, name, active)? {
+                return Ok(Some(if *type_only { ExportKind::Type } else { kind }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// The target `subpath` maps to in a package manifest, relative to the package.
+fn package_target(manifest: &Manifest, subpath: &str) -> Option<String> {
+    if manifest.exports.is_none() && subpath != "." {
+        return Some(subpath.to_owned());
+    }
+    match Targets::from_manifest(manifest).find(subpath) {
+        Some((target, _)) => target,
+        None if manifest.exports.is_none() => Some("./index".to_owned()),
+        None => None,
+    }
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or(".", |(parent, _)| parent)
+}
+
+fn join(directory: &str, child: &str) -> String {
+    if directory == "." {
+        child.to_owned()
+    } else {
+        format!("{directory}/{child}")
     }
 }
 

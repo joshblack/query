@@ -211,10 +211,21 @@ impl Project {
     }
 
     pub(crate) fn module_files(&self, directory: &str) -> Result<BTreeSet<String>> {
+        self.walk_modules(directory, true)
+    }
+
+    /// Package `exports` can point at build output that ignore files hide from
+    /// source discovery, so expanding them uses no ignore rules.
+    pub(crate) fn export_target_files(&self, directory: &str) -> Result<BTreeSet<String>> {
+        self.walk_modules(directory, false)
+    }
+
+    fn walk_modules(&self, directory: &str, ignore_rules: bool) -> Result<BTreeSet<String>> {
         let walker = WalkBuilder::new(self.root.join(directory))
+            .standard_filters(ignore_rules)
             .filter_entry(|entry| {
                 if entry.file_type().is_some_and(|kind| kind.is_dir()) {
-                    return entry.file_name() != "node_modules";
+                    return !matches!(entry.file_name().to_str(), Some("node_modules" | ".git"));
                 }
                 is_module(entry.path())
             })
@@ -306,8 +317,7 @@ impl Project {
             .dependencies()
             .filter_map(move |(name, kind, specifier)| {
                 let resolution = lockfile.resolve(path, name, kind);
-                if matches!(resolution, Resolution::Link(_)) || specifier.starts_with("workspace:")
-                {
+                if matches!(resolution, Resolution::Link(_)) || is_local(specifier) {
                     return None;
                 }
                 let version = match resolution {
@@ -331,7 +341,9 @@ impl Project {
         let target = match resolution {
             Resolution::Link(Link::Root(target)) => normalize(".", target),
             Resolution::Link(Link::Relative(target)) => normalize(path, target),
-            _ => None,
+            _ => specifier
+                .strip_prefix("link:")
+                .and_then(|target| normalize(path, target)),
         };
         let known = |target: &str| {
             self.workspaces
@@ -348,13 +360,25 @@ impl Project {
             return Ok(normalize(path, protocol).and_then(|target| known(&target)));
         }
         let target_name = protocol.rsplit_once('@').map_or(name, |(alias, _)| alias);
+        Ok(self.workspace_named(target_name)?.map(|(path, _)| path))
+    }
+
+    /// The workspace whose manifest declares `name`.
+    pub(crate) fn workspace_named(&self, name: &str) -> Result<Option<(&str, &Manifest)>> {
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
-            if manifest.name.as_deref() == Some(target_name) {
-                return Ok(Some(path));
+            if manifest.name.as_deref() == Some(name) {
+                return Ok(Some((path, manifest)));
             }
         }
         Ok(None)
+    }
+
+    /// Reads the manifest in a project-relative directory outside discovery,
+    /// such as an installed package.
+    pub(crate) fn read_manifest(&self, directory: &str) -> Result<Manifest> {
+        let file = self.root.join(directory).join("package.json");
+        read_optional(&file, json)?.with_context(|| format!("missing {}", file.display()))
     }
 
     fn lockfile(&self) -> Result<Lockfile> {
@@ -388,8 +412,8 @@ fn expand_pattern(root: &Path, pattern: &str, candidates: &mut BTreeSet<String>)
                 .compile_matcher();
             for directory in &directories {
                 for child in children(root, directory)? {
-                    if !child.starts_with('.') && matcher.is_match(&child) {
-                        next.push(join(directory, &child));
+                    if !child.name.starts_with('.') && matcher.is_match(&child.name) {
+                        next.push(join(directory, &child.name));
                     }
                 }
             }
@@ -411,7 +435,12 @@ fn expand_pattern(root: &Path, pattern: &str, candidates: &mut BTreeSet<String>)
     Ok(())
 }
 
-fn children(root: &Path, directory: &str) -> Result<Vec<String>> {
+struct Child {
+    name: String,
+    symlink: bool,
+}
+
+fn children(root: &Path, directory: &str) -> Result<Vec<Child>> {
     let path = root.join(directory);
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
@@ -427,7 +456,10 @@ fn children(root: &Path, directory: &str) -> Result<Vec<String>> {
             continue;
         };
         if is_dir && name != "node_modules" {
-            names.push(name);
+            names.push(Child {
+                name,
+                symlink: kind.is_symlink(),
+            });
         }
     }
     Ok(names)
@@ -438,8 +470,16 @@ fn descendants(root: &Path, directory: &str, out: &mut Vec<String>) -> Result<()
         out.push(directory.to_owned());
     }
     for child in children(root, directory)? {
-        if !child.starts_with('.') {
-            descendants(root, &join(directory, &child), out)?;
+        if child.name.starts_with('.') {
+            continue;
+        }
+        let path = join(directory, &child.name);
+        // Following directory symlinks during recursion can loop forever, so
+        // a symlink can match a pattern but is never searched.
+        if child.symlink {
+            out.push(path);
+        } else {
+            descendants(root, &path, out)?;
         }
     }
     Ok(())
@@ -451,6 +491,11 @@ fn join(directory: &str, child: &str) -> String {
     } else {
         format!("{directory}/{child}")
     }
+}
+
+/// Declarations that point at code in this project instead of the registry.
+fn is_local(specifier: &str) -> bool {
+    specifier.starts_with("workspace:") || specifier.starts_with("link:")
 }
 
 pub(crate) fn is_module(path: &Path) -> bool {

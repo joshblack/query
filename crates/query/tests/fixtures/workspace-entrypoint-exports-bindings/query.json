@@ -1,0 +1,6 @@
+{
+  "query": "list_workspace_entrypoint_exports",
+  "args": {
+    "entrypoint": "@.#."
+  }
+}
