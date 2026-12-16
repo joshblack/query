@@ -15,14 +15,36 @@ pub struct Sample {
     pub peak_rss: u64,
 }
 
-/// Runs `binary` once in `cwd` and reports its wall time and peak resident
-/// set size. Output is discarded except stderr, which is kept in `log` so a
-/// failing run can be explained.
+/// Runs each step of a workload once, in order, in `cwd`. Wall time is the sum
+/// across steps and peak RSS is the largest step's, since each step is its own
+/// process. Stderr from every step is kept in `log` so a failing run can be
+/// explained.
 pub fn sample(
+    binary: &Path,
+    cwd: &Path,
+    steps: &[Vec<String>],
+    threads: Threads,
+    log: &Path,
+) -> Result<Sample> {
+    let log_file = File::create(log)?;
+    let mut total = Sample {
+        wall: Duration::ZERO,
+        peak_rss: 0,
+    };
+    for args in steps {
+        let step = run(binary, cwd, args, threads, &log_file, log)?;
+        total.wall += step.wall;
+        total.peak_rss = total.peak_rss.max(step.peak_rss);
+    }
+    Ok(total)
+}
+
+fn run(
     binary: &Path,
     cwd: &Path,
     args: &[String],
     threads: Threads,
+    log_file: &File,
     log: &Path,
 ) -> Result<Sample> {
     let mut command = Command::new(binary);
@@ -31,7 +53,7 @@ pub fn sample(
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(File::create(log)?);
+        .stderr(log_file.try_clone()?);
     match threads {
         Threads::Default => {
             command.env_remove("RAYON_NUM_THREADS");

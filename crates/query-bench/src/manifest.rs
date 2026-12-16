@@ -41,7 +41,10 @@ pub struct Case {
     pub name: String,
     pub workload: String,
     pub project: usize,
-    pub args: Vec<String>,
+    /// Commands to run in order against the same input, without `query`.
+    /// A one-step workload measures a single command; several steps simulate
+    /// a session of related queries.
+    pub steps: Vec<Vec<String>>,
     pub threads: Threads,
     /// Defined in the ignored local manifest. Results for local cases stay
     /// out of tracked files.
@@ -76,7 +79,10 @@ struct RawProject {
 struct RawWorkload {
     name: String,
     project: String,
-    args: Vec<String>,
+    #[serde(default)]
+    args: Option<Vec<String>>,
+    #[serde(default)]
+    steps: Option<Vec<Vec<String>>>,
     #[serde(default)]
     threads: Vec<NonZeroUsize>,
     #[serde(skip)]
@@ -144,8 +150,19 @@ impl Manifest {
                     workload.project
                 );
             };
+            let steps = match (workload.args, workload.steps) {
+                (Some(args), None) => vec![args],
+                (None, Some(steps)) => {
+                    ensure!(
+                        !steps.is_empty(),
+                        "workload {name:?} expected at least one step"
+                    );
+                    steps
+                }
+                _ => bail!("workload {name:?} expected exactly one of `args` or `steps`"),
+            };
             ensure!(
-                !workload.args.is_empty(),
+                steps.iter().all(|args| !args.is_empty()),
                 "workload {name:?} expected at least one argument"
             );
 
@@ -173,7 +190,7 @@ impl Manifest {
                     },
                     workload: name.clone(),
                     project,
-                    args: workload.args.clone(),
+                    steps: steps.clone(),
                     threads,
                     local: workload.local,
                 });
@@ -273,6 +290,15 @@ mod tests {
     }
 
     #[test]
+    fn parses_steps_in_order() -> Result<()> {
+        let manifest = manifest(
+            "[[workload]]\nname = \"w\"\nproject = \"p\"\nsteps = [[\"b\"], [\"a\", \"x\"]]\n",
+        )?;
+        assert_eq!(manifest.cases[0].steps, [vec!["b"], vec!["a", "x"]]);
+        Ok(())
+    }
+
+    #[test]
     fn rejects_invalid_workloads() {
         let cases = [
             (
@@ -290,6 +316,18 @@ mod tests {
             (
                 "[[workload]]\nname = \"w\"\nproject = \"p\"\nargs = [\"x\"]\nthreads = [2, 2]\n",
                 "duplicate thread counts",
+            ),
+            (
+                "[[workload]]\nname = \"w\"\nproject = \"p\"\nargs = [\"x\"]\nsteps = [[\"y\"]]\n",
+                "exactly one of `args` or `steps`",
+            ),
+            (
+                "[[workload]]\nname = \"w\"\nproject = \"p\"\nsteps = []\n",
+                "at least one step",
+            ),
+            (
+                "[[workload]]\nname = \"w\"\nproject = \"p\"\nsteps = [[\"x\"], []]\n",
+                "at least one argument",
             ),
         ];
         for (input, expected) in cases {

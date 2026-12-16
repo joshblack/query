@@ -81,7 +81,12 @@ pub struct Row {
     workload: String,
     threads: String,
     input: String,
-    args: Vec<String>,
+    /// Single-command workloads keep `args`, so their rows stay comparable
+    /// with earlier history. Multi-step workloads record `steps` instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    args: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps: Option<Vec<Vec<String>>>,
     runs: usize,
     machine: Machine,
     time_ms: Stats<f64>,
@@ -117,7 +122,8 @@ impl Row {
                 Threads::Fixed(count) => count.to_string(),
             },
             input: format!("{}@{}", repo.as_str(), rev.as_str()),
-            args: case.args.clone(),
+            args: (case.steps.len() == 1).then(|| case.steps[0].clone()),
+            steps: (case.steps.len() > 1).then(|| case.steps.clone()),
             runs: samples.len(),
             machine: Machine::current(),
             time_ms: Stats::new(

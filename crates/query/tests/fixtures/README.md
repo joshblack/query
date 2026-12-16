@@ -9,7 +9,21 @@ and its error must include every fragment.
 
 Each case folder is the project root. Queries take and return module IDs, not
 paths. In fixtures, write a module ID as `@<path>`, where `<path>` is relative
-to the case folder. This keeps fixtures independent of the eventual ID format.
+to the case folder. This keeps fixtures independent of the ID format.
+
+Queries return opaque IDs. Each part is an xxHash3-64 written as 11
+base64url characters, and IDs inside a workspace start with that
+workspace's hash:
+
+| Kind       | Format            | Fixture placeholder    |
+| ---------- | ----------------- | ---------------------- |
+| Workspace  | `w_<ws>`          | `@packages/a`          |
+| Module     | `m_<ws><path>`    | `@packages/a/index.ts` |
+| Entrypoint | `e_<ws><subpath>` | `@packages/a#./x`      |
+
+A module's workspace is its nearest workspace, or none.
+`project_workspace_fixtures` translates placeholders into IDs before it runs
+a query and compares the result.
 
 ```json
 {
@@ -154,7 +168,9 @@ Package specs cover direct external dependencies and public entrypoints:
 without running queries or comparing results. Module and component selectors
 must point to a fixture file. Workspace selectors must point to a fixture
 manifest, and entrypoint selectors must name a public subpath.
+`project_workspace_fixtures` runs the project and workspace queries and
+compares their results.
 
 ```sh
-cargo nextest run --workspace -E 'test(query_fixture_specs)'
+cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures)'
 ```

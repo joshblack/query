@@ -1,0 +1,621 @@
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+
+use anyhow::{Context, Result, ensure};
+use globset::{GlobBuilder, GlobSetBuilder};
+use ignore::WalkBuilder;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+
+use crate::id::{ModuleId, WorkspaceId};
+
+#[derive(Debug, Serialize)]
+pub struct Workspace {
+    pub id: WorkspaceId,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WorkspaceModule {
+    pub id: ModuleId,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceDependency {
+    pub name: String,
+    pub kind: &'static str,
+    pub specifier: String,
+    pub workspace_id: Option<WorkspaceId>,
+}
+
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Package {
+    pub name: String,
+    pub version: String,
+}
+
+/// A project rooted at one directory. IDs use project-relative paths prefixed with `@`.
+pub struct Project {
+    pub(crate) root: PathBuf,
+    /// Manifests load on first use, so discovery only checks that they exist.
+    workspaces: BTreeMap<String, OnceLock<Manifest>>,
+    ids: HashMap<WorkspaceId, String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Manifest {
+    name: Option<String>,
+    workspaces: WorkspacePatterns,
+    dependencies: BTreeMap<String, String>,
+    dev_dependencies: BTreeMap<String, String>,
+    optional_dependencies: BTreeMap<String, String>,
+    peer_dependencies: BTreeMap<String, String>,
+    #[serde(deserialize_with = "crate::entrypoints::deserialize_exports")]
+    pub(crate) exports: Option<Value>,
+    pub(crate) module: Option<String>,
+    pub(crate) main: Option<String>,
+}
+
+impl Manifest {
+    fn dependencies(&self) -> impl Iterator<Item = (&str, &'static str, &str)> {
+        [
+            ("dependencies", &self.dependencies),
+            ("devDependencies", &self.dev_dependencies),
+            ("optionalDependencies", &self.optional_dependencies),
+            ("peerDependencies", &self.peer_dependencies),
+        ]
+        .into_iter()
+        .flat_map(|(kind, declarations)| {
+            declarations
+                .iter()
+                .map(move |(name, specifier)| (name.as_str(), kind, specifier.as_str()))
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WorkspacePatterns {
+    List(Vec<String>),
+    Object { packages: Vec<String> },
+}
+
+impl Default for WorkspacePatterns {
+    fn default() -> Self {
+        Self::List(Vec::new())
+    }
+}
+
+impl WorkspacePatterns {
+    fn iter(&self) -> impl Iterator<Item = &str> {
+        let patterns = match self {
+            Self::List(patterns) | Self::Object { packages: patterns } => patterns,
+        };
+        patterns.iter().map(String::as_str)
+    }
+}
+
+#[derive(Deserialize)]
+struct PnpmWorkspace {
+    #[serde(default)]
+    packages: Vec<String>,
+}
+
+impl Project {
+    /// Discover workspace manifests without scanning source modules.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref();
+        let root = root
+            .canonicalize()
+            .with_context(|| format!("resolve project root {}", root.display()))?;
+        ensure!(root.is_dir(), "{} is not a directory", root.display());
+        let root_manifest: Option<Manifest> = read_optional(&root.join("package.json"), json)?;
+        let pnpm: Option<PnpmWorkspace> = read_optional(&root.join("pnpm-workspace.yaml"), yaml)?;
+        let mut includes = GlobSetBuilder::new();
+        let mut excludes = GlobSetBuilder::new();
+        let mut candidates = BTreeSet::new();
+        let patterns = root_manifest
+            .iter()
+            .flat_map(|manifest| manifest.workspaces.iter())
+            .chain(
+                pnpm.iter()
+                    .flat_map(|workspace| workspace.packages.iter().map(String::as_str)),
+            );
+        for pattern in patterns {
+            let (pattern, excluded) = match pattern.strip_prefix('!') {
+                Some(pattern) => (pattern, true),
+                None => (pattern, false),
+            };
+            let pattern = pattern
+                .strip_prefix("./")
+                .unwrap_or(pattern)
+                .trim_end_matches('/');
+            let glob = GlobBuilder::new(pattern).literal_separator(true).build()?;
+            if excluded {
+                excludes.add(glob);
+            } else {
+                includes.add(glob);
+                expand_pattern(&root, pattern, &mut candidates)?;
+            }
+        }
+        let includes = includes.build()?;
+        let excludes = excludes.build()?;
+        let mut workspaces = BTreeMap::new();
+        if let Some(manifest) = root_manifest {
+            workspaces.insert(String::from("."), OnceLock::from(manifest));
+        }
+        for directory in candidates {
+            let path = Path::new(&directory);
+            if includes.is_match(path)
+                && !excludes.is_match(path)
+                && root.join(path).join("package.json").is_file()
+            {
+                workspaces.insert(directory, OnceLock::new());
+            }
+        }
+        let ids = workspaces
+            .keys()
+            .map(|path| (WorkspaceId::from_path(path), path.clone()))
+            .collect();
+        Ok(Self {
+            root,
+            workspaces,
+            ids,
+        })
+    }
+
+    pub fn list_workspaces(&self) -> Vec<Workspace> {
+        self.workspaces
+            .keys()
+            .map(|path| Workspace {
+                id: WorkspaceId::from_path(path),
+            })
+            .collect()
+    }
+
+    pub fn list_workspace_modules(&self, workspace: &WorkspaceId) -> Result<Vec<WorkspaceModule>> {
+        let (directory, _) = self.workspace(workspace)?;
+        Ok(self
+            .module_files(directory)?
+            .iter()
+            .filter(|file| self.owner(file) == Some(directory))
+            .map(|path| WorkspaceModule {
+                id: ModuleId::new(Some(*workspace), path),
+            })
+            .collect())
+    }
+
+    /// The nearest workspace directory that contains `file`.
+    fn owner(&self, file: &str) -> Option<&str> {
+        Path::new(file)
+            .ancestors()
+            .skip(1)
+            .map(|ancestor| ancestor.to_str().filter(|s| !s.is_empty()).unwrap_or("."))
+            .find_map(|ancestor| {
+                self.workspaces
+                    .get_key_value(ancestor)
+                    .map(|(path, _)| path.as_str())
+            })
+    }
+
+    pub(crate) fn module_id(&self, file: &str) -> ModuleId {
+        ModuleId::new(self.owner(file).map(WorkspaceId::from_path), file)
+    }
+
+    pub(crate) fn module_files(&self, directory: &str) -> Result<BTreeSet<String>> {
+        let walker = WalkBuilder::new(self.root.join(directory))
+            .filter_entry(|entry| {
+                if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                    return entry.file_name() != "node_modules";
+                }
+                is_module(entry.path())
+            })
+            .build();
+        let mut files = BTreeSet::new();
+        for entry in walker {
+            let entry = entry?;
+            if entry.file_type().is_some_and(|kind| kind.is_file()) {
+                files.insert(relative_id_path(entry.path().strip_prefix(&self.root)?)?);
+            }
+        }
+        Ok(files)
+    }
+
+    pub fn list_workspace_dependencies(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<Vec<WorkspaceDependency>> {
+        let (path, manifest) = self.workspace(workspace)?;
+        let lockfile = self.lockfile()?;
+        let mut rows = Vec::new();
+        for (name, kind, specifier) in manifest.dependencies() {
+            let resolution = lockfile.resolve(path, name, kind);
+            rows.push(WorkspaceDependency {
+                name: name.into(),
+                kind,
+                specifier: specifier.into(),
+                workspace_id: self
+                    .linked_workspace(path, name, specifier, resolution)?
+                    .map(WorkspaceId::from_path),
+            });
+        }
+        rows.sort_by(|a, b| (&a.name, a.kind).cmp(&(&b.name, b.kind)));
+        Ok(rows)
+    }
+
+    pub fn list_packages(&self) -> Result<Vec<Package>> {
+        let lockfile = self.lockfile()?;
+        let mut packages = BTreeSet::new();
+        for workspace in self.manifests() {
+            let (path, manifest) = workspace?;
+            packages.extend(self.packages(path, manifest, &lockfile));
+        }
+        Ok(packages.into_iter().collect())
+    }
+
+    pub fn list_workspace_packages(&self, workspace: &WorkspaceId) -> Result<Vec<Package>> {
+        let (path, manifest) = self.workspace(workspace)?;
+        let lockfile = self.lockfile()?;
+        Ok(self
+            .packages(path, manifest, &lockfile)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect())
+    }
+
+    pub(crate) fn workspace(&self, workspace: &WorkspaceId) -> Result<(&str, &Manifest)> {
+        let path = self
+            .ids
+            .get(workspace)
+            .with_context(|| format!("unknown workspace {workspace}"))?;
+        Ok((path, self.manifest(path)?))
+    }
+
+    fn manifest(&self, path: &str) -> Result<&Manifest> {
+        let slot = &self.workspaces[path];
+        if let Some(manifest) = slot.get() {
+            return Ok(manifest);
+        }
+        let file = self.root.join(path).join("package.json");
+        let manifest =
+            read_optional(&file, json)?.with_context(|| format!("missing {}", file.display()))?;
+        Ok(slot.get_or_init(|| manifest))
+    }
+
+    fn manifests(&self) -> impl Iterator<Item = Result<(&str, &Manifest)>> {
+        self.workspaces
+            .keys()
+            .map(|path| Ok((path.as_str(), self.manifest(path)?)))
+    }
+
+    fn packages<'a>(
+        &'a self,
+        path: &'a str,
+        manifest: &'a Manifest,
+        lockfile: &'a Lockfile,
+    ) -> impl Iterator<Item = Package> + 'a {
+        manifest
+            .dependencies()
+            .filter_map(move |(name, kind, specifier)| {
+                let resolution = lockfile.resolve(path, name, kind);
+                if matches!(resolution, Resolution::Link(_)) || specifier.starts_with("workspace:")
+                {
+                    return None;
+                }
+                let version = match resolution {
+                    Resolution::Version(version) => version,
+                    _ => specifier,
+                };
+                Some(Package {
+                    name: name.into(),
+                    version: version.into(),
+                })
+            })
+    }
+
+    fn linked_workspace(
+        &self,
+        path: &str,
+        name: &str,
+        specifier: &str,
+        resolution: Resolution<'_>,
+    ) -> Result<Option<&str>> {
+        let target = match resolution {
+            Resolution::Link(Link::Root(target)) => normalize(".", target),
+            Resolution::Link(Link::Relative(target)) => normalize(path, target),
+            _ => None,
+        };
+        let known = |target: &str| {
+            self.workspaces
+                .get_key_value(target)
+                .map(|(path, _)| path.as_str())
+        };
+        if let Some(target) = target {
+            return Ok(known(&target));
+        }
+        let Some(protocol) = specifier.strip_prefix("workspace:") else {
+            return Ok(None);
+        };
+        if protocol.starts_with("./") || protocol.starts_with("../") {
+            return Ok(normalize(path, protocol).and_then(|target| known(&target)));
+        }
+        let target_name = protocol.rsplit_once('@').map_or(name, |(alias, _)| alias);
+        for workspace in self.manifests() {
+            let (path, manifest) = workspace?;
+            if manifest.name.as_deref() == Some(target_name) {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
+    }
+
+    fn lockfile(&self) -> Result<Lockfile> {
+        let pnpm = read_optional(&self.root.join("pnpm-lock.yaml"), yaml)?;
+        if let Some(pnpm) = pnpm {
+            return Ok(Lockfile::Pnpm(pnpm));
+        }
+        let npm = read_optional(&self.root.join("package-lock.json"), json)?;
+        Ok(npm.map_or(Lockfile::None, Lockfile::Npm))
+    }
+}
+
+/// Adds directories that may match `pattern`. Each wildcard segment lists one
+/// directory, so discovery does not walk subtrees the pattern cannot reach.
+fn expand_pattern(root: &Path, pattern: &str, candidates: &mut BTreeSet<String>) -> Result<()> {
+    let mut directories = vec![String::new()];
+    for segment in pattern.split('/').filter(|segment| !segment.is_empty()) {
+        let mut next = Vec::new();
+        if segment == "**" || segment.contains(['{', '[', '\\']) {
+            // These can match any depth or span separators; the full glob filters later.
+            for directory in &directories {
+                descendants(root, directory, &mut next)?;
+            }
+            candidates.extend(next);
+            return Ok(());
+        }
+        if segment.contains(['*', '?']) {
+            let matcher = GlobBuilder::new(segment)
+                .literal_separator(true)
+                .build()?
+                .compile_matcher();
+            for directory in &directories {
+                for child in children(root, directory)? {
+                    if !child.starts_with('.') && matcher.is_match(&child) {
+                        next.push(join(directory, &child));
+                    }
+                }
+            }
+        } else {
+            for directory in &directories {
+                let child = join(directory, segment);
+                if root.join(&child).is_dir() {
+                    next.push(child);
+                }
+            }
+        }
+        directories = next;
+    }
+    candidates.extend(
+        directories
+            .into_iter()
+            .filter(|directory| !directory.is_empty()),
+    );
+    Ok(())
+}
+
+fn children(root: &Path, directory: &str) -> Result<Vec<String>> {
+    let path = root.join(directory);
+    let entries = match fs::read_dir(&path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let is_dir = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if is_dir && name != "node_modules" {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+fn descendants(root: &Path, directory: &str, out: &mut Vec<String>) -> Result<()> {
+    if !directory.is_empty() {
+        out.push(directory.to_owned());
+    }
+    for child in children(root, directory)? {
+        if !child.starts_with('.') {
+            descendants(root, &join(directory, &child), out)?;
+        }
+    }
+    Ok(())
+}
+
+fn join(directory: &str, child: &str) -> String {
+    if directory.is_empty() {
+        child.to_owned()
+    } else {
+        format!("{directory}/{child}")
+    }
+}
+
+pub(crate) fn is_module(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|extension| extension.to_str()),
+        Some("js" | "jsx" | "cjs" | "mjs" | "ts" | "tsx" | "cts" | "mts")
+    )
+}
+
+fn relative_id_path(path: &Path) -> Result<String> {
+    Ok(path
+        .iter()
+        .map(|part| part.to_str().context("project path is not UTF-8"))
+        .collect::<Result<Vec<_>>>()?
+        .join("/"))
+}
+
+pub(crate) fn normalize(directory: &str, target: &str) -> Option<String> {
+    if target.starts_with('/') || target.contains(['\\', ':', '#']) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for part in directory.split('/').chain(target.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(if parts.is_empty() {
+        ".".into()
+    } else {
+        parts.join("/")
+    })
+}
+
+fn read_optional<T>(path: &Path, parse: impl FnOnce(&str) -> Result<T>) -> Result<Option<T>> {
+    match fs::read_to_string(path) {
+        Ok(source) => parse(&source)
+            .map(Some)
+            .with_context(|| format!("parse {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+fn json<T: DeserializeOwned>(source: &str) -> Result<T> {
+    Ok(serde_json::from_str(source)?)
+}
+
+fn yaml<T: DeserializeOwned>(source: &str) -> Result<T> {
+    Ok(serde_yaml_ng::from_str(source)?)
+}
+
+enum Lockfile {
+    None,
+    Npm(NpmLockfile),
+    Pnpm(PnpmLockfile),
+}
+
+#[derive(Deserialize)]
+struct NpmLockfile {
+    #[serde(default)]
+    packages: BTreeMap<String, NpmPackage>,
+}
+
+#[derive(Deserialize)]
+struct NpmPackage {
+    version: Option<String>,
+    resolved: Option<String>,
+    #[serde(default)]
+    link: bool,
+}
+
+#[derive(Deserialize)]
+struct PnpmLockfile {
+    #[serde(default)]
+    importers: BTreeMap<String, PnpmImporter>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct PnpmImporter {
+    dependencies: BTreeMap<String, PnpmDependency>,
+    dev_dependencies: BTreeMap<String, PnpmDependency>,
+    optional_dependencies: BTreeMap<String, PnpmDependency>,
+    peer_dependencies: BTreeMap<String, PnpmDependency>,
+}
+
+impl PnpmImporter {
+    fn dependency(&self, name: &str, kind: &str) -> Option<&PnpmDependency> {
+        let dependencies = match kind {
+            "dependencies" => &self.dependencies,
+            "devDependencies" => &self.dev_dependencies,
+            "optionalDependencies" => &self.optional_dependencies,
+            "peerDependencies" => &self.peer_dependencies,
+            _ => return None,
+        };
+        dependencies.get(name)
+    }
+}
+
+#[derive(Deserialize)]
+struct PnpmDependency {
+    version: String,
+}
+
+enum Link<'a> {
+    Root(&'a str),
+    Relative(&'a str),
+}
+
+enum Resolution<'a> {
+    Missing,
+    Link(Link<'a>),
+    Version(&'a str),
+}
+
+impl Lockfile {
+    fn resolve(&self, path: &str, name: &str, kind: &str) -> Resolution<'_> {
+        match self {
+            Self::None => Resolution::Missing,
+            Self::Npm(lockfile) => {
+                let path = if path == "." { "" } else { path };
+                let mut directory = path;
+                loop {
+                    let key = if directory.is_empty() {
+                        format!("node_modules/{name}")
+                    } else {
+                        format!("{directory}/node_modules/{name}")
+                    };
+                    if let Some(package) = lockfile.packages.get(&key) {
+                        return if package.link {
+                            package
+                                .resolved
+                                .as_deref()
+                                .map_or(Resolution::Missing, |target| {
+                                    Resolution::Link(Link::Root(target))
+                                })
+                        } else {
+                            package
+                                .version
+                                .as_deref()
+                                .map_or(Resolution::Missing, Resolution::Version)
+                        };
+                    }
+                    if directory.is_empty() {
+                        return Resolution::Missing;
+                    }
+                    directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
+                }
+            }
+            Self::Pnpm(lockfile) => {
+                let version = lockfile
+                    .importers
+                    .get(path)
+                    .and_then(|importer| importer.dependency(name, kind))
+                    .map(|dependency| dependency.version.as_str());
+                match version {
+                    Some(version) => match version.strip_prefix("link:") {
+                        Some(target) => Resolution::Link(Link::Relative(target)),
+                        None => Resolution::Version(version.split('(').next().unwrap_or(version)),
+                    },
+                    None => Resolution::Missing,
+                }
+            }
+        }
+    }
+}

@@ -7,8 +7,10 @@
 # Resolve a new revision with:
 #   gh api repos/<owner>/<name>/commits/HEAD --jq .sha
 #
-# Each workload runs `query <args>` from the project root. `threads` sets
-# `RAYON_NUM_THREADS`; omit it to use Rayon's default.
+# Each workload runs `query <args>` from the project root. A workload with
+# `steps` instead runs each command in order against the same input, like a
+# session of related queries; time is the total and peak RSS is the largest
+# step's. `threads` sets `RAYON_NUM_THREADS`; omit it to use Rayon's default.
 #
 # Add private projects to `workloads.local.toml` next to this file. It uses
 # the same format, is ignored by Git, and its results are written to the
@@ -25,3 +27,17 @@ rev = "3a87b767beab6427e343327fd8f1e93a6b6f1111"
 name = "primer-react/workspace-list"
 project = "primer-react"
 args = ["workspace", "list", "--page", "1"]
+
+# A session of related queries against one input: discover workspaces, then
+# drill into one workspace's modules, dependencies, entrypoints, and exports.
+# Add module exports and dependency steps as those commands land.
+[[workload]]
+name = "primer-react/session"
+project = "primer-react"
+steps = [
+  ["workspace", "list"],
+  ["workspace", "module", "list", "packages/react"],
+  ["workspace", "dependency", "list", "packages/react"],
+  ["workspace", "entrypoint", "list", "packages/rolldown-plugin-import-css"],
+  ["workspace", "entrypoint", "export", "list", "packages/rolldown-plugin-import-css#."],
+]
