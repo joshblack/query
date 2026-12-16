@@ -21,6 +21,8 @@ pub struct Workspace {
 #[derive(Debug, Serialize)]
 pub struct WorkspaceModule {
     pub id: ModuleId,
+    /// Relative to the project root, with `/` separators.
+    pub path: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -182,10 +184,11 @@ impl Project {
         let (directory, _) = self.workspace(workspace)?;
         Ok(self
             .module_files(directory)?
-            .iter()
+            .into_iter()
             .filter(|file| self.owner(file) == Some(directory))
             .map(|path| WorkspaceModule {
-                id: ModuleId::new(Some(*workspace), path),
+                id: ModuleId::new(Some(*workspace), &path),
+                path,
             })
             .collect())
     }

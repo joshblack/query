@@ -121,9 +121,11 @@ covers an exclusion pattern.
 
 Workspace-scoped specs use `args.workspace` with an ID from `list_workspaces`.
 
-- `list_workspace_modules` returns `{ id }` rows for JS and TS modules,
-  ordered by project-relative path. A module belongs to its nearest workspace.
-  Manifests and modules owned by other workspaces are excluded.
+- `list_workspace_modules` returns `{ id, path }` rows for JS and TS modules,
+  ordered by `path`. `path` is relative to the project root, uses `/`
+  separators, and is written literally, not as a placeholder. A module
+  belongs to its nearest workspace. Manifests and modules owned by other
+  workspaces are excluded.
 - `list_workspace_dependencies` lists direct manifest declarations, ordered
   by name, then manifest field. Each row has `name`, `kind` (the manifest
   field), `specifier` (the declared range or protocol), and `workspaceId`
