@@ -1,0 +1,214 @@
+use std::{collections::BTreeMap, fs, io, path::Path};
+
+use anyhow::{Context, Result};
+use serde::Deserialize;
+
+use crate::{
+    Project,
+    entrypoints::Targets,
+    project::{Manifest, is_module, normalize},
+};
+
+pub(crate) struct Resolver<'a> {
+    project: &'a Project,
+    configs: BTreeMap<String, Option<TsPaths>>,
+}
+
+impl<'a> Resolver<'a> {
+    pub(crate) fn new(project: &'a Project) -> Self {
+        Self {
+            project,
+            configs: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, from: &str, specifier: &str) -> Result<Option<String>> {
+        let project = self.project;
+        if specifier.starts_with("./") || specifier.starts_with("../") {
+            return Ok(normalize(parent(from), specifier)
+                .and_then(|candidate| resolve_file(project, &candidate)));
+        }
+        if specifier.starts_with('/') || specifier.contains(['\\', ':', '#']) {
+            return Ok(None);
+        }
+        let directory = parent(from);
+        if !self.configs.contains_key(directory) {
+            self.configs
+                .insert(directory.to_owned(), TsPaths::nearest(project, directory)?);
+        }
+        if let Some(file) = self.configs[directory]
+            .as_ref()
+            .and_then(|paths| paths.resolve(project, specifier))
+        {
+            return Ok(Some(file));
+        }
+        Ok(self
+            .resolve_package(from, specifier)?
+            .and_then(|candidate| resolve_file(project, &candidate)))
+    }
+
+    fn resolve_package(&self, from: &str, specifier: &str) -> Result<Option<String>> {
+        let split = if specifier.starts_with('@') {
+            specifier.match_indices('/').nth(1).map(|(index, _)| index)
+        } else {
+            specifier.find('/')
+        };
+        let (name, subpath) = match split {
+            Some(index) => (&specifier[..index], format!(".{}", &specifier[index..])),
+            None => (specifier, ".".to_owned()),
+        };
+        if name.split('/').any(|part| matches!(part, "" | "." | "..")) {
+            return Ok(None);
+        }
+        let mut directory = parent(from);
+        loop {
+            let package = join(directory, &format!("node_modules/{name}"));
+            if self
+                .project
+                .root
+                .join(&package)
+                .join("package.json")
+                .is_file()
+            {
+                let manifest = self.project.read_manifest(&package)?;
+                return Ok(package_target(&manifest, &subpath)
+                    .and_then(|target| normalize(&package, &target)));
+            }
+            if directory == "." {
+                break;
+            }
+            directory = parent(directory);
+        }
+        Ok(self
+            .project
+            .workspace_named(name)?
+            .and_then(|(directory, manifest)| {
+                package_target(manifest, &subpath).and_then(|target| normalize(directory, &target))
+            }))
+    }
+}
+
+struct TsPaths {
+    base: String,
+    options: CompilerOptions,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct TsConfig {
+    compiler_options: CompilerOptions,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct CompilerOptions {
+    base_url: Option<String>,
+    paths: BTreeMap<String, Vec<String>>,
+}
+
+impl TsPaths {
+    fn nearest(project: &Project, mut directory: &str) -> Result<Option<Self>> {
+        loop {
+            let path = project.root.join(directory).join("tsconfig.json");
+            match fs::read_to_string(&path) {
+                Ok(contents) => {
+                    let config: TsConfig =
+                        jsonc_parser::parse_to_serde_value(&contents, &Default::default())
+                            .with_context(|| format!("parse {}", path.display()))?;
+                    let options = config.compiler_options;
+                    let base = normalize(directory, options.base_url.as_deref().unwrap_or("."));
+                    return Ok(base.map(|base| Self { base, options }));
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(error).with_context(|| format!("read {}", path.display()));
+                }
+            }
+            if directory == "." {
+                return Ok(None);
+            }
+            directory = parent(directory);
+        }
+    }
+
+    fn resolve(&self, project: &Project, specifier: &str) -> Option<String> {
+        let paths = &self.options.paths;
+        let matched = paths
+            .get(specifier)
+            .map(|targets| (targets, ""))
+            .or_else(|| {
+                paths
+                    .iter()
+                    .filter_map(|(pattern, targets)| {
+                        let (prefix, suffix) = pattern.split_once('*')?;
+                        let capture = specifier.strip_prefix(prefix)?.strip_suffix(suffix)?;
+                        Some((prefix.len(), targets, capture))
+                    })
+                    .max_by_key(|(length, _, _)| *length)
+                    .map(|(_, targets, capture)| (targets, capture))
+            });
+        if let Some((targets, capture)) = matched
+            && let Some(file) = targets.iter().find_map(|target| {
+                normalize(&self.base, &target.replace('*', capture))
+                    .and_then(|candidate| resolve_file(project, &candidate))
+            })
+        {
+            return Some(file);
+        }
+        self.options.base_url.as_ref()?;
+        normalize(&self.base, specifier).and_then(|candidate| resolve_file(project, &candidate))
+    }
+}
+
+fn resolve_file(project: &Project, candidate: &str) -> Option<String> {
+    let exists = |path: &str| project.root.join(path).is_file() && is_module(Path::new(path));
+    if exists(candidate) {
+        return Some(candidate.to_owned());
+    }
+    if let Some((base, extension)) = candidate.rsplit_once('.') {
+        let alternatives: &[&str] = match extension {
+            "js" => &["ts", "tsx", "d.ts", "jsx"],
+            "mjs" => &["mts", "d.mts"],
+            "cjs" => &["cts", "d.cts"],
+            _ => &[],
+        };
+        for extension in alternatives {
+            let path = format!("{base}.{extension}");
+            if exists(&path) {
+                return Some(path);
+            }
+        }
+    }
+    for stem in [candidate.to_owned(), format!("{candidate}/index")] {
+        for extension in ["ts", "tsx", "d.ts", "js", "jsx", "mts", "cts", "mjs", "cjs"] {
+            let path = format!("{stem}.{extension}");
+            if exists(&path) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn package_target(manifest: &Manifest, subpath: &str) -> Option<String> {
+    if manifest.exports.is_none() && subpath != "." {
+        return Some(subpath.to_owned());
+    }
+    match Targets::from_manifest(manifest).find(subpath) {
+        Some((target, _)) => target,
+        None if manifest.exports.is_none() => Some("./index".to_owned()),
+        None => None,
+    }
+}
+
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or(".", |(parent, _)| parent)
+}
+
+fn join(directory: &str, child: &str) -> String {
+    if directory == "." {
+        child.to_owned()
+    } else {
+        format!("{directory}/{child}")
+    }
+}

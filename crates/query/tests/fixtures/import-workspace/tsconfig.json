@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "paths": {
+      // Fall back to the source file when the generated file is absent.
+      "@src/*": [
+        "./generated/*",
+        "./packages/shared/*"
+      ]
+    }
+  }
+}

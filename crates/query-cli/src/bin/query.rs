@@ -17,6 +17,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Query imports or exports of a JavaScript or TypeScript module
+    #[command(subcommand)]
+    Module(ModuleCommand),
     #[command(subcommand)]
     Package(PackageCommand),
     #[command(subcommand)]
@@ -30,35 +33,53 @@ enum PackageCommand {
 }
 
 #[derive(Subcommand)]
+enum ModuleCommand {
+    /// Query static import bindings
+    #[command(subcommand)]
+    Import(ModuleList),
+    /// Query named and default exports
+    #[command(subcommand)]
+    Export(ModuleList),
+}
+
+#[derive(Subcommand)]
+enum ModuleList {
+    /// List bindings in the selected module
+    List {
+        /// Module ID, or its file path relative to the project root
+        module: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum WorkspaceCommand {
     /// List the workspaces in the project
     List(Page),
+    /// Get a workspace by ID, path, or name
+    Get(WorkspaceSelector),
     #[command(subcommand)]
     Dependency(WorkspaceList),
     #[command(subcommand)]
     Entrypoint(EntrypointCommand),
     #[command(subcommand)]
-    Module(ModuleCommand),
+    Module(WorkspaceModuleCommand),
     #[command(subcommand)]
     Package(WorkspaceList),
 }
 
 #[derive(Args)]
 struct WorkspaceSelector {
-    /// Workspace ID, or its directory relative to the project root
+    /// Workspace ID, project-relative directory, or package name
     workspace: String,
 }
 
 impl WorkspaceSelector {
-    fn id(&self) -> WorkspaceId {
-        self.workspace
-            .parse()
-            .unwrap_or_else(|_| WorkspaceId::from_path(&self.workspace))
+    fn id(&self, project: &Project) -> Result<WorkspaceId> {
+        Ok(project.lookup_workspace(&self.workspace)?.id)
     }
 }
 
-/// An entrypoint ID, or `<workspace directory>#<subpath>` such as `packages/a#./feature`.
-fn entrypoint_id(selector: &str) -> Result<EntrypointId> {
+fn entrypoint_id(project: &Project, selector: &str) -> Result<EntrypointId> {
     if let Ok(id) = selector.parse() {
         return Ok(id);
     }
@@ -66,7 +87,7 @@ fn entrypoint_id(selector: &str) -> Result<EntrypointId> {
         format!("expected an entrypoint ID or <workspace>#<subpath>, got {selector:?}")
     })?;
     Ok(EntrypointId::new(
-        WorkspaceId::from_path(workspace),
+        project.lookup_workspace(workspace)?.id,
         subpath,
     ))
 }
@@ -78,7 +99,7 @@ enum WorkspaceList {
 }
 
 #[derive(Subcommand)]
-enum ModuleCommand {
+enum WorkspaceModuleCommand {
     /// List modules owned by the selected workspace
     List {
         #[command(flatten)]
@@ -100,7 +121,7 @@ enum EntrypointCommand {
 enum EntrypointExportCommand {
     /// List the exports of a workspace entrypoint
     List {
-        /// Entrypoint ID, or <workspace>#<subpath> (for example, .#. for the root entrypoint)
+        /// Entrypoint ID, or <workspace ID, path, or name>#<subpath>
         entrypoint: String,
     },
 }
@@ -116,21 +137,20 @@ struct Page {
 }
 
 impl Page {
-    fn select<'a, T>(&self, rows: &'a [T]) -> &'a [T] {
+    fn range(&self, len: usize) -> std::ops::Range<usize> {
         let Some(page) = self.page else {
-            return rows;
+            return 0..len;
         };
         let size = self.per_page.map_or(10, NonZeroUsize::get);
-        let start = (page.get() - 1).saturating_mul(size).min(rows.len());
-        let end = start.saturating_add(size).min(rows.len());
-        &rows[start..end]
+        let start = (page.get() - 1).saturating_mul(size).min(len);
+        start..start.saturating_add(size).min(len)
     }
 }
 
-fn write_rows(rows: &[impl Serialize]) -> Result<()> {
+fn write_json(value: &(impl Serialize + ?Sized)) -> Result<()> {
     use std::io::Write;
     let mut out = io::stdout().lock();
-    serde_json::to_writer(&mut out, rows)?;
+    serde_json::to_writer(&mut out, value)?;
     writeln!(out)?;
     Ok(())
 }
@@ -138,25 +158,54 @@ fn write_rows(rows: &[impl Serialize]) -> Result<()> {
 fn run(cli: Cli) -> Result<()> {
     let project = Project::open(cli.root)?;
     match cli.command {
-        Command::Package(PackageCommand::List) => write_rows(&project.list_packages()?),
+        Command::Module(ModuleCommand::Import(ModuleList::List { module })) => {
+            let id = module
+                .parse()
+                .or_else(|_| project.module_id_for_path(&module))?;
+            write_json(&project.list_imports(&id)?)
+        }
+        Command::Module(ModuleCommand::Export(ModuleList::List { module })) => {
+            let id = module
+                .parse()
+                .or_else(|_| project.module_id_for_path(&module))?;
+            write_json(&project.list_exports(&id)?)
+        }
+        Command::Package(PackageCommand::List) => write_json(&project.list_packages()?),
         Command::Workspace(command) => match command {
-            WorkspaceCommand::List(page) => write_rows(page.select(&project.list_workspaces())),
+            WorkspaceCommand::List(page) => {
+                if page.page.is_none() {
+                    return write_json(&project.list_workspaces()?);
+                }
+                let rows = project.workspaces();
+                let range = page.range(rows.len());
+                write_json(
+                    &rows
+                        .skip(range.start)
+                        .take(range.len())
+                        .collect::<Result<Vec<_>>>()?,
+                )
+            }
+            WorkspaceCommand::Get(workspace) => {
+                write_json(&project.lookup_workspace(&workspace.workspace)?)
+            }
             WorkspaceCommand::Dependency(WorkspaceList::List(workspace)) => {
-                write_rows(&project.list_workspace_dependencies(&workspace.id())?)
+                write_json(&project.list_workspace_dependencies(&workspace.id(&project)?)?)
             }
             WorkspaceCommand::Entrypoint(EntrypointCommand::List(workspace)) => {
-                write_rows(&project.list_workspace_entrypoints(&workspace.id())?)
+                write_json(&project.list_workspace_entrypoints(&workspace.id(&project)?)?)
             }
             WorkspaceCommand::Entrypoint(EntrypointCommand::Export(
                 EntrypointExportCommand::List { entrypoint },
-            )) => write_rows(
-                &project.list_workspace_entrypoint_exports(&entrypoint_id(&entrypoint)?)?,
+            )) => write_json(
+                &project
+                    .list_workspace_entrypoint_exports(&entrypoint_id(&project, &entrypoint)?)?,
             ),
-            WorkspaceCommand::Module(ModuleCommand::List { workspace, page }) => {
-                write_rows(page.select(&project.list_workspace_modules(&workspace.id())?))
+            WorkspaceCommand::Module(WorkspaceModuleCommand::List { workspace, page }) => {
+                let rows = project.list_workspace_modules(&workspace.id(&project)?)?;
+                write_json(&rows[page.range(rows.len())])
             }
             WorkspaceCommand::Package(WorkspaceList::List(workspace)) => {
-                write_rows(&project.list_workspace_packages(&workspace.id())?)
+                write_json(&project.list_workspace_packages(&workspace.id(&project)?)?)
             }
         },
     }

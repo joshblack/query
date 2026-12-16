@@ -3,7 +3,7 @@ use std::{
     process::Command,
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use query::{EntrypointId, Project, WorkspaceId};
 use serde::Serialize;
 use serde_json::Value;
@@ -38,7 +38,7 @@ fn workspace_commands_match_the_library() -> Result<()> {
     type Expected = fn(&Project) -> Result<Value>;
     let cases: &[(&str, &[&str], Expected)] = &[
         ("workspaces-pnpm", &["workspace", "list"], |project| {
-            json(project.list_workspaces())
+            json(project.list_workspaces()?)
         }),
         ("packages-project-npm", &["package", "list"], |project| {
             json(project.list_packages()?)
@@ -109,6 +109,56 @@ fn returned_ids_select_the_same_items_as_paths() -> Result<()> {
             &["workspace", "entrypoint", "export", "list", ".#./feature"]
         )?
     );
+    Ok(())
+}
+
+#[test]
+fn workspace_lookup_accepts_id_path_and_name() -> Result<()> {
+    let root = fixture("workspaces-package-json");
+    let rows = query(&root, &["workspace", "list"])?;
+    let workspace = &rows[1];
+    let id = workspace["id"].as_str().context("missing workspace ID")?;
+    for selector in [id, "./packages/t1/", "t1"] {
+        assert_eq!(&query(&root, &["workspace", "get", selector])?, workspace);
+    }
+    assert_eq!(
+        query(&root, &["workspace", "module", "list", "t1"])?,
+        query(&root, &["workspace", "module", "list", id])?,
+    );
+    assert_eq!(
+        query(
+            &root,
+            &["workspace", "list", "--page", "2", "--per-page", "1"]
+        )?,
+        serde_json::json!([workspace]),
+    );
+    let project = Project::open(&root)?;
+    assert!(project.lookup_workspace("not-a-workspace").is_err());
+    Ok(())
+}
+
+#[test]
+fn module_commands_follow_ids_across_workspaces() -> Result<()> {
+    let root = fixture("import-workspace");
+    let modules = query(&root, &["workspace", "module", "list", "."])?;
+    let input = modules[0]["id"]
+        .as_str()
+        .context("missing input module ID")?;
+    let imports = query(&root, &["module", "import", "list", input])?;
+    assert_eq!(
+        imports,
+        query(&root, &["module", "import", "list", "./input.ts"])?,
+    );
+
+    let source = imports[0]["source"]
+        .as_str()
+        .context("missing source module ID")?;
+    let exports = query(&root, &["module", "export", "list", source])?;
+    let project = Project::open(&root)?;
+    let id = project.module_id_for_path("packages/shared/t.ts")?;
+    assert_eq!(source, id.to_string());
+    assert_eq!(exports, json(project.list_exports(&id)?)?);
+    assert_eq!(exports[0]["binding"], "t");
     Ok(())
 }
 

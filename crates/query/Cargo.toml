@@ -8,10 +8,12 @@ anyhow = "1.0.104"
 base64 = "0.23.1"
 globset = "0.4.21"
 ignore = "0.4.34"
+jsonc-parser = { version = "0.34.2", features = ["serde"] }
 oxc_allocator = "0.158.0"
 oxc_ast = "0.158.0"
 oxc_parser = "0.158.0"
 oxc_span = "0.158.0"
+rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"

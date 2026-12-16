@@ -21,9 +21,9 @@ workspace's hash:
 | Module     | `m_<ws><path>`    | `@packages/a/index.ts` |
 | Entrypoint | `e_<ws><subpath>` | `@packages/a#./x`      |
 
-A module's workspace is its nearest workspace, or none.
-`project_workspace_fixtures` translates placeholders into IDs before it runs
-a query and compares the result.
+A module's workspace is its nearest workspace, or none. The fixture runner
+translates placeholders into IDs before it runs a query and compares the
+result.
 
 ```json
 {
@@ -61,6 +61,10 @@ specifier does not resolve to a file in the project (for example, `mod`).
 Default imports use `default` as the imported name, namespace imports use
 `*`, and aliased imports use the original name. Imports marked `type` have
 `"importKind": "type"`; other imports have `"importKind": "value"`.
+Side-effect and dynamic imports do not produce rows. Bare specifiers can
+resolve through aliases declared in the nearest `tsconfig.json` or through
+package entrypoints. An explicit JavaScript file takes precedence over its
+TypeScript counterpart.
 
 `list_dependencies` follows static imports and re-exports transitively,
 including type-only and side-effect imports. Each in-project JS or TS module
@@ -113,7 +117,8 @@ is excluded. Results sort by degree, then module ID and binding, before
 pagination.
 
 `list_workspaces` runs from the case root with `"args": {}`. Results are
-objects with an `id`, ordered by project-relative directory. `@.` denotes
+objects with an `id`, a literal project-relative `path` (`.` for the root),
+and a `name` when declared in `package.json`. Rows are ordered by `path`. `@.` denotes
 the root workspace when it has a `package.json`. Child workspaces must have
 a `package.json` and match the root's `workspaces` patterns in `package.json`
 or its `packages` patterns in `pnpm-workspace.yaml`. The pnpm case also
@@ -181,9 +186,10 @@ Package specs cover direct external dependencies and public entrypoints:
 without running queries or comparing results. Module and component selectors
 must point to a fixture file. Workspace selectors must point to a fixture
 manifest, and entrypoint selectors must name a public subpath.
-`project_workspace_fixtures` runs the project and workspace queries and
-compares their results.
+`project_workspace_fixtures` and `module_import_export_fixtures` compare
+results for project and workspace queries and for module imports and exports,
+respectively.
 
 ```sh
-cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures)'
+cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures) | test(module_import_export_fixtures)'
 ```

@@ -1,24 +1,21 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs,
-    path::Path,
     rc::Rc,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Declaration, ExportDefaultDeclarationKind, ImportDeclarationSpecifier, ImportOrExportKind,
-    Statement, TSNamespaceDeclarationBody,
+    Declaration, ExportDefaultDeclarationKind, ImportOrExportKind, Statement,
+    TSNamespaceDeclarationBody,
 };
-use oxc_parser::Parser;
-use oxc_span::{GetSpan, SourceType};
+use oxc_span::GetSpan;
 use serde::Serialize;
 
 use crate::{
-    Project,
-    entrypoints::Targets,
-    project::{Manifest, normalize},
+    ModuleId, Project, Span,
+    resolution::Resolver,
+    syntax::{import_binding, is_type, parse, span_at},
 };
 
 #[derive(Debug, Serialize)]
@@ -36,16 +33,11 @@ pub enum ExportKind {
     Value,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Span {
-    pub start: Position,
-    pub end: Position,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct Position {
-    pub line: usize,
-    pub column: usize,
+impl Project {
+    /// Lists the module's named and default exports, sorted by binding.
+    pub fn list_exports(&self, module: &ModuleId) -> Result<Vec<Export>> {
+        list(self, &self.module_path(module)?)
+    }
 }
 
 enum Binding {
@@ -125,14 +117,8 @@ impl Module {
 
     fn parse(source: &str, path: &str) -> Result<Self> {
         let allocator = Allocator::default();
-        let source_type =
-            SourceType::from_path(path).map_err(|error| anyhow::anyhow!("{error}"))?;
-        let parsed = Parser::new(&allocator, source, source_type).parse();
-        if let Some(error) = parsed.diagnostics.first() {
-            bail!("Invalid module {path}: {error}");
-        }
         let mut module = Self::default();
-        for statement in &parsed.program.body {
+        for statement in &parse(&allocator, source, path)?.body {
             match statement {
                 Statement::ExportDeclaration(node) => {
                     module.add_declaration(&node.declaration, source, true);
@@ -228,23 +214,7 @@ impl Module {
                 }
                 Statement::ImportDeclaration(node) => {
                     for specifier in node.specifiers.iter().flatten() {
-                        let (local, imported, kind) = match specifier {
-                            ImportDeclarationSpecifier::ImportSpecifier(node) => (
-                                node.local.name.as_str(),
-                                node.imported.name().to_string(),
-                                node.import_kind,
-                            ),
-                            ImportDeclarationSpecifier::ImportDefaultSpecifier(node) => (
-                                node.local.name.as_str(),
-                                "default".into(),
-                                ImportOrExportKind::Value,
-                            ),
-                            ImportDeclarationSpecifier::ImportNamespaceSpecifier(node) => (
-                                node.local.name.as_str(),
-                                "*".into(),
-                                ImportOrExportKind::Value,
-                            ),
-                        };
+                        let (local, imported, kind) = import_binding(specifier);
                         let binding = if is_type(node.import_kind, kind) {
                             Binding::Declared(ExportKind::Type)
                         } else if imported == "*" {
@@ -257,7 +227,7 @@ impl Module {
                                     .as_str()
                                     .context("invalid import source")?
                                     .into(),
-                                name: imported,
+                                name: imported.to_owned(),
                             }
                         };
                         module.locals.insert(local.into(), binding);
@@ -301,12 +271,9 @@ fn declaration_has_values(declaration: &Declaration<'_>) -> bool {
     }
 }
 
-fn is_type(first: ImportOrExportKind, second: ImportOrExportKind) -> bool {
-    first == ImportOrExportKind::Type || second == ImportOrExportKind::Type
-}
-
 struct ExportReader<'a> {
     project: &'a Project,
+    resolver: Resolver<'a>,
     modules: HashMap<String, Rc<Module>>,
 }
 
@@ -315,105 +282,16 @@ impl ExportReader<'_> {
         if let Some(module) = self.modules.get(path) {
             return Ok(Rc::clone(module));
         }
-        let file = self.project.root.join(path);
-        let resolved = file
-            .canonicalize()
-            .with_context(|| format!("resolve {path}"))?;
-        ensure!(
-            resolved.starts_with(&self.project.root),
-            "{path} is outside the project"
-        );
-        let source = fs::read_to_string(&resolved).with_context(|| format!("read {path}"))?;
+        let source = self.project.read_module(path)?;
         let module = Rc::new(Module::parse(&source, path)?);
         self.modules.insert(path.into(), Rc::clone(&module));
         Ok(module)
     }
 
-    fn resolve(&self, from: &str, specifier: &str) -> Result<String> {
-        let unresolved = || format!("Cannot resolve {specifier:?} from {from}");
-        let candidate = if specifier.starts_with("./") || specifier.starts_with("../") {
-            normalize(parent(from), specifier)
-        } else {
-            self.resolve_package(from, specifier)?
-        };
-        candidate
-            .and_then(|candidate| self.resolve_file(&candidate))
-            .with_context(unresolved)
-    }
-
-    /// Resolves `name` or `name/subpath` to the file its manifest names. It
-    /// looks in `node_modules` from the importing module upward, then in
-    /// workspaces by package name, so it works before dependencies install.
-    fn resolve_package(&self, from: &str, specifier: &str) -> Result<Option<String>> {
-        let split = if specifier.starts_with('@') {
-            specifier.match_indices('/').nth(1).map(|(index, _)| index)
-        } else {
-            specifier.find('/')
-        };
-        let (name, subpath) = match split {
-            Some(index) => (&specifier[..index], format!(".{}", &specifier[index..])),
-            None => (specifier, ".".to_owned()),
-        };
-        if name.is_empty() || name.split('/').any(|part| matches!(part, "" | "." | "..")) {
-            return Ok(None);
-        }
-        let mut directory = parent(from);
-        loop {
-            let package = join(directory, &format!("node_modules/{name}"));
-            if self
-                .project
-                .root
-                .join(&package)
-                .join("package.json")
-                .is_file()
-            {
-                let manifest = self.project.read_manifest(&package)?;
-                return Ok(package_target(&manifest, &subpath)
-                    .and_then(|target| normalize(&package, &target)));
-            }
-            if directory == "." {
-                break;
-            }
-            directory = parent(directory);
-        }
-        Ok(self
-            .project
-            .workspace_named(name)?
-            .and_then(|(directory, manifest)| {
-                package_target(manifest, &subpath).and_then(|target| normalize(directory, &target))
-            }))
-    }
-
-    fn resolve_file(&self, candidate: &str) -> Option<String> {
-        let exists = |path: &str| {
-            self.project.root.join(path).is_file() && crate::project::is_module(Path::new(path))
-        };
-        if exists(candidate) {
-            return Some(candidate.to_owned());
-        }
-        if let Some((base, extension)) = candidate.rsplit_once('.') {
-            let alternatives: &[&str] = match extension {
-                "js" => &["ts", "tsx", "d.ts", "jsx"],
-                "mjs" => &["mts", "d.mts"],
-                "cjs" => &["cts", "d.cts"],
-                _ => &[],
-            };
-            for extension in alternatives {
-                let path = format!("{base}.{extension}");
-                if exists(&path) {
-                    return Some(path);
-                }
-            }
-        }
-        for stem in [candidate.to_owned(), format!("{candidate}/index")] {
-            for extension in ["ts", "tsx", "d.ts", "js", "jsx", "mts", "cts", "mjs", "cjs"] {
-                let path = format!("{stem}.{extension}");
-                if exists(&path) {
-                    return Some(path);
-                }
-            }
-        }
-        None
+    fn resolve(&mut self, from: &str, specifier: &str) -> Result<String> {
+        self.resolver
+            .resolve(from, specifier)?
+            .with_context(|| format!("Cannot resolve {specifier:?} from {from}"))
     }
 
     fn kind(
@@ -491,33 +369,10 @@ impl ExportReader<'_> {
     }
 }
 
-/// The target `subpath` maps to in a package manifest, relative to the package.
-fn package_target(manifest: &Manifest, subpath: &str) -> Option<String> {
-    if manifest.exports.is_none() && subpath != "." {
-        return Some(subpath.to_owned());
-    }
-    match Targets::from_manifest(manifest).find(subpath) {
-        Some((target, _)) => target,
-        None if manifest.exports.is_none() => Some("./index".to_owned()),
-        None => None,
-    }
-}
-
-fn parent(path: &str) -> &str {
-    path.rsplit_once('/').map_or(".", |(parent, _)| parent)
-}
-
-fn join(directory: &str, child: &str) -> String {
-    if directory == "." {
-        child.to_owned()
-    } else {
-        format!("{directory}/{child}")
-    }
-}
-
 pub(crate) fn list(project: &Project, path: &str) -> Result<Vec<Export>> {
     let mut reader = ExportReader {
         project,
+        resolver: Resolver::new(project),
         modules: HashMap::new(),
     };
     let module = reader.module(path)?;
@@ -533,23 +388,4 @@ pub(crate) fn list(project: &Project, path: &str) -> Result<Vec<Export>> {
             })
         })
         .collect()
-}
-
-fn span_at(source: &str, span: oxc_span::Span) -> Span {
-    let position = |offset: u32| {
-        let prefix = &source[..offset as usize];
-        let (lines, last) = prefix.rsplit_once('\n').unwrap_or(("", prefix));
-        Position {
-            line: if last.len() == prefix.len() {
-                1
-            } else {
-                lines.bytes().filter(|byte| *byte == b'\n').count() + 2
-            },
-            column: last.encode_utf16().count() + 1,
-        }
-    };
-    Span {
-        start: position(span.start),
-        end: position(span.end),
-    }
 }

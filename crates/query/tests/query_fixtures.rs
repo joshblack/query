@@ -252,12 +252,8 @@ fn query_fixture_specs() -> Result<()> {
 
 #[test]
 fn project_workspace_fixtures() -> Result<()> {
-    let mut failures = Vec::new();
-    let mut count = 0;
-    for case in fixture_cases()? {
-        let path = case.path();
-        let request: Request = read_json(&path.join("query.json"))?;
-        if !matches!(
+    assert_fixtures("project or workspace", |request| {
+        matches!(
             request,
             Request::ListWorkspaces(_)
                 | Request::ListPackages(_)
@@ -266,12 +262,29 @@ fn project_workspace_fixtures() -> Result<()> {
                 | Request::ListWorkspaceModules(_)
                 | Request::ListWorkspacePackages(_)
                 | Request::ListWorkspaceEntrypointExports(_)
-        ) {
+        )
+    })
+}
+
+#[test]
+fn module_import_export_fixtures() -> Result<()> {
+    assert_fixtures("module import or export", |request| {
+        matches!(request, Request::ListImports(_) | Request::ListExports(_))
+    })
+}
+
+fn assert_fixtures(group: &str, includes: impl Fn(&Request) -> bool) -> Result<()> {
+    let mut failures = Vec::new();
+    let mut count = 0;
+    for case in fixture_cases()? {
+        let path = case.path();
+        let request: Request = read_json(&path.join("query.json"))?;
+        if !includes(&request) {
             continue;
         }
         count += 1;
         let raw: Value = read_json(&path.join("output.json"))?;
-        let actual = run_project_workspace_query(&path, request);
+        let actual = run_query(&path, request);
         let comparison = match (raw.get("error"), actual) {
             (Some(fragments), Err(error)) => {
                 let message = format!("{error:#}");
@@ -287,22 +300,30 @@ fn project_workspace_fixtures() -> Result<()> {
             failures.push(format!("{}: {error:#}", case.file_name().to_string_lossy()));
         }
     }
-    ensure!(count > 0, "no project or workspace fixtures executed");
+    ensure!(count > 0, "no {group} fixtures executed");
     ensure!(failures.is_empty(), "\n{}", failures.join("\n\n"));
     Ok(())
 }
 
-fn run_project_workspace_query(path: &Path, request: Request) -> Result<(Value, Value)> {
+fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
     let project = query::Project::open(path)?;
-    let ids = Placeholders::new(&project);
+    let ids = Placeholders::new(&project)?;
     let expected = |field: &str| -> Result<Value> {
         let mut output: Value = read_json(&path.join("output.json"))?;
         ids.translate(&mut output, field);
         Ok(output)
     };
     Ok(match request {
+        Request::ListImports(args) => (
+            serde_json::to_value(project.list_imports(&ids.module(&args.module)?)?)?,
+            expected("import")?,
+        ),
+        Request::ListExports(args) => (
+            serde_json::to_value(project.list_exports(&ids.module(&args.module)?)?)?,
+            expected("export")?,
+        ),
         Request::ListWorkspaces(_) => (
-            serde_json::to_value(project.list_workspaces())?,
+            serde_json::to_value(project.list_workspaces()?)?,
             expected("workspace")?,
         ),
         Request::ListPackages(_) => (
@@ -339,7 +360,7 @@ fn run_project_workspace_query(path: &Path, request: Request) -> Result<(Value, 
             )?,
             expected("workspace")?,
         ),
-        _ => anyhow::bail!("not a project or workspace query"),
+        _ => anyhow::bail!("query not implemented"),
     })
 }
 
@@ -350,14 +371,14 @@ struct Placeholders {
 }
 
 impl Placeholders {
-    fn new(project: &query::Project) -> Self {
-        Self {
+    fn new(project: &query::Project) -> Result<Self> {
+        Ok(Self {
             workspaces: project
-                .list_workspaces()
+                .list_workspaces()?
                 .into_iter()
                 .map(|workspace| workspace.id)
                 .collect(),
-        }
+        })
     }
 
     fn path(placeholder: &str) -> Result<&str> {
@@ -391,7 +412,7 @@ impl Placeholders {
     }
 
     /// `id` holds an ID of kind `id_kind`; `workspaceId` and `moduleId` fields
-    /// always hold their named kinds.
+    /// always hold their named kinds. An import's `source` holds a module ID.
     fn translate(&self, output: &mut Value, id_kind: &str) {
         let Some(rows) = output.as_array_mut() else {
             return;
@@ -405,7 +426,7 @@ impl Placeholders {
                     ("workspaceId", _) | ("id", "workspace") => {
                         self.workspace(placeholder).map(|id| id.to_string())
                     }
-                    ("moduleId", _) | ("id", "module") => {
+                    ("moduleId", _) | ("id", "module") | ("source", "import") => {
                         self.module(placeholder).map(|id| id.to_string())
                     }
                     ("id", "entrypoint") => self.entrypoint(placeholder).map(|id| id.to_string()),

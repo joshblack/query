@@ -22,7 +22,7 @@ name = "primer-react"
 github = "primer/react"
 rev = "3a87b767beab6427e343327fd8f1e93a6b6f1111"
 
-# Builds the whole project (discovery and parsing) before listing workspaces.
+# Discover workspaces and return the first page.
 [[workload]]
 name = "primer-react/workspace-list"
 project = "primer-react"
@@ -30,7 +30,6 @@ args = ["workspace", "list", "--page", "1"]
 
 # A session of related queries against one input: discover workspaces, then
 # drill into one workspace's modules, dependencies, entrypoints, and exports.
-# Add module exports and dependency steps as those commands land.
 [[workload]]
 name = "primer-react/session"
 project = "primer-react"
@@ -40,4 +39,12 @@ steps = [
   ["workspace", "dependency", "list", "packages/react"],
   ["workspace", "entrypoint", "list", "packages/rolldown-plugin-import-css"],
   ["workspace", "entrypoint", "export", "list", "packages/rolldown-plugin-import-css#."],
+]
+
+[[workload]]
+name = "primer-react/module-import-export"
+project = "primer-react"
+steps = [
+  ["module", "import", "list", "packages/rolldown-plugin-import-css/src/index.ts"],
+  ["module", "export", "list", "packages/rolldown-plugin-import-css/src/index.ts"],
 ]
