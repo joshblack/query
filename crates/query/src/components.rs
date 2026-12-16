@@ -10,13 +10,15 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::{
-    ListPage, ModuleId, Pagination, Project, Span,
-    render::{RenderNode, render_tree},
+    ComponentId, ListPage, ModuleId, Pagination, Project, Span,
+    props::{Prop, collect_props},
+    render::{RenderNode, append_trees, visit_jsx},
     syntax::{InvalidModule, import_binding, is_type, parse, span_at},
 };
 
 #[derive(Debug, Serialize)]
 pub struct Component {
+    pub id: ComponentId,
     pub binding: String,
     pub span: Span,
 }
@@ -24,6 +26,7 @@ pub struct Component {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectComponent {
+    pub id: ComponentId,
     pub module_id: ModuleId,
     /// Path to the defining module, relative to the project root.
     pub path: String,
@@ -46,7 +49,7 @@ impl Project {
         pagination: Pagination,
     ) -> Result<ListPage<Component>> {
         Ok(pagination.collect(
-            self.components_at_path(&self.module_path(module)?)?
+            self.components_at_path(&self.module_path(module)?, || *module)?
                 .into_iter(),
         ))
     }
@@ -58,7 +61,7 @@ impl Project {
         let modules: Vec<_> = paths
             .into_par_iter()
             .map(|path| {
-                self.components_at_path(&path)
+                self.components_at_path(&path, || self.module_id(&path))
                     .map(|components| (path, components))
             })
             .collect();
@@ -72,12 +75,9 @@ impl Project {
                 }
                 module => module?,
             };
-            if components.is_empty() {
-                continue;
-            }
-            let module_id = self.module_id(&path);
             rows.extend(components.into_iter().map(|component| ProjectComponent {
-                module_id,
+                id: component.id,
+                module_id: component.id.module(),
                 path: path.clone(),
                 binding: component.binding,
                 span: component.span,
@@ -91,26 +91,95 @@ impl Project {
 
     /// Lists the possible JSX trees returned by a component in the module.
     pub fn render(&self, module: &ModuleId, binding: &str) -> Result<Vec<RenderNode>> {
-        self.with_components(&self.module_path(module)?, |components, source| {
-            components.render(binding, source)
+        self.render_selected(module, Selection::Binding(binding))
+    }
+
+    /// Lists the possible JSX trees returned by an opaque component ID.
+    pub fn render_by_id(&self, id: &ComponentId) -> Result<Vec<RenderNode>> {
+        self.render_selected(&id.module(), Selection::Id(*id))
+    }
+
+    fn render_selected(
+        &self,
+        module: &ModuleId,
+        selection: Selection<'_>,
+    ) -> Result<Vec<RenderNode>> {
+        self.with_components(&self.module_path(module)?, |components, _, source| {
+            let key = components.component_key(selection)?;
+            components.render(key, source)
         })
     }
 
-    fn components_at_path(&self, path: &str) -> Result<Vec<Component>> {
-        self.with_components(path, |components, source| Ok(components.list(source)))
+    /// Gets the declared props and destructuring defaults of a component.
+    pub fn props(&self, module: &ModuleId, binding: &str) -> Result<Vec<Prop>> {
+        self.props_selected(module, Selection::Binding(binding))
+    }
+
+    /// Gets the declared props and defaults for an opaque component ID.
+    pub fn props_by_id(&self, id: &ComponentId) -> Result<Vec<Prop>> {
+        self.props_selected(&id.module(), Selection::Id(*id))
+    }
+
+    fn props_selected(&self, module: &ModuleId, selection: Selection<'_>) -> Result<Vec<Prop>> {
+        let path = self.module_path(module)?;
+        self.with_components(&path, |components, program, source| {
+            let key = components.component_key(selection)?;
+            let binding = components.definitions[&key].binding;
+            ensure!(
+                components.is_component(key),
+                "{binding:?} is not a JSX component"
+            );
+            let mut wrapper_type = None;
+            let implementation = components.implementation(key, |call, wrapper| {
+                let index = usize::from(matches!(wrapper, Wrapper::ForwardRef));
+                if let Some(ty) = call
+                    .type_arguments
+                    .as_ref()
+                    .and_then(|arguments| arguments.params.get(index))
+                {
+                    wrapper_type = Some(ty);
+                }
+            });
+            let parameter = match implementation {
+                Some(Implementation::Function(function)) => function.params.items.first(),
+                Some(Implementation::Arrow(function)) => function.params.items.first(),
+                _ => None,
+            };
+            collect_props(self, &path, program, source, parameter, wrapper_type)
+        })
+    }
+
+    fn components_at_path(
+        &self,
+        path: &str,
+        module: impl FnOnce() -> ModuleId,
+    ) -> Result<Vec<Component>> {
+        self.with_components(path, |components, _, source| {
+            Ok(components.list(source, module))
+        })
     }
 
     fn with_components<T>(
         &self,
         path: &str,
-        query: impl FnOnce(&Components<'_>, &str) -> Result<T>,
+        query: impl for<'a> FnOnce(&Components<'a>, &'a Program<'a>, &'a str) -> Result<T>,
     ) -> Result<T> {
         let source = self.read_module(path)?;
         let allocator = Allocator::default();
         let program = allocator.alloc(parse(&allocator, &source, path)?);
         let semantic = SemanticBuilder::new().build(program).semantic;
-        query(&Components::new(program, semantic.scoping()), &source)
+        query(
+            &Components::new(program, semantic.scoping()),
+            program,
+            &source,
+        )
     }
+}
+
+#[derive(Clone, Copy)]
+enum Selection<'a> {
+    Binding(&'a str),
+    Id(ComponentId),
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
@@ -128,13 +197,21 @@ enum Value<'a> {
 #[derive(Clone, Copy)]
 enum Wrapper {
     React,
-    Forward,
+    Memo,
+    ForwardRef,
+    Lazy,
+}
+
+enum Implementation<'a> {
+    Function(&'a Function<'a>),
+    Arrow(&'a ArrowFunctionExpression<'a>),
     Lazy,
 }
 
 fn wrapper(name: &str) -> Option<Wrapper> {
     match name {
-        "memo" | "forwardRef" => Some(Wrapper::Forward),
+        "memo" => Some(Wrapper::Memo),
+        "forwardRef" => Some(Wrapper::ForwardRef),
         "lazy" => Some(Wrapper::Lazy),
         "default" | "*" => Some(Wrapper::React),
         _ => None,
@@ -315,75 +392,86 @@ impl<'a> Components<'a> {
         }
     }
 
-    fn returns(&self, key: Key, mut render: impl FnMut(&Expression<'a>)) -> bool {
-        let mut seen = HashSet::from([key]);
+    fn implementation(
+        &self,
+        key: Key,
+        mut on_wrapper: impl FnMut(&'a CallExpression<'a>, Wrapper),
+    ) -> Option<Implementation<'a>> {
+        let mut seen = HashSet::new();
         let mut value = self.definitions[&key].value;
         let mut forwarded = false;
         loop {
-            let body = match value {
-                Value::Function(function) => function.body.as_deref(),
+            match value {
+                Value::Function(function) => return Some(Implementation::Function(function)),
                 Value::Expression(expression) => match expression.get_inner_expression() {
                     Expression::ArrowFunctionExpression(function) => {
-                        if let Some(expression) = function.get_expression() {
-                            render(expression);
-                            return false;
-                        }
-                        function.body.as_function_body()
+                        return Some(Implementation::Arrow(function));
                     }
-                    Expression::FunctionExpression(function) => function.body.as_deref(),
+                    Expression::FunctionExpression(function) => {
+                        return Some(Implementation::Function(function));
+                    }
                     Expression::CallExpression(call) => match self.call_wrapper(call) {
-                        Some(Wrapper::Lazy) => return true,
-                        Some(Wrapper::Forward) => {
-                            let Some(argument) =
-                                call.arguments.first().and_then(Argument::as_expression)
-                            else {
-                                return false;
-                            };
+                        Some(Wrapper::Lazy) => return Some(Implementation::Lazy),
+                        Some(wrapper @ (Wrapper::Memo | Wrapper::ForwardRef)) => {
+                            let argument =
+                                call.arguments.first().and_then(Argument::as_expression)?;
+                            on_wrapper(call, wrapper);
                             value = Value::Expression(argument);
                             forwarded = true;
-                            continue;
                         }
-                        _ => return false,
+                        _ => return None,
                     },
                     Expression::Identifier(id) if forwarded => {
-                        let Some(key) = self
+                        let target = self
                             .symbol(id)
                             .map(Key::Local)
-                            .filter(|key| seen.insert(*key))
-                        else {
-                            return false;
-                        };
-                        let Some(definition) = self.definitions.get(&key) else {
-                            return false;
-                        };
-                        value = definition.value;
-                        continue;
+                            .filter(|target| *target != key && seen.insert(*target))?;
+                        value = self.definitions.get(&target)?.value;
                     }
-                    _ => return false,
+                    _ => return None,
                 },
-            };
-            if let Some(body) = body {
-                Returns(&mut render).visit_function_body(body);
             }
-            return false;
         }
+    }
+
+    fn returns(&self, key: Key, mut render: impl FnMut(&Expression<'a>)) -> bool {
+        let body = match self.implementation(key, |_, _| {}) {
+            Some(Implementation::Function(function)) => function.body.as_deref(),
+            Some(Implementation::Arrow(function)) => {
+                if let Some(expression) = function.get_expression() {
+                    render(expression);
+                    return false;
+                }
+                function.body.as_function_body()
+            }
+            Some(Implementation::Lazy) => return true,
+            None => return false,
+        };
+        if let Some(body) = body {
+            Returns(&mut render).visit_function_body(body);
+        }
+        false
     }
 
     fn is_component(&self, key: Key) -> bool {
         let mut found = false;
         let lazy = self.returns(key, |expression| {
-            jsx_returns(expression, &mut |_| found = true);
+            visit_jsx(expression, &mut |_| found = true);
         });
         found || lazy
     }
 
-    fn list(&self, source: &str) -> Vec<Component> {
+    fn list(&self, source: &str, module: impl FnOnce() -> ModuleId) -> Vec<Component> {
         let mut pending: Vec<_> = self
             .exports
             .values()
             .copied()
             .filter(|key| self.definitions.contains_key(key) && self.is_component(*key))
             .collect();
+        if pending.is_empty() {
+            return Vec::new();
+        }
+        let module = module();
         let mut seen = HashSet::new();
         let mut rows = BTreeMap::new();
         while let Some(key) = pending.pop() {
@@ -395,6 +483,7 @@ impl<'a> Components<'a> {
                 rows.insert(
                     definition.binding,
                     Component {
+                        id: ComponentId::new(module, definition.binding),
                         binding: definition.binding.into(),
                         span: span_at(source, definition.span),
                     },
@@ -416,19 +505,32 @@ impl<'a> Components<'a> {
         rows.into_values().collect()
     }
 
-    fn render(&self, binding: &str, source: &str) -> Result<Vec<RenderNode>> {
-        let key = self
-            .scoping
+    fn component_key(&self, selection: Selection<'_>) -> Result<Key> {
+        let binding = match selection {
+            Selection::Id(id) => {
+                return self
+                    .definitions
+                    .iter()
+                    .find_map(|(&key, definition)| {
+                        id.matches_binding(definition.binding).then_some(key)
+                    })
+                    .with_context(|| format!("unknown component {id}"));
+            }
+            Selection::Binding(binding) => binding,
+        };
+        self.scoping
             .get_binding(self.scoping.root_scope_id(), binding.into())
             .map(Key::Local)
             .or_else(|| self.exports.get(binding).copied())
             .filter(|key| self.definitions.contains_key(key))
-            .with_context(|| format!("unknown component {binding:?}"))?;
+            .with_context(|| format!("unknown component {binding:?}"))
+    }
+
+    fn render(&self, key: Key, source: &str) -> Result<Vec<RenderNode>> {
+        let binding = self.definitions[&key].binding;
         let mut nodes = Vec::new();
         let lazy = self.returns(key, |expression| {
-            jsx_returns(expression, &mut |jsx| {
-                nodes.extend(render_tree(jsx, source))
-            });
+            append_trees(expression, source, &mut nodes);
         });
         ensure!(
             lazy || !nodes.is_empty(),
@@ -467,34 +569,4 @@ impl<'a, F: FnMut(&Expression<'a>)> Visit<'a> for Returns<F> {
     fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
 
     fn visit_class(&mut self, _: &Class<'a>) {}
-}
-
-fn jsx_returns<'a>(expression: &Expression<'a>, visit: &mut impl FnMut(&Expression<'a>)) {
-    let expression = expression.get_inner_expression();
-    match expression {
-        Expression::JSXElement(_) | Expression::JSXFragment(_) => visit(expression),
-        Expression::ConditionalExpression(node) => {
-            jsx_returns(&node.consequent, visit);
-            jsx_returns(&node.alternate, visit);
-        }
-        Expression::LogicalExpression(node) => {
-            if !node.operator.is_and() {
-                jsx_returns(&node.left, visit);
-            }
-            jsx_returns(&node.right, visit);
-        }
-        Expression::SequenceExpression(node) => {
-            if let Some(last) = node.expressions.last() {
-                jsx_returns(last, visit);
-            }
-        }
-        Expression::ArrayExpression(node) => {
-            for item in &node.elements {
-                if let Some(expression) = item.as_expression() {
-                    jsx_returns(expression, visit);
-                }
-            }
-        }
-        _ => {}
-    }
 }

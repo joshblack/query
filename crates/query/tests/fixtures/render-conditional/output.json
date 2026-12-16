@@ -5,8 +5,15 @@
     "attributes": [],
     "children": [
       {
-        "kind": "expression",
-        "value": "title && <strong>{title}</strong>"
+        "kind": "element",
+        "tag": "strong",
+        "attributes": [],
+        "children": [
+          {
+            "kind": "expression",
+            "value": "title"
+          }
+        ]
       }
     ]
   },

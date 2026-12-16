@@ -15,6 +15,10 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn query(root: &Path, args: &[&str]) -> Result<Value> {
+    Ok(serde_json::from_slice(&query_stdout(root, args)?)?)
+}
+
+fn query_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new(env!("CARGO_BIN_EXE_query"))
         .arg("--root")
         .arg(root)
@@ -26,7 +30,7 @@ fn query(root: &Path, args: &[&str]) -> Result<Value> {
         args.join(" "),
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    Ok(output.stdout)
 }
 
 fn json(rows: impl Serialize) -> Result<Value> {
@@ -295,7 +299,80 @@ fn component_commands_list_and_render_by_binding() -> Result<()> {
     let selector = format!("{module}#{binding}");
     let renders = query(&root, &["component", "render", &selector])?;
     assert_eq!(renders, json(project.render(&module, binding)?)?);
+    let id = components[0]["id"]
+        .as_str()
+        .context("missing component ID")?;
+    assert_eq!(query(&root, &["component", "render", id])?, renders);
+    assert_eq!(
+        query(&root, &["component", "render", id, "--output=json"])?,
+        renders
+    );
     assert_eq!(renders[0]["tag"], "section");
+    Ok(())
+}
+
+#[test]
+fn component_render_draws_trees() -> Result<()> {
+    for (name, binding, expected) in [
+        (
+            "render-expressions",
+            "T",
+            "<section title={label}>\n├── {label}\n├── <strong>\n│   └── {label}\n├── <em>\n└── <small>\n",
+        ),
+        (
+            "render-branches",
+            "T",
+            "<em>\n\n<>\n└── <span title={value}>\n    └── {value}\n",
+        ),
+        (
+            "render-elements",
+            "T1",
+            "<section aria-label=\"Example\" {...props} hidden={false}>\n├── <T2>\n└── \"Text\"\n",
+        ),
+        (
+            "render-whitespace",
+            "T",
+            "<section>\n├── <span>\n│   └── \"Hello world\"\n├── {' '}\n└── <em>\n",
+        ),
+        ("render-lazy", "T", "(no JSX trees)\n"),
+    ] {
+        let root = fixture(name);
+        let project = Project::open(&root)?;
+        let module = project.module_id_for_path("input.tsx")?;
+        let id = query::ComponentId::new(module, binding).to_string();
+        let out = query_stdout(&root, &["component", "render", &id, "--output=tree"])?;
+        assert_eq!(String::from_utf8(out)?, expected, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn component_props_accept_paths_and_ids() -> Result<()> {
+    let root = fixture("props-wrapper");
+    let project = Project::open(&root)?;
+    let module = project.module_id_for_path("input.tsx")?;
+    let expected: Value = serde_json::from_slice(&std::fs::read(root.join("output.json"))?)?;
+    let components = list(&root, &["component", "list"])?;
+    let id = components[0]["id"]
+        .as_str()
+        .context("missing component ID")?;
+    let module_components = list(&root, &["module", "component", "list", "input.tsx"])?;
+    assert_eq!(components[0]["id"], module_components[0]["id"]);
+    for selector in [
+        "input.tsx#T".to_owned(),
+        format!("{module}#T"),
+        id.to_owned(),
+    ] {
+        assert_eq!(query(&root, &["component", "props", &selector])?, expected);
+    }
+    let missing = query::ComponentId::new(module, "Missing");
+    let output = Command::new(env!("CARGO_BIN_EXE_query"))
+        .arg("--root")
+        .arg(&root)
+        .args(["component", "props", &missing.to_string()])
+        .output()?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unknown component"));
     Ok(())
 }
 

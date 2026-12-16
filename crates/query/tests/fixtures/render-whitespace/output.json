@@ -1,0 +1,46 @@
+[
+  {
+    "kind": "element",
+    "tag": "section",
+    "attributes": [],
+    "children": [
+      {
+        "kind": "text",
+        "value": "\n    "
+      },
+      {
+        "kind": "element",
+        "tag": "span",
+        "attributes": [],
+        "children": [
+          {
+            "kind": "text",
+            "value": "\n      Hello\n      world\n    "
+          }
+        ]
+      },
+      {
+        "kind": "text",
+        "value": "\n    "
+      },
+      {
+        "kind": "expression",
+        "value": "' '"
+      },
+      {
+        "kind": "text",
+        "value": "\n    "
+      },
+      {
+        "kind": "element",
+        "tag": "em",
+        "attributes": [],
+        "children": []
+      },
+      {
+        "kind": "text",
+        "value": "\n  "
+      }
+    ]
+  }
+]

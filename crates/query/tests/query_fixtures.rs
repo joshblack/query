@@ -286,6 +286,11 @@ fn component_render_fixtures() -> Result<()> {
 }
 
 #[test]
+fn component_props_fixtures() -> Result<()> {
+    assert_fixtures("props", |request| matches!(request, Request::Props(_)))
+}
+
+#[test]
 fn module_import_export_fixtures() -> Result<()> {
     assert_fixtures("module import or export", |request| {
         matches!(request, Request::ListImports(_) | Request::ListExports(_))
@@ -363,6 +368,16 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             (
                 serde_json::to_value(project.render(&ids.module(module)?, binding)?)?,
                 expected("render")?,
+            )
+        }
+        Request::Props(args) => {
+            let (module, binding) = args
+                .component
+                .rsplit_once('#')
+                .context("missing component binding")?;
+            (
+                serde_json::to_value(project.props(&ids.module(module)?, binding)?)?,
+                expected("props")?,
             )
         }
         Request::ListImports(args) => (
@@ -510,6 +525,13 @@ impl Placeholders {
         Ok(query::ModuleId::new(owner, path))
     }
 
+    fn component(&self, placeholder: &str) -> Result<query::ComponentId> {
+        let (module, binding) = placeholder
+            .rsplit_once('#')
+            .with_context(|| format!("expected @path#binding, got {placeholder:?}"))?;
+        Ok(query::ComponentId::new(self.module(module)?, binding))
+    }
+
     /// `id` holds an ID of kind `id_kind`; `workspaceId` and `moduleId` fields
     /// always hold their named kinds. An import's `source` holds a module ID.
     fn translate(&self, output: &mut Value, id_kind: &str) {
@@ -529,6 +551,7 @@ impl Placeholders {
                         self.module(placeholder).map(|id| id.to_string())
                     }
                     ("id", "entrypoint") => self.entrypoint(placeholder).map(|id| id.to_string()),
+                    ("id", "component") => self.component(placeholder).map(|id| id.to_string()),
                     _ => continue,
                 };
                 if let Ok(id) = id {

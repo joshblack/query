@@ -95,6 +95,10 @@ files and `node_modules`. Rows add a `moduleId` and a literal project-relative
 `path`, and sort by path, then binding. Modules with syntax errors are
 omitted and reported as diagnostics.
 
+Both component lists return an opaque `id`, written as `@path#binding` in
+fixture output. The CLI accepts this ID directly for `component render` and
+`component props`, in addition to the module-and-binding selector.
+
 Components, imports, and exports include a `span` with `start` and `end`.
 Lines and UTF-16 columns are one-based; the end is exclusive. Component
 spans cover their local definitions, import spans cover the import statement,
@@ -106,14 +110,18 @@ such as `@input.tsx#T`.
 
 The expected output lists possible JSX trees in source order. `null` returns
 do not add a tree. Child components stay as JSX tags without expanding their
-definitions. Attributes are ordered, including spreads, and expressions keep
-their source text instead of being evaluated.
+definitions. JSX branches in a child expression appear as sibling trees in
+source order. Child expressions without JSX branches and attribute expressions
+keep their source text instead of being evaluated. Attributes are ordered,
+including spreads.
 
 `props` fixtures use the same `args.component` selector. Output lists public
 prop names in declaration order, with type text, optionality, default
-expression, and span. Inline object types and same-file aliases and
-interfaces supply declared props, including props the component does not
-read. Destructuring supplies defaults and names when there is no type.
+expression, and span. Inline object types, aliases, and interfaces supply
+declared props, including props the component does not read. Intersections
+contribute members in order, and interfaces list inherited members first,
+including members from imported interfaces. React wrappers can supply a props
+type argument. Destructuring supplies defaults and names when there is no type.
 Aliases in destructuring do not change public names, and rest bindings do
 not add props. A missing type or default is `null`. Optionality is `null`
 if there is no declaration or default to establish it. Spans point to the
@@ -201,8 +209,9 @@ manifest, and entrypoint selectors must name a public subpath.
 `project_workspace_fixtures` and `module_import_export_fixtures` compare
 results for project and workspace queries and for module imports and exports,
 respectively. `component_render_fixtures` compares component lists and
-render trees.
+render trees, and `component_props_fixtures` compares declared props and
+defaults.
 
 ```sh
-cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures) | test(module_import_export_fixtures) | test(component_render_fixtures)'
+cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures) | test(module_import_export_fixtures) | test(component_render_fixtures) | test(component_props_fixtures)'
 ```

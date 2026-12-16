@@ -1,9 +1,11 @@
 use std::{io, num::NonZeroUsize, path::PathBuf, process::ExitCode};
 
 use anyhow::{Context, Result};
-use clap::{Args, Parser, Subcommand};
-use query::{EntrypointId, ListPage, ModuleId, Pagination, Project, WorkspaceId};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use query::{ComponentId, EntrypointId, ListPage, ModuleId, Pagination, Project, WorkspaceId};
 use serde::Serialize;
+
+mod render_tree;
 
 #[derive(Parser)]
 #[command(version, about = "Query a JavaScript or TypeScript project")]
@@ -17,7 +19,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// List JSX components or query their render trees
+    /// List JSX components or query their props and render trees
     #[command(subcommand)]
     Component(ComponentCommand),
     /// Query imports, exports, or components of a JavaScript or TypeScript module
@@ -54,9 +56,23 @@ enum ComponentCommand {
     List(Page),
     /// List possible JSX trees returned by a component
     Render {
-        /// Module ID or project-relative path, followed by # and a binding name
+        /// Component ID, or a module ID or path followed by # and a binding name
+        component: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "json")]
+        output: RenderOutput,
+    },
+    /// Get a component's props
+    Props {
+        /// Component ID, or a module ID or path followed by # and a binding name
         component: String,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RenderOutput {
+    Json,
+    Tree,
 }
 
 #[derive(Subcommand)]
@@ -202,6 +218,13 @@ fn write_json(value: &(impl Serialize + ?Sized)) -> Result<()> {
     Ok(())
 }
 
+fn component_selector(component: &str) -> Result<(&str, &str)> {
+    component
+        .rsplit_once('#')
+        .filter(|(_, binding)| !binding.is_empty())
+        .context("expected a component ID or a module followed by # and a component binding")
+}
+
 fn run(cli: Cli) -> Result<()> {
     let project = Project::open(cli.root)?;
     let module_id = |module: &str| -> Result<ModuleId> {
@@ -217,12 +240,27 @@ fn run(cli: Cli) -> Result<()> {
             }
             page.write(result.page)
         }
-        Command::Component(ComponentCommand::Render { component }) => {
-            let (module, binding) = component
-                .rsplit_once('#')
-                .filter(|(_, binding)| !binding.is_empty())
-                .context("expected a module followed by # and a component binding")?;
-            write_json(&project.render(&module_id(module)?, binding)?)
+        Command::Component(ComponentCommand::Render { component, output }) => {
+            let nodes = if let Ok(id) = component.parse::<ComponentId>() {
+                project.render_by_id(&id)?
+            } else {
+                let (module, binding) = component_selector(&component)?;
+                project.render(&module_id(module)?, binding)?
+            };
+            match output {
+                RenderOutput::Json => write_json(&nodes),
+                RenderOutput::Tree => {
+                    render_tree::write(&mut io::stdout().lock(), &nodes)?;
+                    Ok(())
+                }
+            }
+        }
+        Command::Component(ComponentCommand::Props { component }) => {
+            if let Ok(id) = component.parse::<ComponentId>() {
+                return write_json(&project.props_by_id(&id)?);
+            }
+            let (module, binding) = component_selector(&component)?;
+            write_json(&project.props(&module_id(module)?, binding)?)
         }
         Command::Module(ModuleCommand::Component(ModuleList::List { module, page })) => {
             page.write(project.list_components(&module_id(&module)?, page.pagination())?)

@@ -1,0 +1,43 @@
+[
+  {
+    "kind": "element",
+    "tag": "section",
+    "attributes": [
+      {
+        "name": "title",
+        "value": {
+          "expression": "label"
+        }
+      }
+    ],
+    "children": [
+      {
+        "kind": "expression",
+        "value": "label"
+      },
+      {
+        "kind": "element",
+        "tag": "strong",
+        "attributes": [],
+        "children": [
+          {
+            "kind": "expression",
+            "value": "label"
+          }
+        ]
+      },
+      {
+        "kind": "element",
+        "tag": "em",
+        "attributes": [],
+        "children": []
+      },
+      {
+        "kind": "element",
+        "tag": "small",
+        "attributes": [],
+        "children": []
+      }
+    ]
+  }
+]

@@ -156,6 +156,45 @@ id_traits!(
     }
 );
 
+/// Identifies a component by its defining module and local binding.
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ComponentId {
+    module: ModuleId,
+    binding: Part,
+}
+
+impl ComponentId {
+    pub fn new(module: ModuleId, binding: &str) -> Self {
+        Self {
+            module,
+            binding: Part::hash(binding),
+        }
+    }
+
+    pub fn module(&self) -> ModuleId {
+        self.module
+    }
+
+    pub(crate) fn matches_binding(&self, binding: &str) -> bool {
+        self.binding == Part::hash(binding)
+    }
+}
+
+id_traits!(
+    ComponentId,
+    "c_",
+    "component",
+    3,
+    |id| [id.module.workspace, id.module.path, id.binding],
+    |parts| Self {
+        module: ModuleId {
+            workspace: parts[0],
+            path: parts[1],
+        },
+        binding: parts[2],
+    }
+);
+
 /// Identifies a public entrypoint by its workspace and subpath (`.` or `./x`).
 #[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct EntrypointId {
@@ -200,11 +239,15 @@ mod tests {
     fn round_trips_and_rejects_other_kinds() -> Result<()> {
         let workspace = WorkspaceId::from_path("packages/a");
         let module = ModuleId::new(Some(workspace), "packages/a/index.ts");
+        let component = ComponentId::new(module, "Button");
         let entrypoint = EntrypointId::new(workspace, "./feature");
         let text = module.to_string();
         assert_eq!(text.len(), 2 + 2 * PART_LEN);
         assert_eq!(&text[2..2 + PART_LEN], &workspace.to_string()[2..]);
         assert_eq!(text.parse::<ModuleId>()?, module);
+        assert_eq!(component.to_string().parse::<ComponentId>()?, component);
+        assert_eq!(component.module(), module);
+        assert!(text.parse::<ComponentId>().is_err());
         assert_eq!(entrypoint.to_string().parse::<EntrypointId>()?, entrypoint);
         assert!(text.parse::<EntrypointId>().is_err());
         assert!("w_short".parse::<WorkspaceId>().is_err());

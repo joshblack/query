@@ -1,5 +1,6 @@
 [
   {
+    "id": "@input.tsx#T1",
     "binding": "T1",
     "span": {
       "start": {
@@ -13,6 +14,7 @@
     }
   },
   {
+    "id": "@input.tsx#T2",
     "binding": "T2",
     "span": {
       "start": {
@@ -26,6 +28,7 @@
     }
   },
   {
+    "id": "@input.tsx#T3",
     "binding": "T3",
     "span": {
       "start": {
@@ -39,6 +42,7 @@
     }
   },
   {
+    "id": "@input.tsx#T4",
     "binding": "T4",
     "span": {
       "start": {
@@ -52,6 +56,7 @@
     }
   },
   {
+    "id": "@input.tsx#T5",
     "binding": "T5",
     "span": {
       "start": {

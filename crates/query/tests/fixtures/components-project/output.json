@@ -1,5 +1,6 @@
 [
   {
+    "id": "@input.tsx#T",
     "moduleId": "@input.tsx",
     "path": "input.tsx",
     "binding": "T",
@@ -15,6 +16,7 @@
     }
   },
   {
+    "id": "@packages/ui/view.tsx#T",
     "moduleId": "@packages/ui/view.tsx",
     "path": "packages/ui/view.tsx",
     "binding": "T",
