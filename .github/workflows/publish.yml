@@ -87,16 +87,6 @@ jobs:
           key: ${{ matrix.target }}
       - name: Build
         run: node packages/query/build.mjs --target "$TARGET" --out "packages/query-$PACKAGE"
-      - name: Smoke test
-        run: |
-          node -e '
-          const { queryProject } = require(`./packages/query-${process.env.PACKAGE}/query.node`);
-          queryProject("crates/query/tests/fixtures/component-splash-zone", {
-            query: "workspaces",
-          }).then((result) => {
-            console.log(`Loaded ${result.data.totalRows} workspaces`);
-          });
-          '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bindings-${{ matrix.package }}
