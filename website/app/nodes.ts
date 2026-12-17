@@ -76,10 +76,18 @@ export function nodeLink(base: string, request: QueryRequest, row: Record<string
   ) {
     return {
       field: "subpath",
-      href: pageLink(nodePath(base, "packages", request.package, request.version), {
-        subpath,
-        view: request.query === "used-package-entrypoints" ? "used-exports" : "exports",
-      }),
+      href: pageLink(
+        nodePath(
+          base,
+          "packages",
+          request.package,
+          request.version,
+          request.query === "used-package-entrypoints" ? "used-exports" : "exports",
+        ),
+        {
+          subpath,
+        },
+      ),
     };
   }
   if (typeof row.workspaceId === "string" && typeof name === "string") {
@@ -96,11 +104,19 @@ export function nodeLink(base: string, request: QueryRequest, row: Record<string
   ) {
     return {
       field: "binding",
-      href: pageLink(nodePath(base, "packages", request.package, request.version), {
-        subpath: typeof subpath === "string" ? subpath : request.subpath,
-        view: request.query === "used-package-exports" ? "export-dependents" : "import-dependents",
-        imported: binding,
-      }),
+      href: pageLink(
+        nodePath(
+          base,
+          "packages",
+          request.package,
+          request.version,
+          request.query === "used-package-exports" ? "export-dependents" : "import-dependents",
+        ),
+        {
+          subpath: typeof subpath === "string" ? subpath : request.subpath,
+          imported: binding,
+        },
+      ),
     };
   }
   if (request.query === "component-reuse") {

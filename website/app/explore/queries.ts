@@ -1,4 +1,5 @@
 import type { QueryName, QueryRequest } from "./run-query";
+import { parseSort } from "./sort";
 
 type Field = "target" | "package" | "version" | "subpath" | "imported" | "prop" | "maxDepth";
 
@@ -17,6 +18,12 @@ export const groups: ReadonlyArray<{ label: string; queries: ReadonlyArray<Defin
     queries: [
       { name: "workspaces", label: "List workspaces", paged: true },
       { name: "workspace", label: "Get workspace", fields: ["target"] },
+      {
+        name: "workspace-workspaces",
+        label: "List child workspaces",
+        fields: ["target"],
+        paged: true,
+      },
       {
         name: "workspace-modules",
         label: "List workspace modules",
@@ -95,6 +102,12 @@ export const groups: ReadonlyArray<{ label: string; queries: ReadonlyArray<Defin
         name: "component-dependencies",
         label: "List component dependencies",
         fields: ["target", "maxDepth"],
+        paged: true,
+      },
+      {
+        name: "component-used-by",
+        label: "List components that render a component",
+        fields: ["target"],
         paged: true,
       },
     ],
@@ -238,6 +251,10 @@ export function requestFrom(
   if (definition.paged) {
     request.page = number("page", 1, 1);
     request.pageSize = Math.min(number("pageSize", 1, 25) ?? 25, 100);
+    const sort = get("sort");
+    if (sort !== undefined) {
+      request.sort = parseSort(sort);
+    }
   }
   if (isFilterable(request.query)) {
     request.filter = get("filter");

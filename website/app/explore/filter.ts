@@ -1,3 +1,5 @@
+import type { FilterField } from "./filter-fields";
+
 interface Term {
   column: string | undefined;
   value: string;
@@ -101,4 +103,56 @@ export function matchesFilter(filter: Filter, row: object) {
       return selects(column, key) && matchesValue(field, value);
     });
   });
+}
+
+export interface FieldSuggestions {
+  /** Where the term at the caret starts, so a choice can replace it. */
+  start: number;
+  /** Where the term at the caret ends. */
+  end: number;
+  fields: ReadonlyArray<FilterField>;
+}
+
+/**
+ * Lists the fields that can complete the term at the caret. Returns nothing
+ * once the term has a column or the caret is inside quotes.
+ */
+export function suggestFields(
+  input: string,
+  caret: number,
+  fields: ReadonlyArray<FilterField>,
+): FieldSuggestions | undefined {
+  const before = input.slice(0, caret);
+  const quotes = before.replace(/\\["\\]/g, "").split('"').length - 1;
+  if (quotes % 2 === 1) {
+    return undefined;
+  }
+  const start = before.search(/\S*$/);
+  const end = caret + /^\S*/.exec(input.slice(caret))![0].length;
+  if (/[:"]/.test(input.slice(start, end))) {
+    return undefined;
+  }
+  const prefix = normalizeColumn(before.slice(start));
+  const matches = fields.filter(({ qualifier, label }) => {
+    return (
+      normalizeColumn(qualifier).startsWith(prefix) || normalizeColumn(label).startsWith(prefix)
+    );
+  });
+  if (matches.length === 0) {
+    return undefined;
+  }
+  return {
+    start,
+    end,
+    fields: matches,
+  };
+}
+
+/** Replaces the term at the caret with `qualifier:` and returns the caret after it. */
+export function insertField(input: string, { start, end }: FieldSuggestions, field: FilterField) {
+  const text = `${field.qualifier}:`;
+  return {
+    value: input.slice(0, start) + text + input.slice(end),
+    caret: start + text.length,
+  };
 }

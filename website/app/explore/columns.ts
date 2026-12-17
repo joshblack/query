@@ -8,7 +8,7 @@ const documentedTags = new Set(["deprecated", "default", "defaultValue", "exampl
  * Flattens a declared prop into the columns the props table shows, so filters
  * match JSDoc fields by their displayed names.
  */
-export function propRow({ jsdoc, ...prop }: Prop): Row {
+export function propRow({ jsdoc, ...prop }: Prop) {
   const tags = jsdoc?.tags
     .filter(({ tag }) => {
       return !documentedTags.has(tag);
@@ -28,7 +28,7 @@ export function propRow({ jsdoc, ...prop }: Prop): Row {
 }
 
 /** Flattens a checker-backed prop into the columns the resolved props table shows. */
-export function resolvedRow({ origin, ...prop }: ResolvedProp): Row {
+export function resolvedRow({ origin, ...prop }: ResolvedProp) {
   if (origin && "module" in origin) {
     return {
       ...prop,
