@@ -1,0 +1,8 @@
+{
+  "query": "list_package_entrypoint_exports",
+  "args": {
+    "package": "@fixture/analysis",
+    "version": "1.0.0",
+    "subpath": "./format"
+  }
+}
