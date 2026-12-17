@@ -46,8 +46,10 @@ The run pauses at the `npm-release` environment. On npmjs.com, open **Staged
 Packages** and approve the platform packages first, then `@joshblack/query`
 and `@joshblack/query-cli`. npm prompts for 2FA during approval, not in CI.
 Then select **Review deployments** in the same Actions run and approve
-`npm-release`. The final job verifies all package versions are live on npm
-before creating the GitHub release.
+`npm-release`. The final job verifies that all package versions are live on npm
+and that their provenance matches the run's commit before creating the GitHub
+release. If finalization fails, retry the original run rather than starting
+a new one from `main`.
 
 The `npm-release` environment must have a required reviewer. Leave **Prevent
 self-review** off if the person who starts the workflow also approves it.

@@ -23,7 +23,7 @@
 //   --stage             stage packages for npm approval instead of publishing
 //   --dry-run           preview the publish or staging command
 //   --provenance        attach npm provenance (CI only)
-//   --verify-published  check that all release versions are live without building binaries
+//   --verify-published  check that all versions are live and match this Actions run's commit
 //
 // Versions that are already on npm are skipped, so a partial publish can be
 // re-run. package.json and LICENSE copies are restored when the script exits.
@@ -134,13 +134,63 @@ const releasePackages = [
 ];
 
 if (options["verify-published"]) {
-  const missing = releasePackages.flatMap(({ manifest: { name, version } }) => {
-    return isPublished(name, version) ? [] : [`${name}@${version}`];
-  });
-  if (missing.length > 0) {
-    console.error(`Versions not yet live on npm:\n  ${missing.join("\n  ")}`);
+  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
+  if (!GITHUB_SERVER_URL || !GITHUB_REPOSITORY || !GITHUB_SHA) {
+    throw new Error("--verify-published requires the GitHub Actions repository and commit.");
   }
-  process.exit(missing.length === 0 ? 0 : 1);
+  const repository = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`;
+  const problems = await Promise.all(
+    releasePackages.map(({ manifest }) => {
+      return checkPublishedSource(manifest, repository, GITHUB_SHA);
+    }),
+  );
+  const failures = problems.filter(Boolean);
+  if (failures.length > 0) {
+    console.error(`Cannot finalize the GitHub release:\n  ${failures.join("\n  ")}`);
+    console.error("Resume or retry the original publish run instead of starting a new run.");
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+async function registryJson(path) {
+  const url = new URL(registry);
+  url.pathname = path;
+  const response = await fetch(url, {
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`npm returned HTTP ${response.status} for ${url}`);
+  }
+  return response.json();
+}
+
+async function checkPublishedSource({ name, version }, repository, commit) {
+  const spec = `${name}@${version}`;
+  const published = await registryJson(
+    `/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
+  );
+  if (published?.name !== name || published.version !== version) {
+    return `${spec} is not yet live on npm.`;
+  }
+  const url = published.dist?.attestations?.url;
+  const result = url ? await registryJson(new URL(url).pathname) : null;
+  const matches = result?.attestations?.some(({ predicateType, bundle }) => {
+    if (predicateType !== "https://slsa.dev/provenance/v1" || !bundle?.dsseEnvelope?.payload) {
+      return false;
+    }
+    const statement = JSON.parse(
+      Buffer.from(bundle.dsseEnvelope.payload, "base64").toString("utf8"),
+    );
+    return statement.predicate?.buildDefinition?.resolvedDependencies?.some(({ uri, digest }) => {
+      return uri?.startsWith(`git+${repository}@`) && digest?.gitCommit === commit;
+    });
+  });
+  return matches ? null : `${spec} has no npm provenance for ${repository}@${commit}.`;
 }
 
 const errors = [];
