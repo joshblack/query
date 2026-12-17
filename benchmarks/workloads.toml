@@ -88,10 +88,82 @@ name = "primer-react/project-component-list-paged"
 project = "primer-react"
 args = ["component", "list", "--page", "2", "--per-page", "25"]
 
-# Resolve props with the TypeScript checker, which builds the program for the
-# nearest tsconfig (`packages/react/tsconfig.json`). Spinner's props resolve
-# even though the input has no installed packages.
+# Workspace details: lookup, owned components, and declared packages.
+[[workload]]
+name = "primer-react/workspace-get"
+project = "primer-react"
+args = ["workspace", "get", "packages/react"]
+
+[[workload]]
+name = "primer-react/workspace-components"
+project = "primer-react"
+args = ["workspace", "component", "list", "packages/react", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "primer-react/workspace-packages"
+project = "primer-react"
+args = ["workspace", "package", "list", "packages/react"]
+
+# Module source and the transitive dependency graph of a barrel.
+[[workload]]
+name = "primer-react/module-source"
+project = "primer-react"
+args = ["module", "source", "packages/react/src/Button/Button.tsx"]
+
+[[workload]]
+name = "primer-react/module-dependencies"
+project = "primer-react"
+args = ["module", "dependency", "list", "packages/react/src/ActionList/index.ts"]
+
+# Component analysis: dependencies, project-wide reuse, and splash zone.
+[[workload]]
+name = "primer-react/component-dependencies"
+project = "primer-react"
+args = ["component", "dependency", "list", "packages/react/src/Button/Button.tsx#ButtonComponent"]
+
+[[workload]]
+name = "primer-react/component-reuse"
+project = "primer-react"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "primer-react/component-impact"
+project = "primer-react"
+args = ["component", "impact", "list", "packages/react/src/Button/Button.tsx#ButtonComponent", "--page", "1", "--per-page", "25"]
+
+# Props load a TypeScript program for the nearest tsconfig. This input has no
+# node_modules, so package types such as @types/react are not resolved here.
 [[workload]]
 name = "primer-react/component-props"
 project = "primer-react"
+args = ["component", "props", "packages/react/src/Banner/Banner.tsx#Banner"]
+
+[[workload]]
+name = "primer-react/component-props-polymorphic"
+project = "primer-react"
+args = ["component", "props", "packages/react/src/Button/Button.tsx#ButtonComponent"]
+
+# Spinner's props resolve through the checker even without installed packages,
+# so this covers the resolved-props path end to end.
+[[workload]]
+name = "primer-react/component-props-resolved"
+project = "primer-react"
 args = ["component", "props", "packages/react/src/Spinner/Spinner.tsx#Spinner"]
+
+# Package usage across the project. Entrypoint and export listings for a
+# package need it installed, so they live with inputs that have node_modules.
+[[workload]]
+name = "primer-react/package-list"
+project = "primer-react"
+args = ["package", "list", "--page", "1"]
+
+[[workload]]
+name = "primer-react/package-usage"
+project = "primer-react"
+steps = [
+  ["package", "export", "list", "@primer/octicons-react", "19.28.1"],
+  ["package", "entrypoint", "list-used", "@primer/octicons-react", "19.28.1"],
+  ["package", "dependent", "list", "@primer/octicons-react", "19.28.1"],
+  ["package", "import-dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
+  ["package", "export", "dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
+]
