@@ -301,7 +301,9 @@ impl Project {
     }
 
     pub(crate) fn module_id(&self, file: &str) -> ModuleId {
-        ModuleId::new(self.owner(file).map(WorkspaceId::from_path), file)
+        let package = package_directory(file);
+        let owner = package.as_deref().or_else(|| self.owner(file));
+        ModuleId::new(owner.map(WorkspaceId::from_path), file)
     }
 
     /// Identifies an existing JS or TS file given its project-relative path.
@@ -329,14 +331,26 @@ impl Project {
             return Ok(path);
         }
         let workspace = module.workspace();
-        let owner = workspace
-            .map(|workspace| {
-                self.ids
-                    .get(&workspace)
-                    .map(String::as_str)
-                    .with_context(|| format!("unknown workspace {workspace}"))
-            })
-            .transpose()?;
+        let owner = workspace.map(|workspace| self.ids.get(&workspace).map(String::as_str));
+        if let (Some(workspace), Some(None)) = (workspace, owner) {
+            // Modules in installed packages use the package directory as
+            // their workspace, which source discovery never visits.
+            let directory = self
+                .installed_package_directory(workspace)?
+                .with_context(|| format!("unknown module {module}"))?;
+            let discovered: HashMap<_, _> = self
+                .export_target_files(&directory)?
+                .into_iter()
+                .map(|file| (self.module_id(&file), file))
+                .collect();
+            let result = discovered
+                .get(module)
+                .cloned()
+                .with_context(|| format!("unknown module {module}"));
+            self.module_paths.lock().unwrap().extend(discovered);
+            return result;
+        }
+        let owner = owner.flatten();
         let directory = owner.unwrap_or(".");
         let mut discovered: HashMap<_, _> = self
             .module_files(directory)?
@@ -359,6 +373,47 @@ impl Project {
             .with_context(|| format!("unknown module {module}"));
         self.module_paths.lock().unwrap().extend(discovered);
         result
+    }
+
+    /// Finds the `node_modules` package directory, under the root or a
+    /// workspace, whose path hashes to `id`.
+    fn installed_package_directory(&self, id: WorkspaceId) -> Result<Option<String>> {
+        let mut pending: Vec<_> = self
+            .workspaces
+            .keys()
+            .map(String::as_str)
+            .chain(["."])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|directory| normalize(directory, "node_modules"))
+            .collect();
+        while let Some(modules) = pending.pop() {
+            for child in children(&self.root, &modules)? {
+                if child.name.starts_with('.') {
+                    continue;
+                }
+                let path = join(&modules, &child.name);
+                let packages = if child.name.starts_with('@') {
+                    children(&self.root, &path)?
+                        .into_iter()
+                        .map(|package| (join(&path, &package.name), package.symlink))
+                        .collect()
+                } else {
+                    vec![(path, child.symlink)]
+                };
+                for (package, symlink) in packages {
+                    if WorkspaceId::from_path(&package) == id {
+                        return Ok(Some(package));
+                    }
+                    // Linked packages can point back into the project, so
+                    // only nested installs in real directories are searched.
+                    if !symlink {
+                        pending.push(join(&package, "node_modules"));
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn module_file(&self, path: &str) -> Result<PathBuf> {
@@ -691,6 +746,19 @@ fn join(directory: &str, child: &str) -> String {
 /// Declarations that point at code in this project instead of the registry.
 fn is_local(specifier: &str) -> bool {
     specifier.starts_with("workspace:") || specifier.starts_with("link:")
+}
+
+/// The innermost installed package directory that contains `file`, such as
+/// `node_modules/@scope/name`.
+fn package_directory(file: &str) -> Option<String> {
+    let parts: Vec<_> = file.split('/').collect();
+    let index = parts.iter().rposition(|part| *part == "node_modules")?;
+    let length = if parts.get(index + 1)?.starts_with('@') {
+        3
+    } else {
+        2
+    };
+    (parts.len() > index + length).then(|| parts[..index + length].join("/"))
 }
 
 pub(crate) fn is_module(path: &Path) -> bool {

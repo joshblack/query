@@ -713,6 +713,12 @@ impl Placeholders {
 
     fn module(&self, placeholder: &str) -> Result<query::ModuleId> {
         let path = Self::path(placeholder)?;
+        if let Some(package) = package_directory(path) {
+            return Ok(query::ModuleId::new(
+                Some(query::WorkspaceId::from_path(&package)),
+                path,
+            ));
+        }
         let owner = Path::new(path)
             .ancestors()
             .skip(1)
@@ -766,6 +772,19 @@ impl Placeholders {
             }
         }
     }
+}
+
+/// The innermost `node_modules/<name>` or `node_modules/@scope/<name>`
+/// directory that contains `path`.
+fn package_directory(path: &str) -> Option<String> {
+    let parts: Vec<_> = path.split('/').collect();
+    let index = parts.iter().rposition(|part| *part == "node_modules")?;
+    let length = if parts.get(index + 1)?.starts_with('@') {
+        3
+    } else {
+        2
+    };
+    (parts.len() > index + length).then(|| parts[..index + length].join("/"))
 }
 
 fn ensure_fragments(fragments: &Value, message: &str) -> Result<()> {

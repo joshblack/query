@@ -2,7 +2,8 @@
 //!
 //! Each part is the xxHash3-64 of a project-relative key, written as 11
 //! base64url characters. IDs for items inside a workspace start with the
-//! workspace's hash, so a lookup only searches that workspace.
+//! workspace's hash, so a lookup only searches that workspace. Modules in an
+//! installed package start with the hash of the package directory instead.
 
 use std::{fmt, str::FromStr};
 
@@ -130,7 +131,8 @@ pub struct ModuleId {
 
 impl ModuleId {
     /// The ID of the module at `path`. `workspace` is the nearest workspace
-    /// that contains it, if any.
+    /// that contains it, if any. For a file in an installed package, it is
+    /// the package directory, such as `node_modules/@scope/name`.
     pub fn new(workspace: Option<WorkspaceId>, path: &str) -> Self {
         Self {
             workspace: workspace.map_or(NO_WORKSPACE, |workspace| workspace.0),
@@ -138,7 +140,8 @@ impl ModuleId {
         }
     }
 
-    /// The workspace that owns this module, if any.
+    /// The workspace that owns this module, if any. For a module in an
+    /// installed package, this identifies the package directory instead.
     pub fn workspace(&self) -> Option<WorkspaceId> {
         (self.workspace != NO_WORKSPACE).then_some(WorkspaceId(self.workspace))
     }

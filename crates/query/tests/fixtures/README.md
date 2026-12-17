@@ -21,9 +21,11 @@ workspace's hash:
 | Module     | `m_<ws><path>`    | `@packages/a/index.ts` |
 | Entrypoint | `e_<ws><subpath>` | `@packages/a#./x`      |
 
-A module's workspace is its nearest workspace, or none. The fixture runner
-translates placeholders into IDs before it runs a query and compares the
-result.
+A module's workspace is its nearest workspace, or none. A module in an
+installed package uses its package directory instead, such as
+`node_modules/@scope/name`, so its ID stays valid in a new project. The
+fixture runner translates placeholders into IDs before it runs a query and
+compares the result.
 
 List fixtures can use `args.offset` and `args.limit` to select rows after
 the query applies its sort order. The default is offset `0` with no limit.

@@ -1,0 +1,18 @@
+[
+  {
+    "specifier": "dep",
+    "source": "@node_modules/@fixture/ui/node_modules/dep/index.js",
+    "imported": "t",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 1
+      },
+      "end": {
+        "line": 1,
+        "column": 24
+      }
+    }
+  }
+]
