@@ -25,8 +25,10 @@ enum Command {
     /// Query imports, exports, or components of a JavaScript or TypeScript module
     #[command(subcommand)]
     Module(ModuleCommand),
+    /// Query external packages, their entrypoints and exports, and where the project uses them
     #[command(subcommand)]
     Package(PackageCommand),
+    /// Query workspaces and their dependencies, entrypoints, modules, components, and packages
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
 }
@@ -35,12 +37,16 @@ enum Command {
 enum PackageCommand {
     /// List direct external packages across the project
     List(Page),
+    /// Query the entrypoints of a package version
     #[command(subcommand)]
     Entrypoint(PackageEntrypointCommand),
+    /// Query the exports of a package version that the project uses
     #[command(subcommand)]
     Export(UsedPackageExportCommand),
+    /// Query the workspaces and modules that depend on a package version
     #[command(subcommand)]
     Dependent(PackageDependentCommand),
+    /// Query the modules and components that import a package export
     #[command(subcommand)]
     ImportDependent(PackageImportDependentCommand),
 }
@@ -61,6 +67,7 @@ enum PackageEntrypointCommand {
     List(PackagePage),
     /// List package entrypoints detected in project usage
     ListUsed(PackagePage),
+    /// Query the exports of a public package entrypoint
     #[command(subcommand)]
     Export(PackageExportCommand),
 }
@@ -75,6 +82,7 @@ enum UsedPackageExportCommand {
         #[arg(long)]
         subpath: Option<String>,
     },
+    /// Query what uses a package export, following local re-exports
     #[command(subcommand)]
     Dependent(PackageExportDependentCommand),
 }
@@ -127,13 +135,14 @@ enum ModuleCommand {
     },
     /// Query JSX components
     #[command(subcommand)]
-    Component(ModuleList),
+    Component(ModuleComponentCommand),
     /// Query static import bindings
     #[command(subcommand)]
-    Import(ModuleList),
+    Import(ModuleImportCommand),
     /// Query named and default exports
     #[command(subcommand)]
-    Export(ModuleList),
+    Export(ModuleExportCommand),
+    /// Query static module dependencies
     #[command(subcommand)]
     Dependency(ModuleDependencyCommand),
 }
@@ -173,10 +182,13 @@ struct DepthPage {
 enum ComponentCommand {
     /// List JSX components across the project
     List(Page),
+    /// Query the modules and components that a component depends on
     #[command(subcommand)]
     Dependency(ComponentDependencyCommand),
+    /// Query how often project components render each component
     #[command(subcommand)]
     Reuse(ComponentReuseCommand),
+    /// Query the JSX consumers of a component or prop
     #[command(subcommand)]
     Impact(ComponentImpactCommand),
     /// List possible JSX trees returned by a component
@@ -223,15 +235,30 @@ enum RenderOutput {
     Tree,
 }
 
+#[derive(Args)]
+struct ModulePage {
+    /// Module ID, or its file path relative to the project root
+    module: String,
+    #[command(flatten)]
+    page: Page,
+}
+
 #[derive(Subcommand)]
-enum ModuleList {
-    /// List bindings in the selected module
-    List {
-        /// Module ID, or its file path relative to the project root
-        module: String,
-        #[command(flatten)]
-        page: Page,
-    },
+enum ModuleComponentCommand {
+    /// List the JSX components defined in a module
+    List(ModulePage),
+}
+
+#[derive(Subcommand)]
+enum ModuleImportCommand {
+    /// List the static import bindings of a module
+    List(ModulePage),
+}
+
+#[derive(Subcommand)]
+enum ModuleExportCommand {
+    /// List the named and default exports of a module
+    List(ModulePage),
 }
 
 #[derive(Subcommand)]
@@ -240,16 +267,21 @@ enum WorkspaceCommand {
     List(Page),
     /// Get a workspace by ID, path, or name
     Get(WorkspaceSelector),
+    /// Query the dependencies declared in a workspace's package.json
     #[command(subcommand)]
-    Dependency(WorkspaceList),
+    Dependency(WorkspaceDependencyCommand),
+    /// Query the public entrypoints of a workspace and their exports
     #[command(subcommand)]
     Entrypoint(EntrypointCommand),
+    /// Query the modules owned by a workspace
     #[command(subcommand)]
     Module(WorkspaceModuleCommand),
+    /// Query the components in modules owned by a workspace
     #[command(subcommand)]
     Component(WorkspaceComponentCommand),
+    /// Query the external packages that a workspace declares
     #[command(subcommand)]
-    Package(WorkspaceList),
+    Package(WorkspacePackageCommand),
 }
 
 #[derive(Args)]
@@ -278,8 +310,14 @@ fn entrypoint_id(project: &Project, selector: &str) -> Result<EntrypointId> {
 }
 
 #[derive(Subcommand)]
-enum WorkspaceList {
-    /// List rows for the selected workspace
+enum WorkspaceDependencyCommand {
+    /// List the dependencies declared in the selected workspace's package.json
+    List(WorkspacePage),
+}
+
+#[derive(Subcommand)]
+enum WorkspacePackageCommand {
+    /// List the direct external packages that the selected workspace declares
     List(WorkspacePage),
 }
 
@@ -307,6 +345,7 @@ enum WorkspaceComponentCommand {
 enum EntrypointCommand {
     /// List the public entrypoints of the selected workspace
     List(WorkspacePage),
+    /// Query the exports of a workspace entrypoint
     #[command(subcommand)]
     Export(EntrypointExportCommand),
 }
@@ -460,18 +499,21 @@ fn run(cli: Cli) -> Result<()> {
             };
             depth.page.write(rows)
         }
-        Command::Module(ModuleCommand::Component(ModuleList::List { module, page })) => {
-            page.write(project.list_components(&module_id(&module)?, page.pagination())?)
-        }
+        Command::Module(ModuleCommand::Component(ModuleComponentCommand::List(ModulePage {
+            module,
+            page,
+        }))) => page.write(project.list_components(&module_id(&module)?, page.pagination())?),
         Command::Module(ModuleCommand::Source { module }) => {
             write_json(&project.module_source(&module_id(&module)?)?)
         }
-        Command::Module(ModuleCommand::Import(ModuleList::List { module, page })) => {
-            page.write(project.list_imports(&module_id(&module)?, page.pagination())?)
-        }
-        Command::Module(ModuleCommand::Export(ModuleList::List { module, page })) => {
-            page.write(project.list_exports(&module_id(&module)?, page.pagination())?)
-        }
+        Command::Module(ModuleCommand::Import(ModuleImportCommand::List(ModulePage {
+            module,
+            page,
+        }))) => page.write(project.list_imports(&module_id(&module)?, page.pagination())?),
+        Command::Module(ModuleCommand::Export(ModuleExportCommand::List(ModulePage {
+            module,
+            page,
+        }))) => page.write(project.list_exports(&module_id(&module)?, page.pagination())?),
         Command::Module(ModuleCommand::Dependency(ModuleDependencyCommand::List {
             module,
             depth,
@@ -583,7 +625,7 @@ fn run(cli: Cli) -> Result<()> {
             WorkspaceCommand::Get(workspace) => {
                 write_json(&project.lookup_workspace(&workspace.workspace)?)
             }
-            WorkspaceCommand::Dependency(WorkspaceList::List(WorkspacePage {
+            WorkspaceCommand::Dependency(WorkspaceDependencyCommand::List(WorkspacePage {
                 workspace,
                 page,
             })) => page.write(
@@ -618,11 +660,12 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 page.write(result.page)
             }
-            WorkspaceCommand::Package(WorkspaceList::List(WorkspacePage { workspace, page })) => {
-                page.write(
-                    project.list_workspace_packages(&workspace.id(&project)?, page.pagination())?,
-                )
-            }
+            WorkspaceCommand::Package(WorkspacePackageCommand::List(WorkspacePage {
+                workspace,
+                page,
+            })) => page.write(
+                project.list_workspace_packages(&workspace.id(&project)?, page.pagination())?,
+            ),
         },
     }
 }
