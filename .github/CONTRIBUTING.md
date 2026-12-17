@@ -42,10 +42,15 @@ The `publish` workflow stages packages on npm with provenance. It uses
 `NPM_TOKEN` with write access to the packages; the token does not need to
 bypass 2FA.
 
-On npmjs.com, open **Staged Packages** and approve the platform packages first,
-then `@joshblack/query` and `@joshblack/query-cli`. npm prompts for 2FA during
-approval, not in CI. Once the versions are live, run the `publish` workflow
-again for the same version with dry-run disabled to create the GitHub release.
+The run pauses at the `npm-release` environment. On npmjs.com, open **Staged
+Packages** and approve the platform packages first, then `@joshblack/query`
+and `@joshblack/query-cli`. npm prompts for 2FA during approval, not in CI.
+Then select **Review deployments** in the same Actions run and approve
+`npm-release`. The final job verifies all package versions are live on npm
+before creating the GitHub release.
+
+The `npm-release` environment must have a required reviewer. Leave **Prevent
+self-review** off if the person who starts the workflow also approves it.
 
 To stage a version already on `main`:
 

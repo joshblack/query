@@ -98,11 +98,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  stage:
     needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
       id-token: write
     env:
       DRY_RUN: ${{ inputs.dry-run }}
@@ -134,10 +134,35 @@ jobs:
           {
             echo 'Approve the versions on npmjs.com under **Staged Packages**.'
             echo 'Approve the platform packages before `@joshblack/query` and `@joshblack/query-cli`.'
-            echo 'After approval, run the `publish` workflow with dry-run disabled to create the GitHub release.'
+            echo 'After approval, use **Review deployments** in this run to approve `npm-release`.'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  finalize:
+    needs: stage
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Verify npm versions are live
+        run: |
+          for attempt in 1 2 3; do
+            if node scripts/publish.mjs --verify-published; then
+              exit 0
+            fi
+            if [[ "$attempt" != "3" ]]; then
+              sleep 15
+            fi
+          done
+          exit 1
       - name: Create GitHub release
-        if: env.DRY_RUN != 'true' && steps.stage.outputs.pending-approval == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         # @joshblack/query and @joshblack/query-cli are a fixed changesets

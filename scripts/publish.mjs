@@ -19,10 +19,11 @@
 //   node scripts/publish.mjs --bindings artifacts --dry-run
 //
 // Options:
-//   --bindings <dir>  copy binaries from <dir>/bindings-<platform>/
-//   --stage           stage packages for npm approval instead of publishing
-//   --dry-run         preview the publish or staging command
-//   --provenance      attach npm provenance (CI only)
+//   --bindings <dir>    copy binaries from <dir>/bindings-<platform>/
+//   --stage             stage packages for npm approval instead of publishing
+//   --dry-run           preview the publish or staging command
+//   --provenance        attach npm provenance (CI only)
+//   --verify-published  check that all release versions are live without building binaries
 //
 // Versions that are already on npm are skipped, so a partial publish can be
 // re-run. package.json and LICENSE copies are restored when the script exits.
@@ -56,6 +57,10 @@ const { values: options } = parseArgs({
       default: false,
     },
     provenance: {
+      type: "boolean",
+      default: false,
+    },
+    "verify-published": {
       type: "boolean",
       default: false,
     },
@@ -121,6 +126,23 @@ const groups = [
   };
 });
 
+const releasePackages = [
+  ...groups.flatMap(({ platforms }) => {
+    return platforms;
+  }),
+  ...groups,
+];
+
+if (options["verify-published"]) {
+  const missing = releasePackages.flatMap(({ manifest: { name, version } }) => {
+    return isPublished(name, version) ? [] : [`${name}@${version}`];
+  });
+  if (missing.length > 0) {
+    console.error(`Versions not yet live on npm:\n  ${missing.join("\n  ")}`);
+  }
+  process.exit(missing.length === 0 ? 0 : 1);
+}
+
 const errors = [];
 for (const group of groups) {
   if (group.platforms.length === 0) {
@@ -161,6 +183,8 @@ function isPublished(name, version) {
       "version",
       "--registry",
       registry,
+      "--prefer-online",
+      "--json",
       "--fetch-retries",
       "0",
       "--fetch-timeout",
@@ -171,13 +195,14 @@ function isPublished(name, version) {
     },
   );
   if (result.status === 0) {
-    return true;
+    const published = JSON.parse(result.stdout.trim() || "null");
+    return Array.isArray(published) ? published.includes(version) : published === version;
   }
-  if (result.stderr.includes("E404")) {
+  if (result.stderr?.includes("E404")) {
     return false;
   }
   throw new Error(
-    `Could not check whether ${name}@${version} is published on ${registry}:\n${result.stderr}`,
+    `Could not check whether ${name}@${version} is published on ${registry}:\n${result.error ?? result.stderr}`,
   );
 }
 
@@ -257,13 +282,8 @@ try {
     );
   }
 
-  for (const group of groups) {
-    for (const { dir, manifest } of group.platforms) {
-      publish(dir, manifest.name, manifest.version);
-    }
-  }
-  for (const group of groups) {
-    publish(group.dir, group.manifest.name, group.manifest.version);
+  for (const { dir, manifest } of releasePackages) {
+    publish(dir, manifest.name, manifest.version);
   }
 } finally {
   for (const group of groups) {
