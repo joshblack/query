@@ -46,7 +46,9 @@ the version in its `package.json`.
    `@joshblack/query-cli`, or both if a `crates/query` change reaches both.
    Never list the platform packages (`@joshblack/query-<platform>` or
    `@joshblack/query-cli-<platform>`). `npm run version-packages` syncs their
-   versions.
+   versions, along with the `query-cli` crate version in
+   `crates/query-cli/Cargo.toml` and `Cargo.lock` that `query --version`
+   reports. Do not bump the crate version by hand.
 4. Choose the bump based on consumer impact:
    - `patch` for a backwards-compatible fix
    - `minor` for a new feature, an enhancement, or a breaking change

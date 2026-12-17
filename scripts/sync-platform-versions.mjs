@@ -5,6 +5,10 @@
 //   packages/query-<platform>      follow  @joshblack/query
 //   packages/query-cli-<platform>  follow  @joshblack/query-cli
 //
+// It also sets the version of the query-cli crate (in crates/query-cli/Cargo.toml
+// and Cargo.lock) to the version of @joshblack/query-cli, since
+// `query --version` reports the crate version.
+//
 // Usage:
 //   node scripts/sync-platform-versions.mjs          update platform packages
 //   node scripts/sync-platform-versions.mjs --check  exit 1 if any version differs
@@ -14,7 +18,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const check = process.argv.includes("--check");
-const packages = fileURLToPath(new URL("../packages", import.meta.url));
+const root = fileURLToPath(new URL("..", import.meta.url));
+const packages = join(root, "packages");
 const entries = readdirSync(packages);
 
 // Matches the platform part of a directory name, like `darwin-arm64` in
@@ -62,13 +67,44 @@ for (const { main, prefix } of groups) {
   }
 }
 
+// Each pattern captures the text before and after the query-cli crate version.
+const crateFiles = [
+  {
+    path: join(root, "crates", "query-cli", "Cargo.toml"),
+    pattern: /^(\[package\]\nname = "query-cli"\nversion = ")([^"]+)(")/m,
+  },
+  {
+    path: join(root, "Cargo.lock"),
+    pattern: /^(\[\[package\]\]\nname = "query-cli"\nversion = ")([^"]+)(")/m,
+  },
+];
+const { version: cliVersion } = JSON.parse(
+  readFileSync(join(packages, "query-cli", "package.json"), "utf8"),
+);
+for (const { path, pattern } of crateFiles) {
+  const source = readFileSync(path, "utf8");
+  const match = pattern.exec(source);
+  if (match === null) {
+    console.error(`Could not find the query-cli crate version in ${path}`);
+    process.exit(1);
+  }
+  if (match[2] === cliVersion) {
+    continue;
+  }
+  mismatched.push(`query-cli@${match[2]} in ${path} (expected @joshblack/query-cli@${cliVersion})`);
+  if (!check) {
+    writeFileSync(path, source.replace(pattern, `$1${cliVersion}$3`));
+    synced += 1;
+  }
+}
+
 if (check && mismatched.length > 0) {
   console.error(
-    `Platform package versions do not match: ${mismatched.join(", ")}. ` +
+    `Versions do not match: ${mismatched.join(", ")}. ` +
       "Run `node scripts/sync-platform-versions.mjs`.",
   );
   process.exit(1);
 }
 if (!check) {
-  console.log(`Synced ${synced} platform packages`);
+  console.log(`Synced ${synced} versions`);
 }

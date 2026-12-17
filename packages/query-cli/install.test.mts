@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -114,6 +122,13 @@ test.runIf(supported)("installs without a local binary and runs the platform exe
       return row.name;
     }),
   ).toEqual(["t", "t1", "t2"]);
+});
+
+test.runIf(supported)("reports the version of the npm package", () => {
+  const { version } = JSON.parse(readFileSync(path.join(packageDir, "package.json"), "utf8"));
+  const result = query(["--version"]);
+  expect(result.status).toBe(0);
+  expect(result.stdout.trim()).toBe(`query-cli ${version}`);
 });
 
 test.runIf(supported)("forwards the exit code of the executable", () => {
