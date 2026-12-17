@@ -129,6 +129,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(node -p 'require("./packages/query/package.json").version')"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release v$version already exists"
+            exit 0
+          fi
           notes=""
           if [[ -f packages/query/CHANGELOG.md ]]; then
             notes="$(awk -v heading="## $version" '$0 == heading { found = 1; next } found && /^## / { exit } found { print }' packages/query/CHANGELOG.md)"
