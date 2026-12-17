@@ -1,0 +1,41 @@
+{
+  "$schema": "https://turborepo.dev/schema.v2.json",
+  "cacheDir": ".turbo/cache",
+  "globalDependencies": ["mise.toml"],
+  "tasks": {
+    "transit": {
+      "description": "Links packages to their dependencies so parallel tasks still miss cache when a dependency changes.",
+      "dependsOn": ["^transit"]
+    },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "test": {
+      "dependsOn": ["^build"],
+      "outputs": []
+    },
+    "type-check": {
+      "dependsOn": ["transit"],
+      "outputs": []
+    },
+    "lint": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/oxlint.config.ts"],
+      "outputs": []
+    },
+    "//#lint": {
+      "description": "Lints scripts and config files that live outside of any package.",
+      "inputs": [
+        "**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}",
+        "!**/node_modules/**",
+        "!.bench/**",
+        "!target/**",
+        "!packages/**",
+        "!website/**",
+        "!crates/query/tests/fixtures/**"
+      ],
+      "outputs": []
+    }
+  }
+}

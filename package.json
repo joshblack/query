@@ -7,10 +7,11 @@
     "website"
   ],
   "type": "module",
+  "packageManager": "npm@12.2.2",
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
-    "test": "vitest run",
-    "type-check": "npm run type-check --workspaces --if-present",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "type-check": "turbo run type-check",
     "format": "oxfmt --write '**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}' 'crates/query/tests/fixtures/**/*.json'",
     "format:check": "oxfmt --check '**/*.{js,cjs,mjs,jsx,ts,cts,mts,tsx}' 'crates/query/tests/fixtures/**/*.json'",
     "lockfile:check": "node scripts/lockfile-registry.mjs --check",
@@ -18,12 +19,13 @@
     "changeset": "changeset",
     "version-packages": "changeset version && node scripts/sync-platform-versions.mjs && npm install --package-lock-only --ignore-scripts --no-audit --no-fund && npm run lockfile:fix",
     "publish-packages": "node scripts/publish.mjs",
-    "lint": "oxlint --deny-warnings"
+    "lint": "oxlint --deny-warnings --ignore-pattern \"packages/**\" --ignore-pattern \"website/**\""
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
+    "turbo": "^2.11.14",
     "vitest": "^5.1.2"
   }
 }

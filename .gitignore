@@ -7,3 +7,4 @@ node_modules/
 /website/.env.local
 /packages/query/*.node
 /packages/query-*/*.node
+.turbo

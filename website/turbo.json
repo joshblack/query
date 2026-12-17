@@ -1,0 +1,15 @@
+{
+  "$schema": "https://turborepo.dev/schema.v2.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "description": "Next.js loads .env files during the build, so changes to them miss cache.",
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "outputs": [".next/**", "!.next/cache/**", "next-env.d.ts"]
+    },
+    "type-check": {
+      "description": "Our tsconfig is incremental, so tsc writes build info even with --noEmit.",
+      "outputs": ["*.tsbuildinfo"]
+    }
+  }
+}

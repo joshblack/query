@@ -1,0 +1,39 @@
+{
+  "$schema": "https://turborepo.dev/schema.v2.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "description": "Compiles the native addon from our Rust workspace.",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!*.test.mts",
+        "!tsconfig.json",
+        "$TURBO_ROOT$/crates/**",
+        "!$TURBO_ROOT$/crates/*/tests/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      "outputs": ["query.node"],
+      "env": [
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_BUILD_*",
+        "CARGO_PROFILE_*",
+        "CARGO_TARGET_*",
+        "!CARGO_TARGET_DIR",
+        "RUSTUP_TOOLCHAIN"
+      ],
+      "passThroughEnv": ["CARGO_*", "RUSTUP_*", "MISE_*", "MBX_*"]
+    },
+    "test": {
+      "description": "Runs the binding tests against the built addon and the shared Rust fixtures.",
+      "dependsOn": ["build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/query/tests/fixtures/**",
+        "$TURBO_ROOT$/packages/query-*/package.json"
+      ]
+    }
+  }
+}

@@ -19,6 +19,8 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "lint": "oxlint --deny-warnings",
+    "test": "vitest run",
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
