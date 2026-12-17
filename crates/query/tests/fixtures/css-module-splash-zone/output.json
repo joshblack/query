@@ -1,0 +1,38 @@
+[
+  {
+    "id": "@Toolbar.tsx#Toolbar",
+    "moduleId": "@Toolbar.tsx",
+    "path": "Toolbar.tsx",
+    "binding": "Toolbar",
+    "degree": 1,
+    "evidence": "explicit-prop",
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 10
+      },
+      "end": {
+        "line": 5,
+        "column": 50
+      }
+    }
+  },
+  {
+    "id": "@Screen.tsx#Screen",
+    "moduleId": "@Screen.tsx",
+    "path": "Screen.tsx",
+    "binding": "Screen",
+    "degree": 2,
+    "evidence": "downstream",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 10
+      },
+      "end": {
+        "line": 4,
+        "column": 21
+      }
+    }
+  }
+]

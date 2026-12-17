@@ -1,0 +1,9 @@
+.override:hover {
+  background-color: navy;
+}
+
+@media (min-width: 48rem) {
+  .override:hover {
+    background-color: blue;
+  }
+}
