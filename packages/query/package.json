@@ -9,6 +9,7 @@
     "directory": "packages/query"
   },
   "files": [
+    "docs",
     "index.cjs",
     "index.d.ts"
   ],
