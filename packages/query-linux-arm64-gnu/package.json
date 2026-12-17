@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query-linux-arm64-gnu",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "description": "The linux-arm64-gnu binary for @joshblack/query",
   "license": "MIT",
   "repository": {
