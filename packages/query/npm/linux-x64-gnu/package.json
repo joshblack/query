@@ -2,6 +2,7 @@
   "name": "@joshblack/query-linux-x64-gnu",
   "version": "0.1.0",
   "description": "The linux-x64-gnu binary for @joshblack/query",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/joshblack/query.git",

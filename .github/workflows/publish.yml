@@ -144,6 +144,12 @@ jobs:
               exit 1
             fi
           done
+      - name: Copy license into packages
+        run: |
+          cp LICENSE packages/query/LICENSE
+          for dir in packages/query/npm/*/; do
+            cp LICENSE "$dir/LICENSE"
+          done
       # The platform packages are added as optional dependencies at publish
       # time. Keeping them out of packages/query/package.json means local and
       # CI installs do not depend on these packages being published.
