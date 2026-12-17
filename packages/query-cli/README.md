@@ -130,29 +130,6 @@ query workspace list --page 2 --per-page 2
 `totalRows` is the number of rows across all pages. Use it to decide if there
 are more pages. A page past the end has no rows.
 
-### Trace a CSS Modules selector
-
-Before changing a CSS rule, use `query style impact` to find which components
-use a class from the selector and which components render them:
-
-```bash
-query --root path/to/project style impact src/Button.module.css '.root:hover' \
-  --property background-color
-```
-
-Pass a `.module.css` path relative to the project root and quote the selector
-as written in the stylesheet. If a rule lists several selectors, pass one.
-Omit `--property` to consider all declarations in matching rules.
-
-The JSON result includes `rules` with source locations and `rows` with
-affected components. Degree `0` means the component uses a matching class
-directly. Higher degrees count render hops. A possible override links
-declarations that can set the same property on the same element. It does not
-tell you which declaration wins in the browser.
-
-Use `--page 1 --per-page 10` to page through components. Each page keeps the
-matching `rules` and the full `totalRows` count. Warnings print to stderr.
-
 ### Executable path
 
 The package also exports `getBinaryPath`, which returns the path to the
@@ -171,9 +148,6 @@ const workspaces = JSON.parse(
 ```
 
 ## Commands
-
-The examples run against fixture projects in
-[`crates/query/tests/fixtures`](https://github.com/joshblack/query/tree/main/crates/query/tests/fixtures).
 
 | Command                                                                             | Description                                                                             |
 | :---------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
@@ -196,6 +170,7 @@ The examples run against fixture projects in
 | [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
 | [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
+| [`query style impact`](#query-style-impact)                                         | Trace a CSS Modules selector to JSX uses and find possible overrides                    |
 | [`query package list`](#query-package-list)                                         | List direct external packages across the project                                        |
 | [`query package entrypoint list`](#query-package-entrypoint-list)                   | List public entrypoints of an installed package                                         |
 | [`query package entrypoint list-used`](#query-package-entrypoint-list-used)         | List package entrypoints detected in project usage                                      |
@@ -1159,6 +1134,77 @@ query component impact list Button --package @fixture/ui --prop size --page 1 --
 ```
 
 `degree` is 1 for direct consumers and higher for downstream consumers. `evidence` tells how the consumer was matched, such as `explicit-prop` or `possible-spread`.
+
+### Style commands
+
+#### `query style impact`
+
+Before changing a CSS rule, find which components use a class from its
+selector, which components render them, and where another rule may compete.
+
+```text
+query style impact [OPTIONS] <STYLESHEET> <SELECTOR>
+```
+
+| Argument or option      | Description                                                                                  |
+| :---------------------- | :------------------------------------------------------------------------------------------- |
+| `<STYLESHEET>`          | `.module.css` path relative to the project root.                                              |
+| `<SELECTOR>`            | One selector as written in the stylesheet. Quote it if it contains spaces or shell characters. |
+| `--property <PROPERTY>` | Limit the query to rules that declare this CSS property.                                      |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                                         |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when `--page` is set).                                          |
+
+<!-- fixture: css-module-splash-zone -->
+
+```bash
+query style impact Button.module.css .root:hover --property background-color --page 1 --per-page 1
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_q4qBWj1zWtMgrBhAjHrKz4iWyU_0Hoh_A",
+      "moduleId": "m_q4qBWj1zWtMgrBhAjHrKz4",
+      "path": "Button.tsx",
+      "binding": "Button",
+      "degree": 0,
+      "uses": [
+        {
+          "kind": "element",
+          "classes": ["root"],
+          "span": {
+            "start": { "line": 4, "column": 10 },
+            "end": { "line": 4, "column": 66 }
+          }
+        }
+      ],
+      "overrides": [],
+      "via": null
+    }
+  ],
+  "totalRows": 4,
+  "page": 1,
+  "pageSize": 1,
+  "rules": [
+    {
+      "path": "Button.module.css",
+      "selector": ".root:hover",
+      "conditions": [],
+      "span": {
+        "start": { "line": 6, "column": 1 },
+        "end": { "line": 6, "column": 12 }
+      }
+    }
+  ]
+}
+```
+
+Degree `0` means the component uses a class from the selector directly.
+Higher degrees count render hops. `overrides` links competing declarations
+that can set the same property on the same element. It does not tell you
+which declaration wins in the browser. Each page keeps the matching `rules`
+and the full `totalRows` count. Warnings print to stderr.
 
 ### Package commands
 
