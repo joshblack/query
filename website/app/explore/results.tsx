@@ -1,4 +1,5 @@
 import type { QueryRequest } from "@query/native";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import { codeToHtml } from "shiki";
 import {
@@ -561,16 +562,12 @@ export async function Results({
       </h2>
       {filterControl}
       {diagnostics.length ? (
-        <details className="text-muted">
-          <summary>
+        <p className="m-0 text-muted">
+          <Link href={`${project.base}/diagnostics`}>
             {diagnostics.length} diagnostic{diagnostics.length === 1 ? "" : "s"}
-          </summary>
-          <ul>
-            {diagnostics.map((text, index) => {
-              return <li key={index}>{text}</li>;
-            })}
-          </ul>
-        </details>
+          </Link>{" "}
+          while scanning the project
+        </p>
       ) : null}
       {isPage(data) ? (
         <Table

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertIcon,
   GraphIcon,
   HomeIcon,
   PackageIcon,
@@ -21,6 +22,7 @@ const projectSections = [
   { label: "Packages", path: "/packages", Icon: PackageIcon },
   { label: "Insights", path: "/insights", Icon: GraphIcon },
   { label: "Splash zone", path: "/splash-zone", Icon: SearchIcon },
+  { label: "Diagnostics", path: "/diagnostics", Icon: AlertIcon },
 ];
 
 const siteSections = [{ label: "Projects", path: "/", Icon: RepoIcon }];
