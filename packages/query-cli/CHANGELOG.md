@@ -1,5 +1,11 @@
 # @joshblack/query-cli
 
+## 0.2.0
+
+### Minor Changes
+
+- 4e76f9d: Trace CSS Modules selectors to their JSX uses and find possible downstream overrides.
+
 ## 0.1.1
 
 ### Patch Changes

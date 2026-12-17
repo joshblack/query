@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query-darwin-x64",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "The darwin-x64 binary for @joshblack/query",
   "license": "MIT",
   "repository": {
