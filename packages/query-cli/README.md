@@ -38,8 +38,8 @@ Usage: query [OPTIONS] <COMMAND>
 Commands:
   component  List JSX components or query their props and render trees
   module     Query imports, exports, or components of a JavaScript or TypeScript module
-  package
-  workspace
+  package    Query external packages, their entrypoints and exports, and where the project uses them
+  workspace  Query workspaces and their dependencies, entrypoints, modules, components, and packages
   help       Print this message or the help of the given subcommand(s)
 
 Options:
@@ -48,59 +48,74 @@ Options:
   -V, --version      Print version
 ```
 
-Each command prints its result as JSON. `--root` sets the project root and
-defaults to the current directory. Run `query <command> --help` to see the
-subcommands and options for each command.
+Run `query <command> --help` to see the arguments and options for a command.
+See [Commands](#commands) for every command, with examples.
 
-List the workspaces in a project:
+- Each command prints its result as JSON on stdout.
+- Warnings, such as modules skipped because of syntax errors, go to stderr.
+- On failure, `query` prints `error: <message>` to stderr and exits with
+  status 1.
+
+To run queries from Node.js instead, use
+[`@joshblack/query`](https://github.com/joshblack/query/tree/main/packages/query#readme).
+See the [project README](https://github.com/joshblack/query#readme) for more
+about the project.
+
+### Project root
+
+`--root` sets the project root. It defaults to the current directory and works
+with every command:
 
 ```bash
 query --root path/to/project workspace list
 ```
 
-```json
-{
-  "rows": [
-    { "id": "w_q4qBWj1zWtM", "path": ".", "name": "t" },
-    { "id": "w_61D7T4YOmFU", "path": "packages/t1", "name": "t1" },
-    { "id": "w_BkZ6ll0NAgc", "path": "packages/t2", "name": "t2" }
-  ],
-  "totalRows": 3,
-  "page": 1,
-  "pageSize": 3
-}
-```
+Paths in arguments and in output are relative to the project root.
 
-List the imports of a module, one page at a time:
+### Selectors
+
+Commands select workspaces, modules, components, entrypoints, and packages
+with these forms:
+
+| Item       | Forms                                                                                    | Examples                                             |
+| :--------- | :--------------------------------------------------------------------------------------- | :--------------------------------------------------- |
+| Workspace  | ID, project-relative directory, or package name                                          | `w_61D7T4YOmFU`, `packages/t1`, `t1`                 |
+| Module     | ID or project-relative path                                                              | `m_q4qBWj1zWtMcpV9xO84ryo`, `input.tsx`              |
+| Component  | ID, or a module ID or path followed by `#` and the binding name                          | `c_q4qBWj1zWtMcpV9xO84ryoIJSIKAgd3LQ`, `input.tsx#T` |
+| Entrypoint | ID, or a workspace selector followed by `#` and the subpath                              | `.#./feature`, `t1#.`                                |
+| Package    | Package name and exact version, as listed by [`query package list`](#query-package-list) | `@fixture/ui 1.2.0`                                  |
+
+Treat IDs as opaque. Copy them from earlier output instead of writing them by
+hand. An ID always selects one item, while a name can match more than one.
+
+### Pagination
+
+List commands return every row by default. Pass `--page` to get one page at a
+time. `--per-page` sets the page size and defaults to 10.
+
+<!-- fixture: workspaces-pnpm -->
 
 ```bash
-query module import list input.ts --page 1 --per-page 1
+query workspace list --page 2 --per-page 2
 ```
 
 ```json
 {
   "rows": [
     {
-      "specifier": "./values",
-      "source": "m_AAAAAAAAAAARiZMcJJ-c1E",
-      "imported": "t",
-      "importKind": "value",
-      "span": {
-        "start": { "line": 1, "column": 1 },
-        "end": { "line": 1, "column": 29 }
-      }
+      "id": "w_BkZ6ll0NAgc",
+      "path": "packages/t2",
+      "name": "t2"
     }
   ],
-  "totalRows": 1,
-  "page": 1,
-  "pageSize": 1
+  "totalRows": 3,
+  "page": 2,
+  "pageSize": 2
 }
 ```
 
-To run queries from Node.js instead, use
-[`@joshblack/query`](https://github.com/joshblack/query/tree/main/packages/query#readme).
-See the [project README](https://github.com/joshblack/query#readme) for more
-about the project.
+`totalRows` is the number of rows across all pages. Use it to decide if there
+are more pages. A page past the end has no rows.
 
 ### Executable path
 
@@ -118,6 +133,1345 @@ const workspaces = JSON.parse(
   }),
 );
 ```
+
+## Commands
+
+The examples run against fixture projects in
+[`crates/query/tests/fixtures`](https://github.com/joshblack/query/tree/main/crates/query/tests/fixtures).
+
+| Command                                                                             | Description                                                                             |
+| :---------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| [`query workspace list`](#query-workspace-list)                                     | List the workspaces in the project                                                      |
+| [`query workspace get`](#query-workspace-get)                                       | Get a workspace by ID, path, or name                                                    |
+| [`query workspace dependency list`](#query-workspace-dependency-list)               | List the dependencies declared in the selected workspace's package.json                 |
+| [`query workspace entrypoint list`](#query-workspace-entrypoint-list)               | List the public entrypoints of the selected workspace                                   |
+| [`query workspace entrypoint export list`](#query-workspace-entrypoint-export-list) | List the exports of a workspace entrypoint                                              |
+| [`query workspace module list`](#query-workspace-module-list)                       | List modules owned by the selected workspace                                            |
+| [`query workspace component list`](#query-workspace-component-list)                 | List components in modules owned by the selected workspace                              |
+| [`query workspace package list`](#query-workspace-package-list)                     | List the direct external packages that the selected workspace declares                  |
+| [`query module source`](#query-module-source)                                       | Read a module's source and project-relative path                                        |
+| [`query module import list`](#query-module-import-list)                             | List the static import bindings of a module                                             |
+| [`query module export list`](#query-module-export-list)                             | List the named and default exports of a module                                          |
+| [`query module dependency list`](#query-module-dependency-list)                     | List a module's static dependencies                                                     |
+| [`query module component list`](#query-module-component-list)                       | List the JSX components defined in a module                                             |
+| [`query component list`](#query-component-list)                                     | List JSX components across the project                                                  |
+| [`query component props`](#query-component-props)                                   | Get a component's props                                                                 |
+| [`query component render`](#query-component-render)                                 | List possible JSX trees returned by a component                                         |
+| [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
+| [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
+| [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
+| [`query package list`](#query-package-list)                                         | List direct external packages across the project                                        |
+| [`query package entrypoint list`](#query-package-entrypoint-list)                   | List public entrypoints of an installed package                                         |
+| [`query package entrypoint list-used`](#query-package-entrypoint-list-used)         | List package entrypoints detected in project usage                                      |
+| [`query package entrypoint export list`](#query-package-entrypoint-export-list)     | List the exports of a public package entrypoint                                         |
+| [`query package export list`](#query-package-export-list)                           | List package exports detected in project usage                                          |
+| [`query package export dependent list`](#query-package-export-dependent-list)       | List workspaces, modules, and components that use an export, following local re-exports |
+| [`query package dependent list`](#query-package-dependent-list)                     | List workspaces and modules that depend on a package                                    |
+| [`query package import-dependent list`](#query-package-import-dependent-list)       | List modules and components that reference a package export                             |
+
+### Workspace commands
+
+#### `query workspace list`
+
+List the workspaces in the project.
+
+```text
+query workspace list [OPTIONS]
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspaces-pnpm -->
+
+```bash
+query workspace list
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "w_q4qBWj1zWtM",
+      "path": ".",
+      "name": "t"
+    },
+    {
+      "id": "w_61D7T4YOmFU",
+      "path": "packages/t1",
+      "name": "t1"
+    },
+    {
+      "id": "w_BkZ6ll0NAgc",
+      "path": "packages/t2",
+      "name": "t2"
+    }
+  ],
+  "totalRows": 3,
+  "page": 1,
+  "pageSize": 3
+}
+```
+
+Rows sort by path. The root workspace is `.`.
+
+#### `query workspace get`
+
+Get a workspace by ID, path, or name.
+
+```text
+query workspace get [OPTIONS] <WORKSPACE>
+```
+
+| Argument or option | Description                                               |
+| :----------------- | :-------------------------------------------------------- |
+| `<WORKSPACE>`      | Workspace ID, project-relative directory, or package name |
+
+<!-- fixture: workspaces-package-json -->
+
+```bash
+query workspace get t1
+```
+
+```json
+{
+  "id": "w_61D7T4YOmFU",
+  "path": "packages/t1",
+  "name": "t1"
+}
+```
+
+Prints one workspace. The command fails when no workspace matches.
+
+#### `query workspace dependency list`
+
+List the dependencies declared in the selected workspace's package.json.
+
+```text
+query workspace dependency list [OPTIONS] <WORKSPACE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<WORKSPACE>`           | Workspace ID, project-relative directory, or package name                         |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspace-dependencies -->
+
+```bash
+query workspace dependency list packages/app --page 1 --per-page 2
+```
+
+```json
+{
+  "rows": [
+    {
+      "name": "@fixture/shared",
+      "kind": "dependencies",
+      "specifier": "workspace:*",
+      "workspaceId": "w_yEDoZRcUG0Y"
+    },
+    {
+      "name": "mod",
+      "kind": "dependencies",
+      "specifier": "^1.0.0",
+      "workspaceId": null
+    }
+  ],
+  "totalRows": 5,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+Rows sort by name, then manifest field. `specifier` is the range or protocol as written. `workspaceId` is the linked workspace for local dependencies (such as `workspace:` or `link:`), and `null` for external packages. Use [`query workspace package list`](#query-workspace-package-list) for resolved versions of external packages.
+
+#### `query workspace entrypoint list`
+
+List the public entrypoints of the selected workspace.
+
+```text
+query workspace entrypoint list [OPTIONS] <WORKSPACE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<WORKSPACE>`           | Workspace ID, project-relative directory, or package name                         |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspace-entrypoints-patterns -->
+
+```bash
+query workspace entrypoint list . --page 1 --per-page 2
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "e_q4qBWj1zWtMq4qBWj1zWtM",
+      "subpath": ".",
+      "moduleId": "m_q4qBWj1zWtMBwyo-4p0Wuc"
+    },
+    {
+      "id": "e_q4qBWj1zWtM_o5D4b7aQ7A",
+      "subpath": "./feature/nested/a",
+      "moduleId": "m_q4qBWj1zWtM7LfOF7sFYx0"
+    }
+  ],
+  "totalRows": 4,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+Subpaths come from `exports` in `package.json`, or from `module` and `main` when there is no `exports` field. The command fails when an entrypoint's target file is missing.
+
+#### `query workspace entrypoint export list`
+
+List the exports of a workspace entrypoint.
+
+```text
+query workspace entrypoint export list [OPTIONS] <ENTRYPOINT>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<ENTRYPOINT>`          | Entrypoint ID, or <workspace ID, path, or name>#<subpath>                         |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspace-entrypoint-exports-subpath -->
+
+```bash
+query workspace entrypoint export list .#./feature
+```
+
+```json
+{
+  "rows": [
+    {
+      "binding": "t3",
+      "exportKind": "value",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 10
+        },
+        "end": {
+          "line": 1,
+          "column": 18
+        }
+      }
+    }
+  ],
+  "totalRows": 1,
+  "page": 1,
+  "pageSize": 1
+}
+```
+
+Select an entrypoint by its ID, or by `<workspace>#<subpath>`.
+
+#### `query workspace module list`
+
+List modules owned by the selected workspace.
+
+```text
+query workspace module list [OPTIONS] <WORKSPACE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<WORKSPACE>`           | Workspace ID, project-relative directory, or package name                         |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspace-modules -->
+
+```bash
+query workspace module list packages/t1
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "m_61D7T4YOmFUSWyauif-jcA",
+      "path": "packages/t1/src/index.ts"
+    },
+    {
+      "id": "m_61D7T4YOmFU27S4KTEkNnA",
+      "path": "packages/t1/src/nested/values.js"
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+#### `query workspace component list`
+
+List components in modules owned by the selected workspace.
+
+```text
+query workspace component list [OPTIONS] <WORKSPACE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<WORKSPACE>`           | Workspace ID, project-relative directory, or package name                         |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspace-components -->
+
+```bash
+query workspace component list ui
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_OxtEyuHeqVAMyqKJ2NU3h0iWyU_0Hoh_A",
+      "moduleId": "m_OxtEyuHeqVAMyqKJ2NU3h0",
+      "path": "packages/ui/src/button.tsx",
+      "binding": "Button",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 14
+        },
+        "end": {
+          "line": 1,
+          "column": 39
+        }
+      }
+    },
+    {
+      "id": "c_OxtEyuHeqVApQxw58o9kjgYwled7VbNJE",
+      "moduleId": "m_OxtEyuHeqVApQxw58o9kjg",
+      "path": "packages/ui/src/link.tsx",
+      "binding": "Link",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 8
+        },
+        "end": {
+          "line": 3,
+          "column": 2
+        }
+      }
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+Modules with syntax errors are skipped and reported as warnings on stderr.
+
+#### `query workspace package list`
+
+List the direct external packages that the selected workspace declares.
+
+```text
+query workspace package list [OPTIONS] <WORKSPACE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<WORKSPACE>`           | Workspace ID, project-relative directory, or package name                         |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: packages-workspace-pnpm -->
+
+```bash
+query workspace package list packages/app
+```
+
+```json
+{
+  "rows": [
+    {
+      "name": "mod",
+      "version": "2.3.0"
+    },
+    {
+      "name": "mod-optional",
+      "version": "~1.0.0"
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+`version` is the resolved version from the lockfile. Without one, it is the range from `package.json`. Local workspace links are not listed.
+
+### Module commands
+
+#### `query module source`
+
+Read a module's source and project-relative path.
+
+```text
+query module source [OPTIONS] <MODULE>
+```
+
+| Argument or option | Description                        |
+| :----------------- | :--------------------------------- |
+| `<MODULE>`         | Module ID or project-relative path |
+
+<!-- fixture: import-workspace -->
+
+```bash
+query module source input.ts
+```
+
+```json
+{
+  "path": "input.ts",
+  "source": "import { t } from '@src/t'\n"
+}
+```
+
+#### `query module import list`
+
+List the static import bindings of a module.
+
+```text
+query module import list [OPTIONS] <MODULE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<MODULE>`              | Module ID, or its file path relative to the project root                          |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: import-workspace -->
+
+```bash
+query module import list input.ts
+```
+
+```json
+{
+  "rows": [
+    {
+      "specifier": "@src/t",
+      "source": "m_yEDoZRcUG0YUH2mZ8Zx6pM",
+      "imported": "t",
+      "importKind": "value",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 1
+        },
+        "end": {
+          "line": 1,
+          "column": 27
+        }
+      }
+    }
+  ],
+  "totalRows": 1,
+  "page": 1,
+  "pageSize": 1
+}
+```
+
+`source` is the ID of the module that the specifier resolves to, or `null` when it does not resolve to a project module.
+
+#### `query module export list`
+
+List the named and default exports of a module.
+
+```text
+query module export list [OPTIONS] <MODULE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<MODULE>`              | Module ID, or its file path relative to the project root                          |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: export-declarations -->
+
+```bash
+query module export list input.ts --page 1 --per-page 2
+```
+
+```json
+{
+  "rows": [
+    {
+      "binding": "t1",
+      "exportKind": "value",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 8
+        },
+        "end": {
+          "line": 1,
+          "column": 24
+        }
+      }
+    },
+    {
+      "binding": "t2",
+      "exportKind": "value",
+      "span": {
+        "start": {
+          "line": 2,
+          "column": 8
+        },
+        "end": {
+          "line": 2,
+          "column": 19
+        }
+      }
+    }
+  ],
+  "totalRows": 6,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+#### `query module dependency list`
+
+List a module's static dependencies.
+
+```text
+query module dependency list [OPTIONS] <MODULE>
+```
+
+| Argument or option        | Description                                                                       |
+| :------------------------ | :-------------------------------------------------------------------------------- |
+| `<MODULE>`                | Module ID or project-relative path                                                |
+| `--max-depth <MAX_DEPTH>` | Maximum dependency distance (unlimited by default)                                |
+| `--page <PAGE>`           | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>`   | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: dependencies-cycle -->
+
+```bash
+query module dependency list input.ts
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "m_AAAAAAAAAAAcn33wpZ9B-Q",
+      "degree": 1
+    },
+    {
+      "id": "m_AAAAAAAAAAARiZMcJJ-c1E",
+      "degree": 1
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+`degree` is the number of import hops from the selected module. Use `--max-depth` to stop at a given distance.
+
+#### `query module component list`
+
+List the JSX components defined in a module.
+
+```text
+query module component list [OPTIONS] <MODULE>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<MODULE>`              | Module ID, or its file path relative to the project root                          |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: render-elements -->
+
+```bash
+query module component list input.tsx
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryov1H9vYBF33c",
+      "binding": "T1",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 8
+        },
+        "end": {
+          "line": 3,
+          "column": 2
+        }
+      }
+    },
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryoeO8zGDnVog8",
+      "binding": "T2",
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 1
+        },
+        "end": {
+          "line": 7,
+          "column": 2
+        }
+      }
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+### Component commands
+
+#### `query component list`
+
+List JSX components across the project.
+
+```text
+query component list [OPTIONS]
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: components-project -->
+
+```bash
+query component list
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_q4qBWj1zWtMcpV9xO84ryoIJSIKAgd3LQ",
+      "moduleId": "m_q4qBWj1zWtMcpV9xO84ryo",
+      "path": "input.tsx",
+      "binding": "T",
+      "span": {
+        "start": {
+          "line": 2,
+          "column": 14
+        },
+        "end": {
+          "line": 2,
+          "column": 31
+        }
+      }
+    },
+    {
+      "id": "c_OxtEyuHeqVABlgsoXrPXhUIJSIKAgd3LQ",
+      "moduleId": "m_OxtEyuHeqVABlgsoXrPXhU",
+      "path": "packages/ui/view.tsx",
+      "binding": "T",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 14
+        },
+        "end": {
+          "line": 1,
+          "column": 32
+        }
+      }
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+Modules with syntax errors are skipped and reported as warnings on stderr.
+
+#### `query component props`
+
+Get a component's props.
+
+```text
+query component props [OPTIONS] <COMPONENT>
+```
+
+| Argument or option | Description                                                           |
+| :----------------- | :-------------------------------------------------------------------- |
+| `<COMPONENT>`      | Component ID, or a module ID or path followed by # and a binding name |
+
+<!-- fixture: props-wrapper -->
+
+```bash
+query component props input.tsx#T
+```
+
+```json
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "m_AAAAAAAAAAAcpV9xO84ryo"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": ["label", "disabled"]
+    }
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": true,
+      "default": "'Save'",
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 4,
+          "column": 3
+        },
+        "end": {
+          "line": 4,
+          "column": 17
+        }
+      }
+    },
+    {
+      "name": "disabled",
+      "type": "boolean",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 3
+        },
+        "end": {
+          "line": 5,
+          "column": 20
+        }
+      }
+    }
+  ],
+  "resolved": null
+}
+```
+
+#### `query component render`
+
+List possible JSX trees returned by a component.
+
+```text
+query component render [OPTIONS] <COMPONENT>
+```
+
+| Argument or option  | Description                                                           |
+| :------------------ | :-------------------------------------------------------------------- |
+| `<COMPONENT>`       | Component ID, or a module ID or path followed by # and a binding name |
+| `--output <OUTPUT>` | Output format [default: json] [possible values: json, tree]           |
+
+<!-- fixture: render-elements -->
+
+```bash
+query component render input.tsx#T1
+```
+
+```json
+[
+  {
+    "kind": "element",
+    "tag": "section",
+    "attributes": [
+      {
+        "name": "aria-label",
+        "value": "Example"
+      },
+      {
+        "spread": "props"
+      },
+      {
+        "name": "hidden",
+        "value": {
+          "expression": "false"
+        }
+      }
+    ],
+    "children": [
+      {
+        "kind": "element",
+        "tag": "T2",
+        "attributes": [],
+        "children": []
+      },
+      {
+        "kind": "text",
+        "value": "Text"
+      }
+    ]
+  }
+]
+```
+
+With `--output tree`:
+
+<!-- fixture: render-expressions -->
+
+```bash
+query component render input.tsx#T --output tree
+```
+
+```text
+<section title={label}>
+├── {label}
+├── <strong>
+│   └── {label}
+├── <em>
+└── <small>
+```
+
+Each item is one JSX tree that the component can return. Use `--output tree` for a readable outline.
+
+#### `query component dependency list`
+
+List a component's dependencies.
+
+```text
+query component dependency list [OPTIONS] <COMPONENT>
+```
+
+| Argument or option        | Description                                                                       |
+| :------------------------ | :-------------------------------------------------------------------------------- |
+| `<COMPONENT>`             | Component ID, or a module ID or path followed by # and a binding name             |
+| `--max-depth <MAX_DEPTH>` | Maximum dependency distance (unlimited by default)                                |
+| `--page <PAGE>`           | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>`   | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: component-dependencies-local -->
+
+```bash
+query component dependency list input.tsx#T1 --max-depth 1
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryoeO8zGDnVog8",
+      "binding": "T2",
+      "moduleId": "m_AAAAAAAAAAAcpV9xO84ryo",
+      "degree": 1
+    },
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryorrK15HWT6zg",
+      "binding": "T3",
+      "moduleId": "m_AAAAAAAAAAAcpV9xO84ryo",
+      "degree": 1
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+`degree` is the number of render hops from the selected component.
+
+#### `query component reuse list`
+
+Rank components by the number of project components that render them.
+
+```text
+query component reuse list [OPTIONS]
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: component-splash-zone -->
+
+```bash
+query component reuse list --page 1 --per-page 2
+```
+
+```json
+{
+  "rows": [
+    {
+      "binding": "Button",
+      "package": "@fixture/ui",
+      "consumers": 3,
+      "renderSites": 4
+    },
+    {
+      "binding": "A",
+      "id": "c_q4qBWj1zWtMoITnhgA9V8E0NSW4FxVNIU",
+      "moduleId": "m_q4qBWj1zWtMoITnhgA9V8E",
+      "path": "direct.tsx",
+      "consumers": 2,
+      "renderSites": 2
+    }
+  ],
+  "totalRows": 5,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+Rows sort by the number of consuming components. Package components have a `package` field. Project components have `id`, `moduleId`, and `path` fields.
+
+#### `query component impact list`
+
+List direct and downstream JSX consumers of a component or prop.
+
+```text
+query component impact list [OPTIONS] <COMPONENT>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<COMPONENT>`           | Component name, ID, or project-relative module#binding                            |
+| `--package <PACKAGE>`   | Limit matching to this package or public import specifier                         |
+| `--prop <PROP>`         | Limit the first hop to callers passing this prop or spreading props               |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: component-splash-zone -->
+
+```bash
+query component impact list Button --package @fixture/ui --prop size --page 1 --per-page 2
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_q4qBWj1zWtMoITnhgA9V8E0NSW4FxVNIU",
+      "moduleId": "m_q4qBWj1zWtMoITnhgA9V8E",
+      "path": "direct.tsx",
+      "binding": "A",
+      "degree": 1,
+      "evidence": "explicit-prop",
+      "span": {
+        "start": {
+          "line": 7,
+          "column": 7
+        },
+        "end": {
+          "line": 7,
+          "column": 31
+        }
+      }
+    },
+    {
+      "id": "c_q4qBWj1zWtMoITnhgA9V8ELlVxJCK-Qh0",
+      "moduleId": "m_q4qBWj1zWtMoITnhgA9V8E",
+      "path": "direct.tsx",
+      "binding": "Spread",
+      "degree": 1,
+      "evidence": "possible-spread",
+      "span": {
+        "start": {
+          "line": 16,
+          "column": 7
+        },
+        "end": {
+          "line": 16,
+          "column": 31
+        }
+      }
+    }
+  ],
+  "totalRows": 5,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+`degree` is 1 for direct consumers and higher for downstream consumers. `evidence` tells how the consumer was matched, such as `explicit-prop` or `possible-spread`.
+
+### Package commands
+
+#### `query package list`
+
+List direct external packages across the project.
+
+```text
+query package list [OPTIONS]
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: packages-project-npm -->
+
+```bash
+query package list
+```
+
+```json
+{
+  "rows": [
+    {
+      "name": "mod",
+      "version": "1.2.0"
+    },
+    {
+      "name": "mod",
+      "version": "2.3.0"
+    },
+    {
+      "name": "mod-shared",
+      "version": "3.1.0"
+    },
+    {
+      "name": "mod-test",
+      "version": "4.0.1"
+    }
+  ],
+  "totalRows": 4,
+  "page": 1,
+  "pageSize": 4
+}
+```
+
+Rows sort by name, then version. `version` is the resolved version from the lockfile, or the range from `package.json` when there is no lockfile entry.
+
+#### `query package entrypoint list`
+
+List public entrypoints of an installed package.
+
+```text
+query package entrypoint list [OPTIONS] <PACKAGE> <VERSION>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Package version                                                                   |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: package-entrypoints -->
+
+```bash
+query package entrypoint list @fixture/ui 1.2.0
+```
+
+```json
+{
+  "rows": [
+    {
+      "subpath": ".",
+      "moduleId": "m_A33OgciSKPw_h9FmH-K0kM"
+    },
+    {
+      "subpath": "./feature",
+      "moduleId": "m_A33OgciSKPwQqlAap5iM_0"
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+#### `query package entrypoint list-used`
+
+List package entrypoints detected in project usage.
+
+```text
+query package entrypoint list-used [OPTIONS] <PACKAGE> <VERSION>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Package version                                                                   |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: package-export-dependents -->
+
+```bash
+query package entrypoint list-used @fixture/ui 1.2.0
+```
+
+```json
+{
+  "rows": [
+    {
+      "subpath": "./controls"
+    }
+  ],
+  "totalRows": 1,
+  "page": 1,
+  "pageSize": 1
+}
+```
+
+#### `query package entrypoint export list`
+
+List the exports of a public package entrypoint.
+
+```text
+query package entrypoint export list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Package version                                                                   |
+| `<SUBPATH>`             | Public package subpath (. for the root)                                           |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: package-entrypoint-exports -->
+
+```bash
+query package entrypoint export list @fixture/ui 1.2.0 ./feature
+```
+
+```json
+{
+  "rows": [
+    {
+      "binding": "t3",
+      "exportKind": "value",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 10
+        },
+        "end": {
+          "line": 1,
+          "column": 18
+        }
+      }
+    }
+  ],
+  "totalRows": 1,
+  "page": 1,
+  "pageSize": 1
+}
+```
+
+#### `query package export list`
+
+List package exports detected in project usage.
+
+```text
+query package export list [OPTIONS] <PACKAGE> <VERSION>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Package version                                                                   |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+| `--subpath <SUBPATH>`   | Only list exports for this public package subpath (. for the root)                |
+
+<!-- fixture: package-export-dependents -->
+
+```bash
+query package export list @fixture/ui 1.2.0
+```
+
+```json
+{
+  "rows": [
+    {
+      "subpath": "./controls",
+      "binding": "Button"
+    },
+    {
+      "subpath": "./controls",
+      "binding": "Dialog"
+    }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+#### `query package export dependent list`
+
+List workspaces, modules, and components that use an export, following local re-exports.
+
+```text
+query package export dependent list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH> <IMPORTED>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Package version                                                                   |
+| `<SUBPATH>`             | Public package subpath (. for the root)                                           |
+| `<IMPORTED>`            | Exported name (not the local import alias)                                        |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: package-export-dependents -->
+
+```bash
+query package export dependent list @fixture/ui 1.2.0 ./controls Button --page 1 --per-page 3
+```
+
+```json
+{
+  "rows": [
+    {
+      "kind": "workspace",
+      "id": "w_q4qBWj1zWtM"
+    },
+    {
+      "kind": "workspace",
+      "id": "w_dvDqfnvgy4M"
+    },
+    {
+      "kind": "module",
+      "id": "m_q4qBWj1zWtM_iLPsbmdI7Q"
+    }
+  ],
+  "totalRows": 8,
+  "page": 1,
+  "pageSize": 3
+}
+```
+
+Unlike [`query package import-dependent list`](#query-package-import-dependent-list), this command follows local re-exports, so it also finds modules that import the export through a barrel file.
+
+#### `query package dependent list`
+
+List workspaces and modules that depend on a package.
+
+```text
+query package dependent list [OPTIONS] <PACKAGE> <VERSION>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Package version                                                                   |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: package-dependents -->
+
+```bash
+query package dependent list @fixture/ui 1.2.0
+```
+
+```json
+{
+  "rows": [
+    {
+      "kind": "workspace",
+      "id": "w_q4qBWj1zWtM"
+    },
+    {
+      "kind": "workspace",
+      "id": "w_dvDqfnvgy4M"
+    },
+    {
+      "kind": "module",
+      "id": "m_q4qBWj1zWtMuSXaoa-ZOr0"
+    },
+    {
+      "kind": "module",
+      "id": "m_dvDqfnvgy4MWRfcW2DnvOY"
+    }
+  ],
+  "totalRows": 4,
+  "page": 1,
+  "pageSize": 4
+}
+```
+
+#### `query package import-dependent list`
+
+List modules and components that reference a package export.
+
+```text
+query package import-dependent list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH> <IMPORTED>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Package version                                                                   |
+| `<SUBPATH>`             | Public package subpath (. for the root)                                           |
+| `<IMPORTED>`            | Exported name (not the local import alias)                                        |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: package-import-dependents -->
+
+```bash
+query package import-dependent list @fixture/ui 1.2.0 ./feature t1
+```
+
+```json
+{
+  "rows": [
+    {
+      "kind": "module",
+      "id": "m_q4qBWj1zWtMcpV9xO84ryo"
+    },
+    {
+      "kind": "module",
+      "id": "m_q4qBWj1zWtMRiZMcJJ-c1E"
+    },
+    {
+      "kind": "component",
+      "id": "c_q4qBWj1zWtMcpV9xO84ryov1H9vYBF33c"
+    }
+  ],
+  "totalRows": 3,
+  "page": 1,
+  "pageSize": 3
+}
+```
+
+Only direct imports count. Use [`query package export dependent list`](#query-package-export-dependent-list) to follow re-exports.
 
 ## License
 

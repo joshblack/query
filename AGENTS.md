@@ -17,6 +17,7 @@ Add a changeset when a change affects consumers of the published `@joshblack/que
 Keep the docs in sync with the code in the same change. When a change affects the public API or behavior of a published package, update the docs that describe it:
 
 - `@joshblack/query`: the matching reference in `packages/query/docs/references/`, the task table in `packages/query/docs/AGENTS.md` when you add or remove a topic, and the usage in `packages/query/README.md`
+- `@joshblack/query-cli`: the [Commands](packages/query-cli/README.md#commands) table and the command's section in `packages/query-cli/README.md`, including its usage line, arguments and options, and example output. Mark each example with `<!-- fixture: <name> -->` so `cargo nextest run -p query-cli -E 'binary(readme)'` checks it against `crates/query/tests/fixtures/<name>`
 - Package READMEs, the packages table in the root `README.md` when you add, rename, or remove a published package, and `.github/CONTRIBUTING.md` when setup, tasks, or the repository layout change
 
 Check that the examples you touch still run against our fixtures and that relative links still resolve.
