@@ -54,4 +54,9 @@ function load() {
   }
 }
 
-module.exports = load();
+const binding = load();
+
+// Assign each export by name so Node's CommonJS export analysis exposes them as
+// named exports to ESM consumers (`import { queryProject } from "@joshblack/query"`).
+exports.queryProject = binding.queryProject;
+exports.nodeParents = binding.nodeParents;
