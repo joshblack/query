@@ -1,4 +1,4 @@
-import type { QueryName, QueryRequest } from "@query/native";
+import type { QueryName, QueryRequest } from "@joshblack/query";
 
 type Field = "target" | "package" | "version" | "subpath" | "imported" | "prop" | "maxDepth";
 

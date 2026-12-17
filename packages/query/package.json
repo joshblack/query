@@ -1,0 +1,27 @@
+{
+  "name": "@joshblack/query",
+  "version": "0.1.0",
+  "description": "Query JavaScript and TypeScript projects from Node.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query"
+  },
+  "files": [
+    "index.cjs",
+    "index.d.ts"
+  ],
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "type-check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

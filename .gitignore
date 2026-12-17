@@ -5,4 +5,5 @@ node_modules/
 /website/next-env.d.ts
 /website/*.tsbuildinfo
 /website/.env.local
-/packages/query-native/*.node
+/packages/query/*.node
+/packages/query/npm/*/*.node

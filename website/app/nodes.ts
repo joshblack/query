@@ -1,4 +1,4 @@
-import type { QueryRequest } from "@query/native";
+import type { QueryRequest } from "@joshblack/query";
 
 export type Search = Record<string, string | Array<string> | undefined>;
 

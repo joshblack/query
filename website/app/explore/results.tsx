@@ -1,4 +1,4 @@
-import type { QueryRequest } from "@query/native";
+import type { QueryRequest } from "@joshblack/query";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { codeToHtml } from "shiki";

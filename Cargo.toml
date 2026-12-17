@@ -3,7 +3,7 @@ members = [
   "crates/query",
   "crates/query-bench",
   "crates/query-cli",
-  "packages/query-native",
+  "packages/query",
 ]
 resolver = "3"
 

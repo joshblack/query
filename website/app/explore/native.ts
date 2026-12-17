@@ -7,13 +7,13 @@ import type {
   nodeParents as NodeParents,
   queryProject as QueryProject,
   QueryRequest,
-} from "@query/native";
+} from "@joshblack/query";
 import type { Project } from "../project-config";
 
 const requireNative = createRequire(join(process.cwd(), "package.json"));
 
 function native() {
-  return requireNative("@query/native") as {
+  return requireNative("@joshblack/query") as {
     queryProject: typeof QueryProject;
     nodeParents: typeof NodeParents;
   };

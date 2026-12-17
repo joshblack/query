@@ -1,0 +1,23 @@
+{
+  "name": "@joshblack/query-darwin-arm64",
+  "version": "0.1.0",
+  "description": "The darwin-arm64 binary for @joshblack/query",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query/npm/darwin-arm64"
+  },
+  "files": [
+    "query.node"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "main": "query.node",
+  "publishConfig": {
+    "access": "public"
+  }
+}
