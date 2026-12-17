@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Restored caches accumulate entries across runs, so we drop stale ones.
+  TURBO_CACHE_MAX_AGE: 7d
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -38,8 +42,13 @@ jobs:
           cache_key: "{{default}}-${{ github.job }}"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --all-targets -- -D warnings
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
       - run: npm ci
-      - run: npm run lint
+      - run: npx turbo run lint
 
   test:
     runs-on: ubuntu-latest
@@ -59,8 +68,13 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           cache_key: "{{default}}-${{ github.job }}"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
       - run: npm ci
-      - run: npm run type-check
+      - run: npx turbo run type-check
 
   build:
     runs-on: ubuntu-latest
@@ -70,6 +84,10 @@ jobs:
         with:
           cache_key: "{{default}}-${{ github.job }}"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
       - run: npm ci
-      - run: npm run build
-      - run: npm test
+      - run: npx turbo run build test
