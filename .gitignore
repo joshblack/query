@@ -1,4 +1,8 @@
 /target
 /node_modules
 /.bench
+/website/.next
+/website/next-env.d.ts
+/website/*.tsbuildinfo
+/website/.env.local
 /packages/query-native/*.node
