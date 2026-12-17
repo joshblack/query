@@ -38,6 +38,8 @@ enum PackageCommand {
     #[command(subcommand)]
     Entrypoint(PackageEntrypointCommand),
     #[command(subcommand)]
+    Export(UsedPackageExportCommand),
+    #[command(subcommand)]
     Dependent(PackageDependentCommand),
     #[command(subcommand)]
     ImportDependent(PackageImportDependentCommand),
@@ -57,8 +59,30 @@ struct PackagePage {
 enum PackageEntrypointCommand {
     /// List public entrypoints of an installed package
     List(PackagePage),
+    /// List package entrypoints detected in project usage
+    ListUsed(PackagePage),
     #[command(subcommand)]
     Export(PackageExportCommand),
+}
+
+#[derive(Subcommand)]
+enum UsedPackageExportCommand {
+    /// List package exports detected in project usage
+    List {
+        #[command(flatten)]
+        package: PackagePage,
+        /// Only list exports for this public package subpath (. for the root)
+        #[arg(long)]
+        subpath: Option<String>,
+    },
+    #[command(subcommand)]
+    Dependent(PackageExportDependentCommand),
+}
+
+#[derive(Subcommand)]
+enum PackageExportDependentCommand {
+    /// List workspaces, modules, and components that use an export, following local re-exports
+    List(PackageBindingPage),
 }
 
 #[derive(Subcommand)]
@@ -409,6 +433,49 @@ fn run(cli: Cli) -> Result<()> {
         ))) => {
             page.write(project.list_package_entrypoints(&package, &version, page.pagination())?)
         }
+        Command::Package(PackageCommand::Entrypoint(PackageEntrypointCommand::ListUsed(
+            PackagePage {
+                package,
+                version,
+                page,
+            },
+        ))) => page.write(project.list_used_package_entrypoints(
+            &package,
+            &version,
+            page.pagination(),
+        )?),
+        Command::Package(PackageCommand::Export(UsedPackageExportCommand::List {
+            package:
+                PackagePage {
+                    package,
+                    version,
+                    page,
+                },
+            subpath,
+        })) => page.write(project.list_used_package_exports(
+            &package,
+            &version,
+            subpath.as_deref(),
+            page.pagination(),
+        )?),
+        Command::Package(PackageCommand::Export(UsedPackageExportCommand::Dependent(
+            PackageExportDependentCommand::List(PackageBindingPage {
+                package:
+                    PackagePage {
+                        package,
+                        version,
+                        page,
+                    },
+                subpath,
+                imported,
+            }),
+        ))) => page.write(project.list_package_export_dependents(
+            &package,
+            &version,
+            &subpath,
+            &imported,
+            page.pagination(),
+        )?),
         Command::Package(PackageCommand::Entrypoint(PackageEntrypointCommand::Export(
             PackageExportCommand::List {
                 package:

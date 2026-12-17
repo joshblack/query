@@ -4,6 +4,7 @@ mod entrypoints;
 mod exports;
 mod id;
 mod imports;
+mod package_usage;
 mod packages;
 mod pagination;
 mod project;
@@ -18,6 +19,7 @@ pub use entrypoints::WorkspaceEntrypoint;
 pub use exports::{Export, ExportKind};
 pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
+pub use package_usage::{UsedPackageEntrypoint, UsedPackageExport};
 pub use packages::{PackageDependent, PackageEntrypoint};
 pub use pagination::{ListPage, Pagination};
 pub use project::{

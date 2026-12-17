@@ -234,6 +234,37 @@ fn list_commands_share_pagination() -> Result<()> {
 }
 
 #[test]
+fn package_usage_commands_follow_fixture_exports() -> Result<()> {
+    let root = fixture("package-export-dependents");
+    let package = ["@fixture/ui", "1.2.0"];
+    let mut args = vec!["package", "entrypoint", "list-used"];
+    args.extend(package);
+    assert_eq!(list(&root, &args)?, json!([{"subpath": "./controls"}]));
+
+    let mut args = vec!["package", "export", "list"];
+    args.extend(package);
+    args.extend(["--subpath", "./controls", "--page", "2", "--per-page", "1"]);
+    assert_eq!(
+        query(&root, &args)?,
+        json!({
+            "rows": [{"subpath": "./controls", "binding": "Dialog"}],
+            "totalRows": 2, "page": 2, "pageSize": 1
+        }),
+    );
+
+    let mut args = vec!["package", "export", "dependent", "list"];
+    args.extend(package);
+    args.extend(["./controls", "Button"]);
+    let rows = list(&root, &args)?;
+    let project = Project::open(&root)?;
+    let module = project.module_id_for_path("consumer.tsx")?;
+    assert!(rows.as_array().context("missing dependent rows")?.contains(
+        &json!({"kind": "component", "id": query::ComponentId::new(module, "Consumer")})
+    ),);
+    Ok(())
+}
+
+#[test]
 fn package_entrypoint_export_lists_keep_totals_on_empty_pages() -> Result<()> {
     let root = fixture("package-entrypoint-exports");
     let args = [

@@ -32,6 +32,9 @@ enum Request {
     ListPackageEntrypoints(PackageArgs),
     ListPackageEntrypointExports(PackageEntrypointArgs),
     ListPackageImportDependents(PackageImportArgs),
+    ListUsedPackageEntrypoints(PackageArgs),
+    ListUsedPackageExports(UsedPackageExportArgs),
+    ListPackageExportDependents(PackageImportArgs),
 }
 
 #[derive(Deserialize)]
@@ -94,6 +97,14 @@ struct PackageEntrypointArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct UsedPackageExportArgs {
+    package: String,
+    version: String,
+    subpath: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PackageImportArgs {
     package: String,
     version: String,
@@ -133,7 +144,9 @@ impl Request {
                     })?;
                 validate_workspace(case, workspace)
             }
-            Self::ListPackageDependents(args) | Self::ListPackageEntrypoints(args) => {
+            Self::ListPackageDependents(args)
+            | Self::ListPackageEntrypoints(args)
+            | Self::ListUsedPackageEntrypoints(args) => {
                 validate_package(&args.package, &args.version)
             }
             Self::ListPackageEntrypointExports(args) => {
@@ -144,7 +157,15 @@ impl Request {
                 );
                 Ok(())
             }
-            Self::ListPackageImportDependents(args) => {
+            Self::ListUsedPackageExports(args) => {
+                validate_package(&args.package, &args.version)?;
+                ensure!(
+                    args.subpath.as_deref().is_none_or(is_public_subpath),
+                    "expected a public subpath"
+                );
+                Ok(())
+            }
+            Self::ListPackageImportDependents(args) | Self::ListPackageExportDependents(args) => {
                 validate_package(&args.package, &args.version)?;
                 ensure!(
                     is_public_subpath(&args.subpath),
@@ -314,6 +335,9 @@ fn package_fixtures() -> Result<()> {
                 | Request::ListPackageEntrypointExports(_)
                 | Request::ListPackageDependents(_)
                 | Request::ListPackageImportDependents(_)
+                | Request::ListUsedPackageEntrypoints(_)
+                | Request::ListUsedPackageExports(_)
+                | Request::ListPackageExportDependents(_)
         )
     })
 }
@@ -418,6 +442,45 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             serde_json::to_value(
                 project
                     .list_package_import_dependents(
+                        &args.package,
+                        &args.version,
+                        &args.subpath,
+                        &args.imported,
+                        Pagination::default(),
+                    )?
+                    .rows,
+            )?,
+            expected("dependent")?,
+        ),
+        Request::ListUsedPackageEntrypoints(args) => (
+            serde_json::to_value(
+                project
+                    .list_used_package_entrypoints(
+                        &args.package,
+                        &args.version,
+                        Pagination::default(),
+                    )?
+                    .rows,
+            )?,
+            expected("package")?,
+        ),
+        Request::ListUsedPackageExports(args) => (
+            serde_json::to_value(
+                project
+                    .list_used_package_exports(
+                        &args.package,
+                        &args.version,
+                        args.subpath.as_deref(),
+                        Pagination::default(),
+                    )?
+                    .rows,
+            )?,
+            expected("export")?,
+        ),
+        Request::ListPackageExportDependents(args) => (
+            serde_json::to_value(
+                project
+                    .list_package_export_dependents(
                         &args.package,
                         &args.version,
                         &args.subpath,
