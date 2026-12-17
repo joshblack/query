@@ -1,8 +1,8 @@
 use std::{path::Path, sync::Arc};
 
 use serde::Serialize;
-use tsrs_ast::{Node, SymbolFlags};
-use tsrs_checker::TypeFormatFlags;
+use tsrs_ast::{Kind, Node, SymbolFlags};
+use tsrs_checker::{Checker, SignatureKind, Type, TypeFormatFlags};
 use tsrs_compiler::{
     Program, ProgramOptions, free_unshared_program, new_compiler_host, new_program,
 };
@@ -63,14 +63,15 @@ impl Drop for OwnedProgram {
     }
 }
 
-/// Resolves the props type at `start..end` (byte offsets) in the project module at `path` with the
-/// nearest `tsconfig.json`. Returns `None` without a tsconfig, or when the module is not part of its
-/// program.
+/// Resolves the props of the component `binding` in the project module at `path` with the nearest
+/// `tsconfig.json`. Props come from the binding's type, as consumers see it, or from the props type
+/// node at `type_span` (byte offsets) when the binding's type does not determine them. Returns
+/// `None` without a tsconfig, or when the module is not part of its program.
 pub(crate) fn resolve_props(
     project: &Project,
     path: &str,
-    start: u32,
-    end: u32,
+    binding: &str,
+    type_span: Option<(u32, u32)>,
 ) -> Option<ResolvedProps> {
     let tsconfig = nearest_tsconfig(&project.root, path)?;
     let root = project.root.to_str()?;
@@ -104,9 +105,17 @@ pub(crate) fn resolve_props(
         OwnedProgram(new_program(&ctx, ProgramOptions::new(P::new(config?), compiler_host)).ok()?);
     let props = {
         let source = program.0.get_source_file(&format!("{root}/{path}"))?;
-        let node = find_node(source.as_node(), source.text(), start, end)?;
         let mut checker = program.0.get_type_checker_for_file(&ctx, source);
-        let ty = checker.get_type_at_location(node);
+        let ty = binding_name(source.as_node(), binding)
+            .and_then(|name| {
+                let component = checker.get_type_at_location(name);
+                component_props(&mut checker, component, 0)
+            })
+            .or_else(|| {
+                let (start, end) = type_span?;
+                let node = find_node(source.as_node(), source.text(), start, end)?;
+                Some(checker.get_type_at_location(node))
+            })?;
         let flags = TypeFormatFlags::AllowUniqueESSymbolType
             | TypeFormatFlags::UseAliasDefinedOutsideCurrentScope;
         checker
@@ -128,6 +137,75 @@ pub(crate) fn resolve_props(
             .collect()
     };
     Some(ResolvedProps { tsconfig, props })
+}
+
+/// Finds the props type of a component type: the parameter of a non-generic call signature, or `P`
+/// from React's `defaultProps?: Partial<P>` when a generic overload (such as a polymorphic `as`
+/// signature) hides it. Intersections are searched member by member.
+fn component_props(checker: &mut Checker, ty: P<Type>, depth: usize) -> Option<P<Type>> {
+    if depth > 4 {
+        return None;
+    }
+    let signatures = checker.get_signatures_of_type_exported(ty, SignatureKind::Call);
+    if let Some(parameter) = signatures
+        .iter()
+        .find(|signature| signature.type_parameters().is_empty())
+        .and_then(|signature| signature.parameters().first())
+    {
+        return Some(checker.get_type_of_symbol_exported(*parameter));
+    }
+    if let Some(default_props) = checker.get_property_of_type_exported(ty, "defaultProps")
+        && default_props
+            .declarations()
+            .first()
+            .and_then(|&node| tsrs_ast::get_source_file_of_node(node))
+            .is_some_and(|file| is_react_types(file.file_name()))
+    {
+        let partial = checker.get_type_of_symbol_exported(default_props);
+        let partial = checker.get_non_optional_type(partial);
+        if let Some(alias) = partial.alias()
+            && alias
+                .symbol()
+                .is_some_and(|symbol| symbol.name() == "Partial")
+            && let Some(&props) = alias.type_arguments().first()
+        {
+            return Some(props);
+        }
+    }
+    if ty.is_intersection() {
+        for &member in ty.as_intersection_type().types() {
+            if let Some(props) = component_props(checker, member, depth + 1) {
+                return Some(props);
+            }
+        }
+    }
+    None
+}
+
+fn is_react_types(file: &str) -> bool {
+    file.contains("/node_modules/@types/react/") || file.contains("/node_modules/react/")
+}
+
+/// Finds the name of a top-level `const` or function declaration.
+fn binding_name(source: P<Node>, binding: &str) -> Option<P<Node>> {
+    source
+        .as_source_file()
+        .statements()
+        .nodes()
+        .iter()
+        .find_map(|&statement| match statement.kind() {
+            Kind::VariableStatement => statement
+                .as_variable_statement()
+                .declaration_list()
+                .as_variable_declaration_list()
+                .declarations()
+                .nodes()
+                .iter()
+                .map(|declaration| declaration.as_variable_declaration().name())
+                .find(|name| name.kind() == Kind::Identifier && name.text() == binding),
+            Kind::FunctionDeclaration => statement.name().filter(|name| name.text() == binding),
+            _ => None,
+        })
 }
 
 fn nearest_tsconfig(root: &Path, path: &str) -> Option<String> {

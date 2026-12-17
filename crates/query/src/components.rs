@@ -286,7 +286,7 @@ impl Project {
                 Value::Expression(expression) => outermost_cast(expression),
                 Value::Function(_) => None,
             };
-            collect_props(
+            let mut props = collect_props(
                 self,
                 &path,
                 program,
@@ -296,13 +296,9 @@ impl Project {
                     wrapper_type,
                     cast,
                 },
-            )
-        })
-        .map(|mut props| {
-            props.resolved = props
-                .type_span
-                .and_then(|(start, end)| resolve_props(self, &path, start, end));
-            props
+            )?;
+            props.resolved = resolve_props(self, &path, binding, props.type_span);
+            Ok(props)
         })
     }
 

@@ -160,10 +160,16 @@ come from the function or wrapper type argument.
 order. Missing text is `null`. Inline tags such as `{@link}` stay as written.
 Line and plain block comments are ignored.
 
-`resolved` lists props computed by the TypeScript checker (tsrs) for the props
-type, or is `null` when there is no props type, no `tsconfig.json` in the
-module's directory or its ancestors, or the module is not part of that
-program. It has the project-relative `tsconfig` and `props` in checker order,
+`resolved` lists props computed by the TypeScript checker (tsrs) as consumers
+of the component see them, or is `null` when there is no `tsconfig.json` in the
+module's directory or its ancestors, the module is not part of that program,
+or no props type can be found. Props come from the component binding's type:
+the parameter of a non-generic call signature (function components and React
+types such as `FC`, `memo`, and `forwardRef`), then `P` from React's
+`defaultProps?: Partial<P>` when a generic overload such as a polymorphic `as`
+signature hides it, then intersection members. Otherwise, they come from the
+props type node that `type` describes. `resolved` has the project-relative
+`tsconfig` and `props` in checker order,
 each with a `name`, the checker's `type` text, `optional`, and an `origin`:
 `{ "module", "path" }` for project files, `{ "package" }` for files under
 `node_modules` (`@types/*` maps to the package it types), or `null` for
