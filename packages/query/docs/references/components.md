@@ -3,9 +3,9 @@
 **Use when:** listing React components, reading a component's props or JSX,
 or finding which components render or depend on another component.
 
-Component queries take a component selector in `target`: a component ID, or
+Component functions take a component selector after `root`: a component ID, or
 `<module>#<binding>` where `<module>` is a module ID or path
-(`src/button.tsx#Button`). `component-impact` is different: it accepts a
+(`src/button.tsx#Button`). `listComponentImpact` is different: it accepts a
 component ID, `<path>#<binding>`, or a bare binding name, but not
 `<module ID>#<binding>`.
 
@@ -20,16 +20,14 @@ component ID, `<path>#<binding>`, or a bare binding name, but not
 - An anonymous default export uses the binding `default`.
 - Return type annotations are not used.
 
-## `components` and `module-components`
+## `listProjectComponents` and `listModuleComponents`
 
-`components` lists components across every module in the project (including
+`listProjectComponents` lists components across every module in the project (including
 workspaces, excluding ignored files and `node_modules`). Rows sort by `path`,
 then `binding`.
 
 ```ts
-const { data, diagnostics } = await queryProject(root, {
-  query: "components",
-});
+const { rows, diagnostics } = await listProjectComponents(root);
 ```
 
 ```json
@@ -49,23 +47,20 @@ const { data, diagnostics } = await queryProject(root, {
 `span` covers the local definition. Modules with syntax errors are skipped
 and reported in `diagnostics`.
 
-`module-components` takes a module `target` and lists the same components for
+`listModuleComponents` takes a module selector and lists the same components for
 one module, sorted by `binding`. Its rows have `id`, `binding`, `span`,
 `modulePath`, and `spanPath`.
 
-`workspace-components` lists components for one workspace. See
-[Workspaces](workspaces.md#workspace-components).
+`listWorkspaceComponents` lists components for one workspace. See
+[Workspaces](workspaces.md#listworkspacecomponents).
 
-## `component-props`
+## `componentProps`
 
 Resolves with the component's declared props, its props type, and (when a
 `tsconfig.json` applies) the props as the TypeScript checker sees them.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "component-props",
-  target: "input.tsx#T",
-});
+const data = await componentProps(root, "input.tsx#T");
 ```
 
 For this component:
@@ -239,7 +234,7 @@ order:
 `resolved` expands utility and mapped types (`Omit`, `Pick`) and types from
 packages, such as `React.ComponentPropsWithoutRef<"button">`.
 
-## `component-render`
+## `componentRender`
 
 Resolves with the JSX trees the component can return, in source order.
 
@@ -300,21 +295,18 @@ export function T1(props: { hidden: boolean }) {
 - Attributes keep source order. A value is a string, `true` for a bare
   attribute, or `{ expression }` with source text. Spreads are `{ spread }`.
 
-## `component-dependencies`
+## `listComponentDependencies`
 
 Lists project components that the target references, directly or
 transitively, sorted by `degree`, then path and binding.
 
 This is a reference graph, not a render graph. Any reference to a component
 counts, not only a JSX tag, so `<Suspense fallback={Spinner} />` makes
-`Spinner` a dependency. [`component-reuse`](#component-reuse) and
-[`component-impact`](#component-impact) count JSX render sites instead.
+`Spinner` a dependency. [`listComponentReuse`](#listcomponentreuse) and
+[`listComponentImpact`](#listcomponentimpact) count JSX render sites instead.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "component-dependencies",
-  target: "indirect.tsx#C",
-});
+const data = await listComponentDependencies(root, "indirect.tsx#C");
 ```
 
 ```json
@@ -337,7 +329,8 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 2,
   "page": 1,
-  "pageSize": 2
+  "pageSize": 2,
+  "diagnostics": []
 }
 ```
 
@@ -347,9 +340,9 @@ const { data } = await queryProject(root, {
   defining name, not the import alias. A namespace member such as
   `<UI.Button />` resolves to the selected export.
 - `maxDepth` caps the traversal, like
-  [`module-dependencies`](modules.md#module-dependencies).
+  [`listModuleDependencies`](modules.md#listmoduledependencies).
 
-## `component-reuse`
+## `listComponentReuse`
 
 Ranks every rendered component by how many project components render it.
 
@@ -373,7 +366,8 @@ Ranks every rendered component by how many project components render it.
   ],
   "totalRows": 5,
   "page": 1,
-  "pageSize": 5
+  "pageSize": 5,
+  "diagnostics": []
 }
 ```
 
@@ -388,15 +382,13 @@ Ranks every rendered component by how many project components render it.
   binding.
 - Modules with syntax errors are skipped and reported in `diagnostics`.
 
-## `component-impact`
+## `listComponentImpact`
 
 Lists project components that render the target, directly or through other
 components. Use it to find what a change to a component could affect.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "component-impact",
-  target: "Button",
+const data = await listComponentImpact(root, "Button", {
   package: "@fixture/ui",
   prop: "size",
 });
@@ -421,11 +413,12 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 5,
   "page": 1,
-  "pageSize": 5
+  "pageSize": 5,
+  "diagnostics": []
 }
 ```
 
-`target` can be:
+The component argument can be:
 
 - A bare binding name (`Button`). It matches project components and package
   components with that name.

@@ -1,44 +1,33 @@
 # Queries
 
-**Use when:** building a `queryProject` request, reading its result, paging
-through rows, or filtering them.
+**Use when:** choosing a function, passing its arguments and options, reading
+its result, or paging through rows.
 
 ## API
 
+Each query is its own async function. Required inputs are positional, with the
+project `root` first. Optional inputs go in a trailing options object.
+
 ```ts
-function queryProject(root: string, request: QueryRequest): Promise<QueryResult>;
+import { listModuleImports, moduleSource } from "@joshblack/query";
 
-interface QueryRequest {
-  query: QueryName;
-  target?: string;
-  package?: string;
-  version?: string;
-  subpath?: string;
-  imported?: string;
-  prop?: string;
-  page?: number;
-  pageSize?: number;
-  maxDepth?: number;
-  filter?: string;
-}
-
-interface QueryResult {
-  data: unknown;
-  diagnostics: ReadonlyArray<string>;
-}
+const imports = await listModuleImports(root, "input.ts", {
+  page: 1,
+  pageSize: 10,
+});
+const source = await moduleSource(root, imports.rows[0].source!);
 ```
 
 - `root` is the project directory. A relative path resolves against
   `process.cwd()`.
-- The request is validated before the query runs. An unknown `query` or an
-  unknown field rejects the promise. Known fields that a query does not use
-  are ignored.
 - Each call opens the project from scratch, so results always reflect the
   files on disk at the time of the call.
+- `index.d.ts` declares every function, option, and result type. It is
+  generated from the Rust binding, so it matches the installed addon.
 
-## Query names
+## Functions
 
-`target` accepts different selectors depending on the query:
+The selector arguments accept:
 
 | Selector   | Accepts                                                                                           |
 | :--------- | :------------------------------------------------------------------------------------------------ |
@@ -50,54 +39,59 @@ interface QueryResult {
 Workspace IDs and paths take precedence over names, and an ambiguous name is
 an error.
 
-| Query                          | Required                                    | Optional   | Reference                                                        |
-| :----------------------------- | :------------------------------------------ | :--------- | :--------------------------------------------------------------- |
-| `workspaces`                   |                                             |            | [Workspaces](workspaces.md#workspaces)                           |
-| `workspace`                    | `target` (workspace)                        |            | [Workspaces](workspaces.md#workspace)                            |
-| `workspace-modules`            | `target` (workspace)                        |            | [Workspaces](workspaces.md#workspace-modules)                    |
-| `workspace-components`         | `target` (workspace)                        |            | [Workspaces](workspaces.md#workspace-components)                 |
-| `workspace-dependencies`       | `target` (workspace)                        |            | [Workspaces](workspaces.md#workspace-dependencies)               |
-| `workspace-packages`           | `target` (workspace)                        |            | [Packages](packages.md#packages-and-workspace-packages)          |
-| `workspace-entrypoints`        | `target` (workspace)                        |            | [Workspaces](workspaces.md#workspace-entrypoints)                |
-| `workspace-entrypoint-exports` | `target` (entrypoint)                       |            | [Workspaces](workspaces.md#workspace-entrypoint-exports)         |
-| `module-source`                | `target` (module)                           |            | [Modules](modules.md#module-source)                              |
-| `module-imports`               | `target` (module)                           |            | [Modules](modules.md#module-imports)                             |
-| `module-exports`               | `target` (module)                           |            | [Modules](modules.md#module-exports)                             |
-| `module-dependencies`          | `target` (module)                           | `maxDepth` | [Modules](modules.md#module-dependencies)                        |
-| `module-components`            | `target` (module)                           |            | [Components](components.md#components-and-module-components)     |
-| `components`                   |                                             |            | [Components](components.md#components-and-module-components)     |
-| `component-props`              | `target` (component)                        |            | [Components](components.md#component-props)                      |
-| `component-render`             | `target` (component)                        |            | [Components](components.md#component-render)                     |
-| `component-dependencies`       | `target` (component)                        | `maxDepth` | [Components](components.md#component-dependencies)               |
-| `component-reuse`              |                                             |            | [Components](components.md#component-reuse)                      |
-| `component-impact`             | `target` (component ID, `<path>#<binding>`, or name) | `package`, `prop` | [Components](components.md#component-impact)              |
-| `packages`                     |                                             |            | [Packages](packages.md#packages-and-workspace-packages)          |
-| `package-entrypoints`          | `package`, `version`                        |            | [Packages](packages.md#package-entrypoints)                      |
-| `package-entrypoint-exports`   | `package`, `version`, `subpath`             |            | [Packages](packages.md#package-entrypoint-exports)               |
-| `package-dependents`           | `package`, `version`                        |            | [Packages](packages.md#package-dependents)                       |
-| `package-import-dependents`    | `package`, `version`, `subpath`, `imported` |            | [Packages](packages.md#package-import-dependents)                |
-| `used-package-entrypoints`     | `package`, `version`                        |            | [Packages](packages.md#used-package-entrypoints)                 |
-| `used-package-exports`         | `package`, `version`                        | `subpath`  | [Packages](packages.md#used-package-exports)                     |
-| `package-export-dependents`    | `package`, `version`, `subpath`, `imported` |            | [Packages](packages.md#package-export-dependents)                |
+| Function                         | Arguments after `root`                       | Options                        | Reference                                                                  |
+| :------------------------------- | :------------------------------------------- | :----------------------------- | :------------------------------------------------------------------------- |
+| `listWorkspaces`                 |                                              | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaces)                                 |
+| `lookupWorkspace`                | `workspace`                                  |                                | [Workspaces](workspaces.md#lookupworkspace)                                |
+| `listWorkspaceModules`           | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspacemodules)                           |
+| `listWorkspaceComponents`        | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspacecomponents)                        |
+| `listWorkspaceDependencies`      | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspacedependencies)                      |
+| `listWorkspacePackages`          | `workspace`                                  | `PageOptions`                  | [Packages](packages.md#listpackages-and-listworkspacepackages)             |
+| `listWorkspaceEntrypoints`       | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaceentrypoints)                       |
+| `listWorkspaceEntrypointExports` | `entrypoint`                                 | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaceentrypointexports)                 |
+| `moduleSource`                   | `module`                                     |                                | [Modules](modules.md#modulesource)                                         |
+| `listModuleImports`              | `module`                                     | `PageOptions`                  | [Modules](modules.md#listmoduleimports)                                    |
+| `listModuleExports`              | `module`                                     | `PageOptions`                  | [Modules](modules.md#listmoduleexports)                                    |
+| `listModuleDependencies`         | `module`                                     | `DependencyOptions`            | [Modules](modules.md#listmoduledependencies)                               |
+| `listModuleComponents`           | `module`                                     | `PageOptions`                  | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |
+| `listProjectComponents`          |                                              | `PageOptions`                  | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |
+| `componentProps`                 | `component`                                  |                                | [Components](components.md#componentprops)                                 |
+| `componentRender`                | `component`                                  |                                | [Components](components.md#componentrender)                                |
+| `listComponentDependencies`      | `component`                                  | `DependencyOptions`            | [Components](components.md#listcomponentdependencies)                      |
+| `listComponentReuse`             |                                              | `PageOptions`                  | [Components](components.md#listcomponentreuse)                             |
+| `listComponentImpact`            | `component` (ID, `<path>#<binding>`, or name) | `ComponentImpactOptions`       | [Components](components.md#listcomponentimpact)                            |
+| `listPackages`                   |                                              | `PageOptions`                  | [Packages](packages.md#listpackages-and-listworkspacepackages)             |
+| `listPackageEntrypoints`         | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listpackageentrypoints)                             |
+| `listPackageEntrypointExports`   | `name`, `version`, `subpath`                 | `PageOptions`                  | [Packages](packages.md#listpackageentrypointexports)                       |
+| `listPackageDependents`          | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listpackagedependents)                              |
+| `listPackageImportDependents`    | `name`, `version`, `subpath`, `imported`     | `PageOptions`                  | [Packages](packages.md#listpackageimportdependents)                        |
+| `listUsedPackageEntrypoints`     | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listusedpackageentrypoints)                         |
+| `listUsedPackageExports`         | `name`, `version`                            | `UsedPackageExportsOptions`    | [Packages](packages.md#listusedpackageexports)                             |
+| `listPackageExportDependents`    | `name`, `version`, `subpath`, `imported`     | `PageOptions`                  | [Packages](packages.md#listpackageexportdependents)                        |
 
-Every list query also accepts `page`, `pageSize`, and `filter`.
+Every options type has `page` and `pageSize`. The others add:
+
+| Options                     | Adds                                                     |
+| :-------------------------- | :------------------------------------------------------- |
+| `DependencyOptions`         | `maxDepth`, the deepest `degree` to include              |
+| `ComponentImpactOptions`    | `package` and `prop`, see [Components](components.md#listcomponentimpact) |
+| `UsedPackageExportsOptions` | `subpath`, to list exports of one entrypoint             |
 
 ## Results
 
-`data` has one of two shapes.
-
-List queries resolve with rows and paging info:
+List functions resolve with a page of rows:
 
 ```json
 {
   "rows": [],
   "totalRows": 0,
   "page": 1,
-  "pageSize": 0
+  "pageSize": 0,
+  "diagnostics": []
 }
 ```
 
-`workspace`, `module-source`, `component-props`, and `component-render`
+`lookupWorkspace`, `moduleSource`, `componentProps`, and `componentRender`
 resolve with a single value. Their shapes are in the linked references.
 
 Rows that point into a file add path fields for display:
@@ -117,9 +111,7 @@ Without `page`, a list query returns every row, and `pageSize` equals
 `totalRows`.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "module-imports",
-  target: "input.ts",
+const data = await listModuleImports(root, "input.ts", {
   page: 2,
   pageSize: 2,
 });
@@ -140,7 +132,8 @@ For a module with four imports, this resolves with the third and fourth rows
   ],
   "totalRows": 4,
   "page": 2,
-  "pageSize": 2
+  "pageSize": 2,
+  "diagnostics": []
 }
 ```
 
@@ -150,66 +143,29 @@ For a module with four imports, this resolves with the third and fourth rows
 - Each list has a stable sort order, documented with each query, and pages
   slice that order.
 
-## Filters
-
-`filter` keeps rows that match every term. It runs before paging, so
-`totalRows` counts matching rows.
-
-```ts
-const { data } = await queryProject(root, {
-  query: "module-imports",
-  target: "input.ts",
-  filter: 'import-kind:value specifier:"fixture-package"',
-});
-```
-
-- Separate terms with whitespace. Every term must match (AND).
-- `column:value` checks one field. A bare `value` checks every field.
-- Matching is a case-insensitive substring match. Numbers, booleans, objects,
-  and arrays match against their JSON text, and `null` never matches.
-- Column names ignore case and punctuation, so `import-kind`, `import_kind`,
-  and `importKind` all select `importKind`.
-- `path:` and `module:` check both `path` and `modulePath`. `spanPath` is never
-  checked.
-- Wrap text in double quotes to keep spaces or a literal `:`
-  (`"node:fs"`). Inside quotes, `\"` and `\\` are escapes.
-- `component-props` filters `props` and `resolved.props` separately. Other
-  single-value queries ignore `filter`, but its syntax is still checked.
-- `component-props` matches flattened columns, not the nested `jsdoc` and
-  `origin` objects. For `props`, use `description`, `deprecated`,
-  `docDefault`, `examples`, `see`, and `tags` (so `jsdoc:deprecated` never
-  matches, but `deprecated:` does). For `resolved.props`, the origin is
-  `moduleId` and `modulePath` for project types, or `package` for package
-  types (`TypeScript` when the prop has no origin).
-
-Because matching is by substring, `degree:1` also matches `10`. Check exact
-values in your code when that matters.
-
 ## Errors and diagnostics
 
-Invalid requests and failed lookups reject the promise with an `Error`. The
-message explains what went wrong, for example:
+A missing or mistyped required argument throws synchronously, for example
+``Failed to convert JavaScript value `Undefined` into rust type `String` ``.
+Other invalid inputs and failed lookups reject the promise with an `Error`.
+The message explains what went wrong, for example:
 
-| Message                                     | Cause                                                       |
-| :------------------------------------------ | :---------------------------------------------------------- |
-| ``unknown variant `x`, expected one of ...`` | `query` is not a known query name                           |
-| ``unknown field `x`, expected one of ...``   | The request has a field that `QueryRequest` does not define |
-| `missing target`                            | The query needs `target`                                    |
-| `missing package`, `missing version`        | A package query is missing `package` or `version`           |
-| `missing subpath`, `missing imported name`  | The query needs `subpath` or `imported`                     |
-| `expected module#binding`                   | A component `target` is not an ID or `<module>#<binding>`   |
-| `resolve x: No such file or directory ...`  | A module `target` is not an ID and no file has that path    |
-| `page must be positive`                     | `page` is `0`                                               |
-| `pageSize must be positive`                 | `pageSize` is `0`                                           |
-| `pageSize requires page`                    | `pageSize` was set without `page`                           |
-| `unknown workspace "x"`                     | No workspace matches the selector                           |
-| `ambiguous workspace name "x": ...`         | More than one workspace has that name; use a path or ID     |
-| `unknown component "x"`                     | The module has no component with that binding               |
-| `package x@1.0.0 is not installed`          | No installed copy of the package has that exact version     |
-| `Close the quote in the filter.`            | `filter` has an unmatched `"`                               |
-| `Enter a value after x:.`                   | `filter` has a column with no value                         |
+| Message                                           | Cause                                                          |
+| :------------------------------------------------ | :------------------------------------------------------------- |
+| `expected a component ID or module#binding`       | A component selector is not an ID or `<module>#<binding>`      |
+| `expected an entrypoint ID or workspace#subpath`  | An entrypoint selector is not an ID or `<workspace>#<subpath>` |
+| `resolve x: No such file or directory ...`        | A module selector is not an ID and no file has that path       |
+| `page must be positive`                           | `page` is `0`                                                  |
+| `pageSize must be positive`                       | `pageSize` is `0`                                              |
+| `page must be a non-negative integer`             | `page`, `pageSize`, or `maxDepth` is negative or fractional    |
+| `pageSize requires page`                          | `pageSize` was set without `page`                              |
+| `unknown workspace "x"`                           | No workspace matches the selector                              |
+| `ambiguous workspace name "x": ...`               | More than one workspace has that name; use a path or ID        |
+| `unknown component "x"`                           | The module has no component with that binding                  |
+| `package x@1.0.0 is not installed`                | No installed copy of the package has that exact version        |
 
-`diagnostics` does not fail the query. `components`, `workspace-components`,
-`component-reuse`, and `component-impact` skip modules with syntax errors and
-add a message for each one. Treat a non-empty `diagnostics` as a sign that
-results may be incomplete.
+`diagnostics` does not fail the query. `listProjectComponents`,
+`listWorkspaceComponents`, `listComponentReuse`, and `listComponentImpact` skip
+modules with syntax errors and add a message for each one. Other list
+functions always return an empty `diagnostics`. Treat a non-empty
+`diagnostics` as a sign that results may be incomplete.

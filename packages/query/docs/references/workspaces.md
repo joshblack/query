@@ -3,19 +3,17 @@
 **Use when:** listing a project's workspaces, the modules or components a
 workspace owns, its manifest dependencies, or its public entrypoints.
 
-Workspace queries take a workspace selector in `target`: a workspace ID, a
+Workspace functions take a workspace selector after `root`: a workspace ID, a
 project-relative directory (`.` for the root), or a unique `name` from
 `package.json`. See [Overview](overview.md#workspaces) for how workspaces are
 discovered.
 
-## `workspaces`
+## `listWorkspaces`
 
 Lists every workspace, sorted by `path`.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "workspaces",
-});
+const data = await listWorkspaces(root);
 ```
 
 For a pnpm workspace with two packages:
@@ -41,29 +39,27 @@ For a pnpm workspace with two packages:
   ],
   "totalRows": 3,
   "page": 1,
-  "pageSize": 3
+  "pageSize": 3,
+  "diagnostics": []
 }
 ```
 
 `name` is omitted when the manifest does not declare one. The root appears as
 `.` only when it has a `package.json`.
 
-## `workspace`
+## `lookupWorkspace`
 
-Looks up one workspace and resolves with the same shape as a `workspaces` row.
+Looks up one workspace and resolves with the same shape as a `listWorkspaces` row.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "workspace",
-  target: "packages/t1",
-});
+const data = await lookupWorkspace(root, "packages/t1");
 // { id: "w_61D7T4YOmFU", path: "packages/t1", name: "t1" }
 ```
 
 Use it to turn a name or path into an ID, or to check that a selector is
 valid.
 
-## `workspace-modules`
+## `listWorkspaceModules`
 
 Lists `{ id, path }` for the JS and TS modules the workspace owns, sorted by
 `path`. Modules that belong to a nested workspace are excluded.
@@ -82,34 +78,29 @@ Lists `{ id, path }` for the JS and TS modules the workspace owns, sorted by
   ],
   "totalRows": 2,
   "page": 1,
-  "pageSize": 2
+  "pageSize": 2,
+  "diagnostics": []
 }
 ```
 
-## `workspace-components`
+## `listWorkspaceComponents`
 
 Lists components defined in the workspace's modules, with the same row shape
-as [`components`](components.md#components-and-module-components). Rows sort
+as [`listProjectComponents`](components.md#listprojectcomponents-and-listmodulecomponents). Rows sort
 by path, then binding. Modules with syntax errors are skipped and reported in
 `diagnostics`.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "workspace-components",
-  target: "ui",
-});
+const data = await listWorkspaceComponents(root, "ui");
 ```
 
-## `workspace-dependencies`
+## `listWorkspaceDependencies`
 
 Lists the dependencies declared in the workspace's `package.json`, sorted by
 name and then manifest field.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "workspace-dependencies",
-  target: "packages/app",
-});
+const data = await listWorkspaceDependencies(root, "packages/app");
 ```
 
 ```json
@@ -148,7 +139,8 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 5,
   "page": 1,
-  "pageSize": 5
+  "pageSize": 5,
+  "diagnostics": []
 }
 ```
 
@@ -159,9 +151,9 @@ const { data } = await queryProject(root, {
 | `workspaceId` | The linked workspace for local dependencies (such as `workspace:` or `link:`), or `null` for packages |
 
 For external packages with resolved versions, use
-[`workspace-packages`](packages.md#packages-and-workspace-packages).
+[`listWorkspacePackages`](packages.md#listpackages-and-listworkspacepackages).
 
-## `workspace-entrypoints`
+## `listWorkspaceEntrypoints`
 
 Lists the workspace's public entrypoints, sorted by subpath.
 
@@ -183,7 +175,8 @@ Lists the workspace's public entrypoints, sorted by subpath.
   ],
   "totalRows": 2,
   "page": 1,
-  "pageSize": 2
+  "pageSize": 2,
+  "diagnostics": []
 }
 ```
 
@@ -196,16 +189,13 @@ Lists the workspace's public entrypoints, sorted by subpath.
   `main`.
 - An explicit entrypoint whose target file is missing is an error.
 
-## `workspace-entrypoint-exports`
+## `listWorkspaceEntrypointExports`
 
-Lists the exports of one entrypoint's module. `target` is an entrypoint ID or
+Lists the exports of one entrypoint's module. The entrypoint argument is an ID or
 `<workspace>#<subpath>`, where `<workspace>` is any workspace selector.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "workspace-entrypoint-exports",
-  target: ".#./feature",
-});
+const data = await listWorkspaceEntrypointExports(root, ".#./feature");
 ```
 
 ```json
@@ -223,11 +213,12 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 1,
   "page": 1,
-  "pageSize": 1
+  "pageSize": 1,
+  "diagnostics": []
 }
 ```
 
 Rows have the same shape and rules as
-[`module-exports`](modules.md#module-exports). Named re-exports resolve through
+[`listModuleExports`](modules.md#listmoduleexports). Named re-exports resolve through
 `export *` barrels and package specifiers to decide whether they are a `type`
 or a `value`.

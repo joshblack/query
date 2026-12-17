@@ -21,8 +21,8 @@ Add a changeset when a pull request changes the public API or user-visible
 behavior of `@joshblack/query` or `@joshblack/query-cli`. Public API includes:
 
 - Exported functions and types in `packages/query/index.d.ts`, such as
-  `queryProject` and `nodeParents`
-- Query names, request options, and the shape of returned data
+  `listWorkspaces` and `nodeParents`
+- Query function arguments, options, and the shape of returned data
 - `query` commands, arguments, options, and output in `crates/query-cli`
 - Error messages and diagnostics that consumers rely on
 - Supported platforms and Node.js versions
