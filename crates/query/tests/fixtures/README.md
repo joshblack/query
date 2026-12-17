@@ -254,7 +254,11 @@ Package specs cover direct external dependencies and public entrypoints:
 - `list_package_entrypoints` takes `args.package` and `args.version`, and
   returns `{ subpath, moduleId }` rows in subpath order.
   `list_package_entrypoint_exports` also takes `args.subpath` and returns the
-  `list_exports` rows for that entrypoint's module.
+  `list_exports` rows for that entrypoint's module. Set `args.includeSource`
+  to `true` to add `sourceText`, the original text at each export's span.
+  When the entrypoint resolves to a declaration file, this includes type
+  declarations and value signatures. For re-exports, the span points to the
+  entrypoint specifier, not the declaration it references.
 - `list_package_dependents` takes `args.package` and `args.version`. It lists
   declaring workspaces as `{ kind: "workspace", id }` and project modules
   that import the package as `{ kind: "module", id }`. Root and subpath
@@ -267,6 +271,21 @@ Package specs cover direct external dependencies and public entrypoints:
   from a different entrypoint does not count. Module rows come first, then
   component rows; each group is sorted by module path, then binding for
   components.
+
+For `list_package_entrypoint_exports`, `args.source` controls how the fixture
+gets the package:
+
+| `args.source` | Package location |
+| --- | --- |
+| Omitted or `{ "kind": "installed" }` | The fixture project's `node_modules`. |
+| `{ "kind": "registry" }` | The exact `args.version` from `https://registry.npmjs.org/`. |
+| `{ "kind": "registry", "url": "https://registry.example/npm/" }` | The exact version from a custom npm registry. |
+| `{ "kind": "tarball", "url": "https://registry.example/pkg/-/pkg-1.0.0.tgz" }` | The npm tarball at the given URL. |
+
+Downloads use HTTP(S) without credentials. The runner checks the package
+name and version, extracts into a temporary `node_modules`, and does not
+install dependencies or run scripts. Keep committed fixtures offline by
+using installed packages or a local test registry.
 
 `query_fixture_specs` checks each request and its matching JSON output,
 without running queries or comparing results. Module and component selectors

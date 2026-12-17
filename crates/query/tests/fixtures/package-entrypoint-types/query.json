@@ -3,6 +3,7 @@
   "args": {
     "package": "@fixture/analysis",
     "version": "1.0.0",
-    "subpath": "./format"
+    "subpath": "./format",
+    "includeSource": true
   }
 }
