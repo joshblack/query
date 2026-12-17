@@ -120,17 +120,75 @@ source order. Child expressions without JSX branches and attribute expressions
 keep their source text instead of being evaluated. Attributes are ordered,
 including spreads.
 
-`props` fixtures use the same `args.component` selector. Output lists public
-prop names in declaration order, with type text, optionality, default
-expression, and span. Inline object types, aliases, and interfaces supply
+`props` fixtures use the same `args.component` selector. Output is an object
+with `type`, `cast`, and `props`. `props` lists public prop names in
+declaration order, with type text, optionality, default expression, `jsdoc`,
+and span. Inline object types, aliases, and interfaces supply
 declared props, including props the component does not read. Intersections
 contribute members in order, and interfaces list inherited members first,
-including members from imported interfaces. React wrappers can supply a props
-type argument. Destructuring supplies defaults and names when there is no type.
+including members from imported interfaces. A member that appears in more than
+one intersection part (or more than once in a type, as with method overloads)
+keeps its first position, span, and `jsdoc` (or the next one that has it). It
+is optional only if every declaration is optional, and its type intersects the
+distinct declared types, such as `(1 | 2) & (number | string)`. An interface
+member instead replaces an inherited member with the same name. Imports follow
+export lists (`export type { Props }`) and named re-exports, including aliases;
+a re-export cycle leaves the type's `target` as `null`. React wrappers can
+supply a props type argument. Destructuring supplies defaults and names when
+there is no type.
 Aliases in destructuring do not change public names, and rest bindings do
-not add props. A missing type or default is `null`. Optionality is `null`
+not add props. Method signatures such as `onClick(): void` are props with the
+equivalent function type (`() => void`), and a missing return type is `any`.
+A missing type or default is `null`. Optionality is `null`
 if there is no declaration or default to establish it. Spans point to the
 type member when present, or the destructuring entry otherwise.
+
+`type` is the props type as written, or `null` without one. Nodes have a
+`kind`:
+
+- `reference`: a named type with `name`, `origin`, `arguments`, and `target`.
+  `origin` is `{ "module" }` for project declarations, `{ "package", "export" }`
+  for imports that resolve outside the project (including `node_modules`), or
+  `null` for globals and type parameters. A type parameter only shadows names
+  inside its own declaration, not in the aliases it expands. `target` is the
+  expanded project declaration, or `null` when it is external or missing. Type
+  arguments are recorded but do not add props.
+- `intersection` and `union`: `types` in source order. Union members do not add
+  props.
+- `object`: `props` lists names the object or interface declares itself, and
+  `extends` lists inherited interfaces.
+- `literal` and `unknown`: source `text`.
+
+`cast` is the outermost `as` type on the component, or `null`. When it is a
+React component type from `react` (`FC`, `FunctionComponent`, `VFC`,
+`ComponentType`, or `ForwardRefExoticComponent`), its first type argument
+supplies props. Other casts, including `MemoExoticComponent` (whose argument is
+a component type), are only recorded, and props come from the function or
+wrapper type argument.
+
+`jsdoc` is `null` without a `/** */` comment on the member. Otherwise it has a
+`description`, `deprecated` (`{ "message" }`), `default` from `@default` or
+`@defaultValue`, `examples`, `see`, and `tags` with every block tag in source
+order. Missing text is `null`. Inline tags such as `{@link}` stay as written.
+Line and plain block comments are ignored.
+
+`resolved` lists props computed by the TypeScript checker (tsrs) as consumers
+of the component see them, or is `null` when there is no `tsconfig.json` in the
+module's directory or its ancestors, the module is not part of that program,
+or no props type can be found. Props come from the component binding's type
+(for `default`, the type of the anonymous default export):
+the parameter of a non-generic call signature (function components and React
+types such as `FC`, `memo`, and `forwardRef`), then `P` from React's
+`defaultProps?: Partial<P>` when a generic overload such as a polymorphic `as`
+signature hides it, then intersection members. Otherwise, they come from the
+props type node that `type` describes. `resolved` has the project-relative
+`tsconfig` and `props` in checker order,
+each with a `name`, the checker's `type` text, `optional`, and an `origin`:
+`{ "module", "path" }` for project files, `{ "package" }` for files under
+`node_modules` (`@types/*` maps to the package it types), or `null` for
+TypeScript's bundled libraries. Unlike `props`, it expands utility and mapped
+types such as `Omit` and types from packages such as
+`React.ComponentPropsWithoutRef`.
 
 `list_component_dependencies` uses `args.component` and the same `maxDepth`,
 `offset`, and `limit` options as `list_dependencies`. Each row includes the

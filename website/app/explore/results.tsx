@@ -35,6 +35,59 @@ type RenderNode =
   | { kind: "fragment"; children: Array<RenderNode> }
   | { kind: "text" | "expression"; value: string };
 
+type TypeOrigin = { module: string } | { package: string; export: string };
+
+type PropsType =
+  | {
+      kind: "reference";
+      name: string;
+      origin: TypeOrigin | null;
+      arguments: Array<PropsType>;
+      target: PropsType | null;
+    }
+  | { kind: "intersection" | "union"; types: Array<PropsType> }
+  | { kind: "object"; extends: Array<PropsType>; props: Array<string> }
+  | { kind: "literal" | "unknown"; text: string };
+
+interface JsDoc {
+  description: string | null;
+  deprecated: { message: string | null } | null;
+  default: string | null;
+  examples: Array<string>;
+  see: Array<string>;
+  tags: Array<{ tag: string; text: string | null }>;
+}
+
+interface ResolvedProp {
+  name: string;
+  type: string;
+  optional: boolean;
+  origin: { module: string; path: string } | { package: string } | null;
+}
+
+interface ComponentProps {
+  type: PropsType | null;
+  cast: PropsType | null;
+  props: Array<Row>;
+  resolved: { tsconfig: string; props: Array<ResolvedProp> } | null;
+}
+
+// Keep in sync with `resolved_columns` in packages/query-native/src/lib.rs so
+// filters match these columns.
+function resolvedRow({ origin, ...prop }: ResolvedProp): Row {
+  if (origin && "module" in origin) {
+    return {
+      ...prop,
+      moduleId: origin.module,
+      modulePath: origin.path,
+    };
+  }
+  return {
+    ...prop,
+    package: origin?.package ?? "TypeScript",
+  };
+}
+
 function isPage(data: unknown): data is Page {
   return typeof data === "object" && data !== null && "rows" in data;
 }
@@ -273,6 +326,176 @@ async function Table({
   );
 }
 
+function TypeTree({ base, type }: { base: string; type: PropsType }): ReactNode {
+  switch (type.kind) {
+    case "reference": {
+      const { origin } = type;
+      return (
+        <>
+          <code>{type.name}</code>
+          {type.arguments.length ? (
+            <span className="text-muted">
+              {" <"}
+              {type.arguments.map((argument, index) => {
+                return (
+                  <span key={index}>
+                    {index ? ", " : null}
+                    <code>{typeText(argument)}</code>
+                  </span>
+                );
+              })}
+              {">"}
+            </span>
+          ) : null}{" "}
+          {origin === null ? (
+            <span className="text-muted">(unresolved)</span>
+          ) : "package" in origin ? (
+            <span className="text-muted">
+              from <code>{origin.package}</code>
+            </span>
+          ) : (
+            <a href={moduleLink(base, origin.module)}>module</a>
+          )}
+          {type.target ? <TypeList base={base} types={[type.target]} /> : null}
+        </>
+      );
+    }
+    case "intersection":
+    case "union":
+      return (
+        <>
+          <span className="text-muted">{type.kind}</span>
+          <TypeList base={base} types={type.types} />
+        </>
+      );
+    case "object":
+      return (
+        <>
+          <span className="text-muted">object</span>{" "}
+          {type.props.length ? <code>{`{ ${type.props.join(", ")} }`}</code> : null}
+          {type.extends.length ? (
+            <>
+              {" "}
+              <span className="text-muted">extends</span>
+              <TypeList base={base} types={type.extends} />
+            </>
+          ) : null}
+        </>
+      );
+    case "literal":
+    case "unknown":
+      return <code>{type.text}</code>;
+  }
+}
+
+function TypeList({ base, types }: { base: string; types: ReadonlyArray<PropsType> }) {
+  return (
+    <ul className="my-1 border-0 border-l-thin border-solid border-default pl-4">
+      {types.map((type, index) => {
+        return (
+          <li key={index}>
+            <TypeTree base={base} type={type} />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function typeText(type: PropsType): string {
+  switch (type.kind) {
+    case "reference":
+      return type.arguments.length
+        ? `${type.name}<${type.arguments.map(typeText).join(", ")}>`
+        : type.name;
+    case "intersection":
+      return type.types.map(typeText).join(" & ");
+    case "union":
+      return type.types.map(typeText).join(" | ");
+    case "object":
+      return `{ ${type.props.join(", ")} }`;
+    case "literal":
+    case "unknown":
+      return type.text;
+  }
+}
+
+// Keep in sync with `prop_columns` in packages/query-native/src/lib.rs so filters
+// match these columns.
+function propRow({ jsdoc, ...row }: Row): Row {
+  const doc = jsdoc as JsDoc | null;
+  const tags = doc?.tags
+    .filter(({ tag }) => {
+      return !["deprecated", "default", "defaultValue", "example", "see"].includes(tag);
+    })
+    .map(({ tag }) => {
+      return `@${tag}`;
+    });
+  return {
+    ...row,
+    docDefault: doc?.default ?? undefined,
+    description: doc?.description ?? undefined,
+    deprecated: doc?.deprecated ? (doc.deprecated.message ?? "Deprecated") : undefined,
+    examples: doc?.examples.length ? doc.examples.join("\n\n") : undefined,
+    see: doc?.see.length ? doc.see.join("\n") : undefined,
+    tags: tags?.length ? tags.join(" ") : undefined,
+  };
+}
+
+function PropsSummary({ base, data }: { base: string; data: ComponentProps }) {
+  if (!data.type && !data.cast) {
+    return null;
+  }
+  return (
+    <dl className="m-0 flex flex-col gap-2">
+      {data.type ? (
+        <div>
+          <dt className="font-semibold">Props type</dt>
+          <dd className="m-0">
+            <TypeTree base={base} type={data.type} />
+          </dd>
+        </div>
+      ) : null}
+      {data.cast ? (
+        <div>
+          <dt className="font-semibold">Cast</dt>
+          <dd className="m-0">
+            <TypeTree base={base} type={data.cast} />
+          </dd>
+        </div>
+      ) : null}
+    </dl>
+  );
+}
+
+function ResolvedProps({
+  project,
+  request,
+  resolved,
+}: {
+  project: Project;
+  request: QueryRequest;
+  resolved: NonNullable<ComponentProps["resolved"]>;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <h3 id="results-resolved-props" className="m-0 text-title-small">
+        Resolved props
+      </h3>
+      <p className="m-0 text-muted">
+        {resolved.props.length} props from the TypeScript checker using{" "}
+        <code>{resolved.tsconfig}</code>
+      </p>
+      <Table
+        project={project}
+        request={request}
+        rows={resolved.props.map(resolvedRow)}
+        labelledBy="results-resolved-props"
+      />
+    </div>
+  );
+}
+
 const impactEvidence: Readonly<Record<string, string>> = {
   "direct-render": "Direct JSX render",
   "explicit-prop": "Passes prop",
@@ -369,6 +592,23 @@ export async function Results({
         />
       ) : request.query === "module-source" ? (
         <Source data={data as { path: string; source: string }} />
+      ) : request.query === "component-props" ? (
+        <>
+          <PropsSummary base={project.base} data={data as ComponentProps} />
+          <Table
+            project={project}
+            request={request}
+            rows={(data as ComponentProps).props.map(propRow)}
+            labelledBy={headingId}
+          />
+          {(data as ComponentProps).resolved ? (
+            <ResolvedProps
+              project={project}
+              request={request}
+              resolved={(data as ComponentProps).resolved!}
+            />
+          ) : null}
+        </>
       ) : request.query === "component-render" ? (
         (data as Array<RenderNode>).length ? (
           <Forest nodes={data as Array<RenderNode>} />

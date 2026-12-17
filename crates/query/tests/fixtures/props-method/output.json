@@ -1,0 +1,99 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "onClick",
+        "onChange",
+        "onFocus",
+        "label"
+      ]
+    }
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "onClick",
+      "type": "() => void",
+      "optional": false,
+      "default": null,
+      "jsdoc": {
+        "description": "Called on click.",
+        "deprecated": null,
+        "default": null,
+        "examples": [],
+        "see": [],
+        "tags": []
+      },
+      "span": {
+        "start": {
+          "line": 3,
+          "column": 3
+        },
+        "end": {
+          "line": 3,
+          "column": 18
+        }
+      }
+    },
+    {
+      "name": "onChange",
+      "type": "<T>(this: Window, value: T) => boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 4,
+          "column": 3
+        },
+        "end": {
+          "line": 4,
+          "column": 48
+        }
+      }
+    },
+    {
+      "name": "onFocus",
+      "type": "() => any",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 3
+        },
+        "end": {
+          "line": 5,
+          "column": 12
+        }
+      }
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 6,
+          "column": 3
+        },
+        "end": {
+          "line": 6,
+          "column": 16
+        }
+      }
+    }
+  ],
+  "resolved": null
+}

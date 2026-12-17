@@ -1,0 +1,291 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "intersection",
+      "types": [
+        {
+          "kind": "reference",
+          "name": "SharedProps",
+          "origin": {
+            "module": "@shared.ts"
+          },
+          "arguments": [],
+          "target": {
+            "kind": "object",
+            "extends": [],
+            "props": [
+              "label"
+            ]
+          }
+        },
+        {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "variant",
+            "size",
+            "danger",
+            "inactive",
+            "count",
+            "onPress",
+            "block",
+            "loading"
+          ]
+        }
+      ]
+    }
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": {
+        "description": "Text read by assistive technology.",
+        "deprecated": null,
+        "default": null,
+        "examples": [],
+        "see": [],
+        "tags": []
+      },
+      "span": {
+        "start": {
+          "line": 3,
+          "column": 3
+        },
+        "end": {
+          "line": 3,
+          "column": 16
+        }
+      }
+    },
+    {
+      "name": "variant",
+      "type": "'primary' | 'danger'",
+      "optional": true,
+      "default": "'primary'",
+      "jsdoc": {
+        "description": "The visual style of the button.",
+        "deprecated": null,
+        "default": null,
+        "examples": [],
+        "see": [],
+        "tags": []
+      },
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 3
+        },
+        "end": {
+          "line": 5,
+          "column": 33
+        }
+      }
+    },
+    {
+      "name": "size",
+      "type": "'small' | 'medium'",
+      "optional": true,
+      "default": "'large'",
+      "jsdoc": {
+        "description": "The size of the button.\n\nUse `small` in dense layouts.",
+        "deprecated": null,
+        "default": "'medium'",
+        "examples": [],
+        "see": [],
+        "tags": [
+          {
+            "tag": "default",
+            "text": "'medium'"
+          }
+        ]
+      },
+      "span": {
+        "start": {
+          "line": 12,
+          "column": 3
+        },
+        "end": {
+          "line": 12,
+          "column": 28
+        }
+      }
+    },
+    {
+      "name": "danger",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": {
+        "description": null,
+        "deprecated": {
+          "message": "Use `variant` instead."
+        },
+        "default": null,
+        "examples": [],
+        "see": [],
+        "tags": [
+          {
+            "tag": "deprecated",
+            "text": "Use `variant` instead."
+          }
+        ]
+      },
+      "span": {
+        "start": {
+          "line": 14,
+          "column": 3
+        },
+        "end": {
+          "line": 14,
+          "column": 19
+        }
+      }
+    },
+    {
+      "name": "inactive",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": {
+        "description": null,
+        "deprecated": {
+          "message": null
+        },
+        "default": null,
+        "examples": [],
+        "see": [],
+        "tags": [
+          {
+            "tag": "deprecated",
+            "text": null
+          }
+        ]
+      },
+      "span": {
+        "start": {
+          "line": 16,
+          "column": 3
+        },
+        "end": {
+          "line": 16,
+          "column": 21
+        }
+      }
+    },
+    {
+      "name": "count",
+      "type": "number",
+      "optional": true,
+      "default": null,
+      "jsdoc": {
+        "description": "The number of items.",
+        "deprecated": null,
+        "default": "0",
+        "examples": [],
+        "see": [],
+        "tags": [
+          {
+            "tag": "defaultValue",
+            "text": "0"
+          }
+        ]
+      },
+      "span": {
+        "start": {
+          "line": 21,
+          "column": 3
+        },
+        "end": {
+          "line": 21,
+          "column": 17
+        }
+      }
+    },
+    {
+      "name": "onPress",
+      "type": "() => void",
+      "optional": true,
+      "default": null,
+      "jsdoc": {
+        "description": "Called when the button is pressed.",
+        "deprecated": null,
+        "default": null,
+        "examples": [
+          "<Button onPress={() => {\n  save()\n}} />"
+        ],
+        "see": [
+          "{@link https://primer.style/button | Button docs}"
+        ],
+        "tags": [
+          {
+            "tag": "example",
+            "text": "<Button onPress={() => {\n  save()\n}} />"
+          },
+          {
+            "tag": "see",
+            "text": "{@link https://primer.style/button | Button docs}"
+          },
+          {
+            "tag": "alpha",
+            "text": null
+          }
+        ]
+      },
+      "span": {
+        "start": {
+          "line": 31,
+          "column": 3
+        },
+        "end": {
+          "line": 31,
+          "column": 23
+        }
+      }
+    },
+    {
+      "name": "block",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 33,
+          "column": 3
+        },
+        "end": {
+          "line": 33,
+          "column": 18
+        }
+      }
+    },
+    {
+      "name": "loading",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 35,
+          "column": 3
+        },
+        "end": {
+          "line": 35,
+          "column": 20
+        }
+      }
+    }
+  ],
+  "resolved": null
+}

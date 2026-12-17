@@ -1,0 +1,109 @@
+{
+  "type": null,
+  "cast": {
+    "kind": "reference",
+    "name": "ForwardRefComponent",
+    "origin": {
+      "module": "@polymorphic.ts"
+    },
+    "arguments": [
+      {
+        "kind": "literal",
+        "text": "'button'"
+      },
+      {
+        "kind": "reference",
+        "name": "Props",
+        "origin": {
+          "module": "@input.tsx"
+        },
+        "arguments": [],
+        "target": {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "variant"
+          ]
+        }
+      }
+    ],
+    "target": {
+      "kind": "object",
+      "extends": [
+        {
+          "kind": "reference",
+          "name": "ForwardRefExoticComponent",
+          "origin": {
+            "package": "react",
+            "export": "ForwardRefExoticComponent"
+          },
+          "arguments": [
+            {
+              "kind": "intersection",
+              "types": [
+                {
+                  "kind": "reference",
+                  "name": "OwnProps",
+                  "origin": null,
+                  "arguments": [],
+                  "target": null
+                },
+                {
+                  "kind": "object",
+                  "extends": [],
+                  "props": [
+                    "as"
+                  ]
+                }
+              ]
+            }
+          ],
+          "target": null
+        }
+      ],
+      "props": []
+    }
+  },
+  "props": [
+    {
+      "name": "variant",
+      "type": null,
+      "optional": null,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 8,
+          "column": 32
+        },
+        "end": {
+          "line": 8,
+          "column": 39
+        }
+      }
+    }
+  ],
+  "resolved": {
+    "tsconfig": "tsconfig.json",
+    "props": [
+      {
+        "name": "variant",
+        "type": "\"danger\" | \"primary\" | undefined",
+        "optional": true,
+        "origin": {
+          "module": "@input.tsx",
+          "path": "input.tsx"
+        }
+      },
+      {
+        "name": "as",
+        "type": "\"button\" | undefined",
+        "optional": true,
+        "origin": {
+          "module": "@polymorphic.ts",
+          "path": "polymorphic.ts"
+        }
+      }
+    ]
+  }
+}

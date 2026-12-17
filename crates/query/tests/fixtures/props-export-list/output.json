@@ -1,0 +1,45 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "ButtonProps",
+    "origin": {
+      "module": "@types.ts"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "label"
+      ]
+    }
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": {
+        "description": "The button label.",
+        "deprecated": null,
+        "default": null,
+        "examples": [],
+        "see": [],
+        "tags": []
+      },
+      "span": {
+        "start": {
+          "line": 3,
+          "column": 3
+        },
+        "end": {
+          "line": 3,
+          "column": 16
+        }
+      }
+    }
+  ],
+  "resolved": null
+}

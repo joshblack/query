@@ -12,6 +12,7 @@ mod project;
 mod props;
 mod render;
 mod resolution;
+mod resolved;
 mod syntax;
 
 pub use components::{Component, ComponentDependency, ProjectComponent, ProjectComponents};
@@ -27,6 +28,7 @@ pub use pagination::{ListPage, Pagination};
 pub use project::{
     ModuleSource, Package, Project, Workspace, WorkspaceDependency, WorkspaceModule,
 };
-pub use props::Prop;
+pub use props::{ComponentProps, Deprecated, JsDoc, JsDocTag, Prop, PropsType, TypeOrigin};
 pub use render::{RenderAttribute, RenderAttributeValue, RenderNode};
+pub use resolved::{PropOrigin, ResolvedProp, ResolvedProps};
 pub use syntax::{Position, Span};

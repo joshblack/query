@@ -512,7 +512,8 @@ fn component_props_accept_paths_and_ids() -> Result<()> {
     let root = fixture("props-wrapper");
     let project = Project::open(&root)?;
     let module = project.module_id_for_path("input.tsx")?;
-    let expected: Value = serde_json::from_slice(&std::fs::read(root.join("output.json"))?)?;
+    let mut expected: Value = serde_json::from_slice(&std::fs::read(root.join("output.json"))?)?;
+    expected["type"]["origin"]["module"] = module.to_string().into();
     let components = list(&root, &["component", "list"])?;
     let id = components[0]["id"]
         .as_str()

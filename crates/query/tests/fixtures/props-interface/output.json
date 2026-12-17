@@ -1,34 +1,56 @@
-[
-  {
-    "name": "count",
-    "type": "number",
-    "optional": false,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 2,
-        "column": 3
-      },
-      "end": {
-        "line": 2,
-        "column": 16
-      }
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "count",
+        "label"
+      ]
     }
   },
-  {
-    "name": "label",
-    "type": "string",
-    "optional": true,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 3,
-        "column": 3
-      },
-      "end": {
-        "line": 3,
-        "column": 17
+  "cast": null,
+  "props": [
+    {
+      "name": "count",
+      "type": "number",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 2,
+          "column": 3
+        },
+        "end": {
+          "line": 2,
+          "column": 16
+        }
+      }
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 3,
+          "column": 3
+        },
+        "end": {
+          "line": 3,
+          "column": 17
+        }
       }
     }
-  }
-]
+  ],
+  "resolved": null
+}

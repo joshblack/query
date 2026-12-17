@@ -1,9 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use napi::{Env, Task, bindgen_prelude::AsyncTask};
 use napi_derive::napi;
-use query::{
-    ComponentId, EntrypointId, ListPage, ModuleId, PackageDependent, Pagination, Project, Prop,
-};
+use query::{ComponentId, EntrypointId, ListPage, ModuleId, PackageDependent, Pagination, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -149,16 +147,109 @@ impl Page {
         self.response(ListPage { rows, total_rows })
     }
 
-    fn props(&self, props: &[Prop]) -> Result<Value> {
+    fn props(&self, props: &query::ComponentProps) -> Result<Value> {
         let mut rows = Vec::new();
-        for prop in props {
+        for prop in &props.props {
             let row = located(prop, None, Some(&prop.path))?;
-            if self.filter.matches(&row) {
+            if self
+                .filter
+                .matches(&prop_columns(row.clone(), prop.jsdoc.as_ref()))
+            {
                 rows.push(row);
             }
         }
-        Ok(Value::Array(rows))
+        let resolved = match &props.resolved {
+            Some(resolved) => {
+                let mut rows = Vec::new();
+                for prop in &resolved.props {
+                    if self.filter.matches(&resolved_columns(prop)?) {
+                        rows.push(prop);
+                    }
+                }
+                serde_json::json!({
+                    "tsconfig": resolved.tsconfig,
+                    "props": rows,
+                })
+            }
+            None => Value::Null,
+        };
+        Ok(serde_json::json!({
+            "type": props.props_type,
+            "cast": props.cast,
+            "props": rows,
+            "resolved": resolved,
+        }))
     }
+}
+
+/// Matches the columns the website shows for a declared prop, so filters see the
+/// JSDoc fields by their displayed names instead of one nested `jsdoc` value.
+fn prop_columns(mut row: Value, doc: Option<&query::JsDoc>) -> Value {
+    let Some(fields) = row.as_object_mut() else {
+        return row;
+    };
+    fields.remove("jsdoc");
+    let Some(doc) = doc else {
+        return row;
+    };
+    let tags = doc
+        .tags
+        .iter()
+        .filter(|tag| {
+            !matches!(
+                tag.tag.as_str(),
+                "deprecated" | "default" | "defaultValue" | "example" | "see"
+            )
+        })
+        .map(|tag| format!("@{}", tag.tag))
+        .collect::<Vec<_>>();
+    let columns = [
+        ("docDefault", doc.default.clone()),
+        ("description", doc.description.clone()),
+        (
+            "deprecated",
+            doc.deprecated.as_ref().map(|deprecated| {
+                deprecated
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "Deprecated".into())
+            }),
+        ),
+        ("examples", join(&doc.examples, "\n\n")),
+        ("see", join(&doc.see, "\n")),
+        ("tags", join(&tags, " ")),
+    ];
+    for (key, value) in columns {
+        if let Some(value) = value {
+            fields.insert(key.into(), value.into());
+        }
+    }
+    row
+}
+
+fn join(values: &[String], separator: &str) -> Option<String> {
+    (!values.is_empty()).then(|| values.join(separator))
+}
+
+/// Matches the columns the website shows for a checker-backed prop.
+fn resolved_columns(prop: &query::ResolvedProp) -> Result<Value> {
+    let mut row = serde_json::to_value(prop)?;
+    if let Some(fields) = row.as_object_mut() {
+        fields.remove("origin");
+        match &prop.origin {
+            Some(query::PropOrigin::Module { module, path }) => {
+                fields.insert("moduleId".into(), serde_json::to_value(module)?);
+                fields.insert("modulePath".into(), path.clone().into());
+            }
+            Some(query::PropOrigin::Package { package }) => {
+                fields.insert("package".into(), package.clone().into());
+            }
+            None => {
+                fields.insert("package".into(), "TypeScript".into());
+            }
+        }
+    }
+    Ok(row)
 }
 
 fn located(

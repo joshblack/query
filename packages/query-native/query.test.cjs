@@ -79,7 +79,9 @@ test("links a component list to props by opaque ID", async () => {
   assert.match(components.rows[0].id, /^c_/);
   const { data: projectComponents } = await queryProject(root, { query: "components" });
   assert.equal(nodeParents(components.rows[0].id).moduleId, projectComponents.rows[0].moduleId);
-  const { data: props } = await queryProject(root, {
+  const {
+    data: { props },
+  } = await queryProject(root, {
     query: "component-props",
     target: components.rows[0].id,
   });
@@ -164,7 +166,9 @@ test("lists sorted imports across page boundaries", async () => {
 });
 
 test("reports the file that declares an imported prop", async () => {
-  const { data: props } = await queryProject(fixture("props-composed"), {
+  const {
+    data: { props },
+  } = await queryProject(fixture("props-composed"), {
     query: "component-props",
     target: "input.tsx#T",
   });
@@ -203,8 +207,9 @@ test("filters props by column or by free text", async () => {
     target: "input.tsx#T",
     filter: "type:boolean disabled",
   });
+  assert.equal(data.type.kind, "reference");
   assert.deepEqual(
-    data.map((row) => {
+    data.props.map((row) => {
       return row.name;
     }),
     ["disabled"],
@@ -217,4 +222,48 @@ test("filters props by column or by free text", async () => {
     }),
     /Close the quote/,
   );
+});
+
+test("filters resolved props with the same filter", async () => {
+  const { data } = await queryProject(fixture("props-resolved"), {
+    query: "component-props",
+    target: "input.tsx#T",
+    filter: "name:label",
+  });
+  assert.deepEqual(data.props, []);
+  assert.equal(data.resolved.tsconfig, "tsconfig.json");
+  assert.deepEqual(
+    data.resolved.props.map((prop) => {
+      return prop.name;
+    }),
+    ["label"],
+  );
+});
+
+test("filters props by their displayed JSDoc columns", async () => {
+  const root = fixture("props-jsdoc");
+  const cases = [
+    ["description:visual", ["variant"]],
+    ["deprecated:variant", ["danger"]],
+    ["deprecated:deprecated", ["inactive"]],
+    ["docdefault:medium", ["size"]],
+    ["examples:save", ["onPress"]],
+    ["see:primer.style", ["onPress"]],
+    ["tags:@alpha", ["onPress"]],
+  ];
+  for (const [filter, names] of cases) {
+    const { data } = await queryProject(root, {
+      query: "component-props",
+      target: "input.tsx#T",
+      filter,
+    });
+    assert.deepEqual(
+      data.props.map((row) => {
+        return row.name;
+      }),
+      names,
+      filter,
+    );
+    assert.ok(data.props[0].jsdoc, filter);
+  }
 });

@@ -339,7 +339,7 @@ impl Project {
     }
 }
 
-fn package_name(source: &str) -> &str {
+pub(crate) fn package_name(source: &str) -> &str {
     let index = if source.starts_with('@') {
         source.match_indices('/').nth(1).map(|(index, _)| index)
     } else {

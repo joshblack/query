@@ -1,0 +1,63 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "label"
+      ]
+    }
+  },
+  "cast": {
+    "kind": "reference",
+    "name": "React.FC",
+    "origin": {
+      "package": "react",
+      "export": "FC"
+    },
+    "arguments": [
+      {
+        "kind": "reference",
+        "name": "Props",
+        "origin": {
+          "module": "@input.tsx"
+        },
+        "arguments": [],
+        "target": {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "label"
+          ]
+        }
+      }
+    ],
+    "target": null
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 4,
+          "column": 3
+        },
+        "end": {
+          "line": 4,
+          "column": 16
+        }
+      }
+    }
+  ],
+  "resolved": null
+}
