@@ -10,6 +10,7 @@ use crate::{
     ModuleId, Project, Span,
     insights::package_name,
     resolution::Resolver,
+    resolved::ResolvedProps,
     syntax::{import_binding, parse, span_at},
 };
 
@@ -22,6 +23,12 @@ pub struct ComponentProps {
     /// The outermost `as` cast applied to the component, if any.
     pub cast: Option<PropsType>,
     pub props: Vec<Prop>,
+    /// Props computed by the TypeScript checker, or `null` when the module has no
+    /// `tsconfig.json` or no props type.
+    pub resolved: Option<ResolvedProps>,
+    /// Byte range of the props type node in the component's module.
+    #[serde(skip)]
+    pub(crate) type_span: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -154,12 +161,13 @@ pub(crate) fn collect_props(
         }
         None => None,
     };
-    let props_type = match cast_props.or_else(|| {
+    let type_node = cast_props.or_else(|| {
         parameter
             .and_then(|param| param.type_annotation.as_ref())
             .map(|annotation| &annotation.type_annotation)
             .or(signature.wrapper_type)
-    }) {
+    });
+    let props_type = match type_node {
         Some(ty) => Some(props.build(&module, ty)?),
         None => None,
     };
@@ -198,6 +206,8 @@ pub(crate) fn collect_props(
         props_type,
         cast,
         props: props.rows,
+        resolved: None,
+        type_span: type_node.map(|ty| (ty.span().start, ty.span().end)),
     })
 }
 
@@ -409,8 +419,13 @@ impl Props<'_> {
                 _ => {}
             }
         }
-        Ok(Declared::Missing {
-            path: module.path.to_owned(),
+        // Names that are neither declared nor imported locally are globals.
+        Ok(if exported_only {
+            Declared::Missing {
+                path: module.path.to_owned(),
+            }
+        } else {
+            Declared::Unresolved
         })
     }
 

@@ -159,6 +159,7 @@ impl Page {
             "type": props.props_type,
             "cast": props.cast,
             "props": rows,
+            "resolved": props.resolved,
         }))
     }
 }

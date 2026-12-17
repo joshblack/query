@@ -58,10 +58,32 @@ interface JsDoc {
   tags: Array<{ tag: string; text: string | null }>;
 }
 
+interface ResolvedProp {
+  name: string;
+  type: string;
+  optional: boolean;
+  origin: { module: string; path: string } | { package: string } | null;
+}
+
 interface ComponentProps {
   type: PropsType | null;
   cast: PropsType | null;
   props: Array<Row>;
+  resolved: { tsconfig: string; props: Array<ResolvedProp> } | null;
+}
+
+function resolvedRow({ origin, ...prop }: ResolvedProp): Row {
+  if (origin && "module" in origin) {
+    return {
+      ...prop,
+      moduleId: origin.module,
+      modulePath: origin.path,
+    };
+  }
+  return {
+    ...prop,
+    package: origin?.package ?? "TypeScript",
+  };
 }
 
 function isPage(data: unknown): data is Page {
@@ -440,6 +462,34 @@ function PropsSummary({ base, data }: { base: string; data: ComponentProps }) {
   );
 }
 
+function ResolvedProps({
+  project,
+  request,
+  resolved,
+}: {
+  project: Project;
+  request: QueryRequest;
+  resolved: NonNullable<ComponentProps["resolved"]>;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <h3 id="results-resolved-props" className="m-0 text-title-small">
+        Resolved props
+      </h3>
+      <p className="m-0 text-muted">
+        {resolved.props.length} props from the TypeScript checker using{" "}
+        <code>{resolved.tsconfig}</code>
+      </p>
+      <Table
+        project={project}
+        request={request}
+        rows={resolved.props.map(resolvedRow)}
+        labelledBy="results-resolved-props"
+      />
+    </div>
+  );
+}
+
 const impactEvidence: Readonly<Record<string, string>> = {
   "direct-render": "Direct JSX render",
   "explicit-prop": "Passes prop",
@@ -545,6 +595,13 @@ export async function Results({
             rows={(data as ComponentProps).props.map(propRow)}
             labelledBy={headingId}
           />
+          {(data as ComponentProps).resolved ? (
+            <ResolvedProps
+              project={project}
+              request={request}
+              resolved={(data as ComponentProps).resolved!}
+            />
+          ) : null}
         </>
       ) : request.query === "component-render" ? (
         (data as Array<RenderNode>).length ? (

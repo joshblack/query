@@ -16,6 +16,7 @@ use crate::{
     props::{ComponentProps, Signature, collect_props},
     render::{RenderNode, append_trees, visit_jsx},
     resolution::Resolver,
+    resolved::resolve_props,
     syntax::{InvalidModule, import_binding, is_type, parse, span_at},
 };
 
@@ -296,6 +297,12 @@ impl Project {
                     cast,
                 },
             )
+        })
+        .map(|mut props| {
+            props.resolved = props
+                .type_span
+                .and_then(|(start, end)| resolve_props(self, &path, start, end));
+            props
         })
     }
 
