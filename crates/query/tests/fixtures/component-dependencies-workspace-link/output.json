@@ -1,0 +1,8 @@
+[
+  {
+    "id": "@packages/a/index.tsx#T2",
+    "binding": "T2",
+    "moduleId": "@packages/a/index.tsx",
+    "degree": 1
+  }
+]

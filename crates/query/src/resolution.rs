@@ -70,6 +70,11 @@ impl<'a> Resolver<'a> {
                 .join("package.json")
                 .is_file()
             {
+                // A link to a workspace resolves to the workspace's own files.
+                if let Some((workspace, manifest)) = self.project.installed_workspace(&package)? {
+                    return Ok(package_target(manifest, &subpath)
+                        .and_then(|target| normalize(workspace, &target)));
+                }
                 let manifest = self.project.read_manifest(&package)?;
                 return Ok(package_target(&manifest, &subpath)
                     .and_then(|target| normalize(&package, &target)));

@@ -177,7 +177,8 @@ Workspace-scoped specs use `args.workspace` with an ID from `list_workspaces`.
   named re-exports and their spans. Named re-exports resolve through
   `export *` barrels and through package specifiers. A package specifier
   resolves from `node_modules`, searching up from the importing module, and
-  then from a workspace with that package name. When a type and a value share
+  then from a workspace with that package name. An installed link to a
+  workspace resolves to the workspace's files, not the `node_modules` path. When a type and a value share
   a name, the row uses the value's kind and span. A namespace is a value when
   it declares runtime bindings, and a type otherwise.
 

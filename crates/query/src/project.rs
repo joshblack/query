@@ -624,6 +624,22 @@ impl Project {
         Ok(None)
     }
 
+    /// The discovered workspace that an installed package directory links to.
+    pub(crate) fn installed_workspace(&self, package: &str) -> Result<Option<(&str, &Manifest)>> {
+        let Ok(target) = self.root.join(package).canonicalize() else {
+            return Ok(None);
+        };
+        let Ok(relative) = target.strip_prefix(&self.root) else {
+            return Ok(None);
+        };
+        let relative = relative_id_path(relative)?;
+        let key = if relative.is_empty() { "." } else { &relative };
+        match self.workspaces.get_key_value(key) {
+            Some((path, _)) => Ok(Some((path, self.manifest(path)?))),
+            None => Ok(None),
+        }
+    }
+
     /// Reads the manifest in a project-relative directory outside discovery,
     /// such as an installed package.
     pub(crate) fn read_manifest(&self, directory: &str) -> Result<Manifest> {
