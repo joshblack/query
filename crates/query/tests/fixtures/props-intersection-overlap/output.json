@@ -1,0 +1,143 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "intersection",
+      "types": [
+        {
+          "kind": "reference",
+          "name": "Override",
+          "origin": {
+            "module": "@input.tsx"
+          },
+          "arguments": [],
+          "target": {
+            "kind": "object",
+            "extends": [
+              {
+                "kind": "reference",
+                "name": "Base",
+                "origin": {
+                  "module": "@input.tsx"
+                },
+                "arguments": [],
+                "target": {
+                  "kind": "object",
+                  "extends": [],
+                  "props": [
+                    "size",
+                    "tone"
+                  ]
+                }
+              }
+            ],
+            "props": [
+              "size",
+              "onChange"
+            ]
+          }
+        },
+        {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "size",
+            "tone",
+            "label"
+          ]
+        },
+        {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "label"
+          ]
+        }
+      ]
+    }
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "size",
+      "type": "(1 | 2) & (number | string)",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 8,
+          "column": 3
+        },
+        "end": {
+          "line": 8,
+          "column": 15
+        }
+      }
+    },
+    {
+      "name": "tone",
+      "type": "string",
+      "optional": true,
+      "default": null,
+      "jsdoc": {
+        "description": "The tone.",
+        "deprecated": null,
+        "default": null,
+        "examples": [],
+        "see": [],
+        "tags": []
+      },
+      "span": {
+        "start": {
+          "line": 4,
+          "column": 3
+        },
+        "end": {
+          "line": 4,
+          "column": 16
+        }
+      }
+    },
+    {
+      "name": "onChange",
+      "type": "((value: string) => void) & ((value: number) => void)",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 9,
+          "column": 3
+        },
+        "end": {
+          "line": 9,
+          "column": 32
+        }
+      }
+    },
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 16,
+          "column": 3
+        },
+        "end": {
+          "line": 16,
+          "column": 16
+        }
+      }
+    }
+  ],
+  "resolved": null
+}

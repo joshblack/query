@@ -42,6 +42,9 @@ pub struct Prop {
     pub span: Span,
     #[serde(skip)]
     pub path: String,
+    /// Distinct member types, parenthesized for use in an intersection.
+    #[serde(skip)]
+    operands: Vec<String>,
 }
 
 /// A props type as written in source.
@@ -198,6 +201,7 @@ pub(crate) fn collect_props(
                     jsdoc: None,
                     span: span_at(source, property.span),
                     path: path.to_owned(),
+                    operands: Vec::new(),
                 });
             }
         }
@@ -455,16 +459,27 @@ impl Props<'_> {
         module: &Module<'_, '_>,
         interface: &TSInterfaceDeclaration<'_>,
     ) -> Result<PropsType> {
+        let outer = std::mem::take(&mut self.rows);
         let mut extends = Vec::new();
         for base in &interface.extends {
             let declared = self.declared(module, &base.type_name)?;
             let ty = self.heritage(module, base, declared)?;
             extends.push(ty);
         }
-        Ok(PropsType::Object {
-            extends,
-            props: self.members(module, &interface.body.body),
-        })
+        let mut inherited = std::mem::take(&mut self.rows);
+        let props = self.members(module, &interface.body.body);
+        // Own members override inherited ones instead of intersecting with them.
+        for row in std::mem::replace(&mut self.rows, outer) {
+            if let Some(existing) = inherited.iter_mut().find(|prop| prop.name == row.name) {
+                *existing = row;
+            } else {
+                inherited.push(row);
+            }
+        }
+        for row in inherited {
+            self.add(row);
+        }
+        Ok(PropsType::Object { extends, props })
     }
 
     fn heritage(
@@ -560,17 +575,40 @@ impl Props<'_> {
             let Some(name) = name.as_str() else {
                 continue;
             };
-            names.push(name.to_string());
+            if !names.iter().any(|existing| existing == name) {
+                names.push(name.to_string());
+            }
             if self.recording > 0 {
                 continue;
             }
-            let type_text = match member {
-                TSSignature::TSPropertySignature(property) => property
-                    .type_annotation
-                    .as_ref()
-                    .map(|ty| source_text(module.source, &ty.type_annotation)),
-                TSSignature::TSMethodSignature(method) => Some(method_type(module.source, method)),
-                _ => None,
+            let (type_text, operand) = match member {
+                TSSignature::TSPropertySignature(property) => {
+                    match property.type_annotation.as_ref() {
+                        Some(annotation) => {
+                            let ty = &annotation.type_annotation;
+                            let text = source_text(module.source, ty);
+                            let operand = if matches!(
+                                ty,
+                                TSType::TSUnionType(_)
+                                    | TSType::TSFunctionType(_)
+                                    | TSType::TSConstructorType(_)
+                                    | TSType::TSConditionalType(_)
+                            ) {
+                                format!("({text})")
+                            } else {
+                                text.clone()
+                            };
+                            (Some(text), Some(operand))
+                        }
+                        None => (None, None),
+                    }
+                }
+                TSSignature::TSMethodSignature(method) => {
+                    let text = method_type(module.source, method);
+                    let operand = format!("({text})");
+                    (Some(text), Some(operand))
+                }
+                _ => (None, None),
             };
             let row = Prop {
                 name: name.to_string(),
@@ -580,14 +618,38 @@ impl Props<'_> {
                 jsdoc: jsdoc(module, span.start),
                 span: span_at(module.source, span),
                 path: module.path.to_owned(),
+                operands: operand.into_iter().collect(),
             };
-            if let Some(existing) = self.rows.iter_mut().find(|prop| prop.name == name) {
-                *existing = row;
-            } else {
-                self.rows.push(row);
-            }
+            self.add(row);
         }
         names
+    }
+
+    /// Adds a member with intersection semantics. A repeated member is
+    /// optional only if every declaration is optional, and its type is the
+    /// intersection of the distinct declared types.
+    fn add(&mut self, row: Prop) {
+        let Some(existing) = self.rows.iter_mut().find(|prop| prop.name == row.name) else {
+            self.rows.push(row);
+            return;
+        };
+        existing.optional = match (existing.optional, row.optional) {
+            (Some(left), Some(right)) => Some(left && right),
+            (left, right) => left.or(right),
+        };
+        for operand in row.operands {
+            if !existing.operands.contains(&operand) {
+                existing.operands.push(operand);
+            }
+        }
+        if existing.operands.len() > 1 {
+            existing.type_text = Some(existing.operands.join(" & "));
+        } else if existing.type_text.is_none() {
+            existing.type_text = row.type_text;
+        }
+        if existing.jsdoc.is_none() {
+            existing.jsdoc = row.jsdoc;
+        }
     }
 }
 
