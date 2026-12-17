@@ -6,4 +6,4 @@ node_modules/
 /website/*.tsbuildinfo
 /website/.env.local
 /packages/query/*.node
-/packages/query/npm/*/*.node
+/packages/query-*/*.node

@@ -1,21 +1,21 @@
 {
-  "name": "@joshblack/query-darwin-arm64",
+  "name": "@joshblack/query-win32-x64-msvc",
   "version": "0.1.0",
-  "description": "The darwin-arm64 binary for @joshblack/query",
+  "description": "The win32-x64-msvc binary for @joshblack/query",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/joshblack/query.git",
-    "directory": "packages/query/npm/darwin-arm64"
+    "directory": "packages/query-win32-x64-msvc"
   },
   "files": [
     "query.node"
   ],
   "os": [
-    "darwin"
+    "win32"
   ],
   "cpu": [
-    "arm64"
+    "x64"
   ],
   "main": "query.node",
   "publishConfig": {
