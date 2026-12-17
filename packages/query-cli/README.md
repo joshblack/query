@@ -20,16 +20,8 @@ npx @joshblack/query-cli --help
 ```
 
 The package runs a prebuilt executable. npm installs the executable for your
-platform from one of these optional dependencies:
-
-| Platform              | Package                                 |
-| :-------------------- | :-------------------------------------- |
-| macOS (Apple silicon) | `@joshblack/query-cli-darwin-arm64`     |
-| macOS (Intel)         | `@joshblack/query-cli-darwin-x64`       |
-| Linux arm64 (glibc)   | `@joshblack/query-cli-linux-arm64-gnu`  |
-| Linux x64 (glibc)     | `@joshblack/query-cli-linux-x64-gnu`    |
-| Windows arm64         | `@joshblack/query-cli-win32-arm64-msvc` |
-| Windows x64           | `@joshblack/query-cli-win32-x64-msvc`   |
+platform as an optional dependency. We publish executables for macOS (arm64
+and x64), Linux with glibc (arm64 and x64), and Windows (arm64 and x64).
 
 Other platforms, including Linux with musl, are not supported yet. If you
 install with `--omit=optional`, the executable is skipped and `query` exits
