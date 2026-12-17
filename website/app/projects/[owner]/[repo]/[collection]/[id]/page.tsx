@@ -7,7 +7,7 @@ import {
   viewLink,
   workspaceViews,
 } from "../../../../../edges";
-import { nodeParents, queryLocalProject } from "../../../../../explore/native";
+import { nodeParents, projectWorkspaceIds, queryLocalProject } from "../../../../../explore/native";
 import Loading from "../../../../../loading";
 import { NodeDetails, type Search } from "../../../../../node-details";
 import { moduleLink, nodePath, pageLink } from "../../../../../nodes";
@@ -52,7 +52,7 @@ async function EntityDetails({ params, searchParams }: EntityProps) {
     };
   });
   const parents = nodeParents(id);
-  if (parents.workspaceId) {
+  if (parents.workspaceId && (await projectWorkspaceIds(project.root)).has(parents.workspaceId)) {
     links.push({
       label: "Workspace",
       href: nodePath(project.base, "workspaces", parents.workspaceId),

@@ -12,7 +12,7 @@ import {
 } from "../edges";
 import { moduleLink, nodeLink, nodePath, splashZoneLink, type Search } from "../nodes";
 import { sourceFiles } from "./github-source";
-import { nodeParents } from "./native";
+import { nodeParents, projectWorkspaceIds } from "./native";
 import { definitionFor } from "./queries";
 import type { Project } from "../project-config";
 import { ResultPagination, ResultTable } from "./result-table";
@@ -90,6 +90,7 @@ function rowEdges(
   base: string,
   request: QueryRequest,
   row: Row,
+  workspaceIds: ReadonlySet<string>,
   href?: string,
 ): Record<string, string> {
   if (request.query === "component-reuse") {
@@ -125,7 +126,7 @@ function rowEdges(
     ) {
       edges.Module = moduleLink(base, module);
     }
-    if (parents.workspaceId) {
+    if (parents.workspaceId && workspaceIds.has(parents.workspaceId)) {
       edges.Workspace = nodePath(base, "workspaces", parents.workspaceId);
     }
     return edges;
@@ -191,7 +192,14 @@ async function Table({
       return typeof spanPath === "string" ? [spanPath] : [];
     }),
   );
-  const sources = await sourceFiles(project.root, Array.from(paths));
+  const [sources, workspaceIds] = await Promise.all([
+    sourceFiles(project.root, Array.from(paths)),
+    rows.some(({ id }) => {
+      return typeof id === "string" && /^(m|c|e)_/.test(id);
+    })
+      ? projectWorkspaceIds(project.root)
+      : new Set<string>(),
+  ]);
   const tableRows = rows.map((row, index) => {
     const { id, moduleId, modulePath, source, spanPath, path, span, ...fields } = row;
     const node = nodeLink(project.base, request, row);
@@ -242,7 +250,7 @@ async function Table({
       id: typeof id === "string" ? id : index,
       cells,
       links,
-      edges: rowEdges(project.base, request, row, node?.href),
+      edges: rowEdges(project.base, request, row, workspaceIds, node?.href),
     };
   });
   const headings = analysisColumns
