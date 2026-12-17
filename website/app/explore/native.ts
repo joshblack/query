@@ -163,6 +163,16 @@ export async function listProjectComponents(project: Project, options?: Native.P
   return (await binding(project.root)).listProjectComponents(project.root, options);
 }
 
+export async function listStyleImpact(
+  project: Project,
+  stylesheet: string,
+  selector: string,
+  options?: Native.StyleImpactOptions,
+) {
+  const query = await binding(project.root);
+  return query.listStyleImpact(project.root, stylesheet, selector, options);
+}
+
 export async function queryLocalProject(
   project: Project,
   request: QueryRequest,

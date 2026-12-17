@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow = "1.0.104"
 base64 = "0.23.1"
+cssparser = "0.35"
 globset = "0.4.21"
 ignore = "0.4.34"
 jsonc-parser = { version = "0.34.2", features = ["serde"] }

@@ -1,7 +1,8 @@
 # @joshblack/query
 
 Query JavaScript and TypeScript projects from Node.js: workspaces, modules,
-imports and exports, components and props, and how packages are used.
+imports and exports, components and props, CSS Modules, and how packages are
+used.
 
 ## Getting started
 
@@ -72,6 +73,26 @@ To learn more, check out the [docs](./docs/AGENTS.md):
   [modules](./docs/references/modules.md),
   [components](./docs/references/components.md), and
   [packages](./docs/references/packages.md)
+- [CSS Modules](./docs/references/styles.md), including supported class uses
+  and how to read possible overrides
+
+### Trace a CSS Modules selector
+
+Before changing a CSS rule, find which components use its class and which
+components render them. Pass the stylesheet path relative to your project root
+and the selector as written in the stylesheet.
+
+```ts
+import { listStyleImpact } from "@joshblack/query";
+
+const impact = await listStyleImpact("/path/to/project", "src/Button.module.css", ".root:hover", {
+  property: "background-color",
+});
+```
+
+`impact.rows` points to JSX uses and downstream components. A possible override
+links both declarations when different classes can set the same property on the
+same element. It does not tell you which declaration wins in the browser.
 
 ### Agent instructions
 

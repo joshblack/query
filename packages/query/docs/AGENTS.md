@@ -19,6 +19,7 @@ not a prerequisite for every operation.
 | List workspaces, their modules, manifests, or public entrypoints   | [Workspaces](references/workspaces.md)                                                  |
 | Read a module's source, imports, exports, or dependency graph      | [Modules](references/modules.md)                                                        |
 | List components, read props or render trees, or measure reuse      | [Components](references/components.md)                                                  |
+| Trace CSS Modules class use or find possible overrides              | [CSS Modules](references/styles.md)                                                      |
 | Find which packages a project uses and where it uses them          | [Packages](references/packages.md)                                                      |
 | Interpret an error or a `diagnostics` entry                        | [Queries](references/queries.md#errors-and-diagnostics)                                 |
 

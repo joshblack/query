@@ -494,6 +494,154 @@ impl From<query::ComponentImpact> for ComponentImpact {
     }
 }
 
+#[derive(Default)]
+#[napi(object, object_to_js = false)]
+pub struct StyleImpactOptions {
+    /// Limit matching to a CSS property as declared.
+    pub property: Option<String>,
+    pub page: Option<f64>,
+    pub page_size: Option<f64>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct StyleImpactPage {
+    pub rows: Vec<StyleImpact>,
+    pub rules: Vec<CssRule>,
+    pub total_rows: u32,
+    pub page: u32,
+    pub page_size: u32,
+    pub diagnostics: Vec<String>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct StyleImpact {
+    pub id: String,
+    pub module_id: String,
+    pub path: String,
+    pub binding: String,
+    /// Render hops from a component that uses a class in the selector.
+    pub degree: u32,
+    pub uses: Vec<CssClassUse>,
+    pub overrides: Vec<StyleOverride>,
+    pub via: Option<StyleLocation>,
+}
+
+impl From<query::StyleImpact> for StyleImpact {
+    fn from(row: query::StyleImpact) -> Self {
+        Self {
+            id: row.id.to_string(),
+            module_id: row.module_id.to_string(),
+            path: row.path,
+            binding: row.binding,
+            degree: int(row.degree),
+            uses: row.uses.into_iter().map(CssClassUse::from).collect(),
+            overrides: row.overrides.into_iter().map(StyleOverride::from).collect(),
+            via: row.via.map(StyleLocation::from),
+        }
+    }
+}
+
+#[napi(string_enum = "kebab-case")]
+pub enum CssClassUseKind {
+    Element,
+    ComponentProp,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct CssClassUse {
+    pub kind: CssClassUseKind,
+    pub classes: Vec<String>,
+    pub span: Span,
+}
+
+impl From<query::CssClassUse> for CssClassUse {
+    fn from(site: query::CssClassUse) -> Self {
+        let kind = match site.kind {
+            query::CssClassUseKind::Element => CssClassUseKind::Element,
+            query::CssClassUseKind::ComponentProp => CssClassUseKind::ComponentProp,
+        };
+        Self {
+            kind,
+            classes: site.classes,
+            span: site.span.into(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct StyleLocation {
+    pub path: String,
+    pub span: Span,
+}
+
+impl From<query::StyleLocation> for StyleLocation {
+    fn from(location: query::StyleLocation) -> Self {
+        Self {
+            path: location.path,
+            span: location.span.into(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct CssRule {
+    pub path: String,
+    pub selector: String,
+    pub conditions: Vec<String>,
+    pub span: Span,
+}
+
+impl From<query::CssRule> for CssRule {
+    fn from(rule: query::CssRule) -> Self {
+        Self {
+            path: rule.path,
+            selector: rule.selector,
+            conditions: rule.conditions,
+            span: rule.span.into(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct CssDeclaration {
+    pub property: String,
+    pub value: String,
+    pub span: Span,
+}
+
+impl From<query::CssDeclaration> for CssDeclaration {
+    fn from(declaration: query::CssDeclaration) -> Self {
+        Self {
+            property: declaration.property,
+            value: declaration.value,
+            span: declaration.span.into(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct StyleOverride {
+    pub rule: CssRule,
+    pub declaration: CssDeclaration,
+    pub competing_rule: CssRule,
+    pub competing_declaration: CssDeclaration,
+    pub element: StyleLocation,
+    pub forwarded_at: Option<StyleLocation>,
+}
+
+impl From<query::StyleOverride> for StyleOverride {
+    fn from(candidate: query::StyleOverride) -> Self {
+        Self {
+            rule: candidate.rule.into(),
+            declaration: candidate.declaration.into(),
+            competing_rule: candidate.competing_rule.into(),
+            competing_declaration: candidate.competing_declaration.into(),
+            element: candidate.element.into(),
+            forwarded_at: candidate.forwarded_at.map(StyleLocation::from),
+        }
+    }
+}
+
 /// A workspace, module, or component that depends on a package.
 #[napi(
     discriminant = "kind",

@@ -50,6 +50,178 @@ fn json_page<T: Serialize>(page: ListPage<T>) -> Result<(Value, usize)> {
 }
 
 #[test]
+fn style_impact_reports_forwarded_overrides_but_not_wrapper_classes() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let response = query(
+        &root,
+        &[
+            "style",
+            "impact",
+            "Button.module.css",
+            ".root:hover",
+            "--property",
+            "background-color",
+        ],
+    )?;
+    assert_eq!(response["rules"][0]["span"]["start"]["line"], 6);
+    let rows = response["rows"]
+        .as_array()
+        .context("missing style impact rows")?;
+    let components: Vec<_> = rows
+        .iter()
+        .map(|row| (row["binding"].as_str(), row["degree"].as_u64()))
+        .collect();
+    assert_eq!(
+        components,
+        [
+            (Some("Button"), Some(0)),
+            (Some("PlainToolbar"), Some(1)),
+            (Some("Toolbar"), Some(1)),
+            (Some("Screen"), Some(2)),
+        ]
+    );
+    assert_eq!(rows[0]["uses"][0]["kind"], "element");
+    assert_eq!(rows[0]["uses"][0]["classes"], json!(["root"]));
+    assert_eq!(rows[1]["overrides"], serde_json::json!([]));
+    let candidates = rows[2]["overrides"]
+        .as_array()
+        .context("missing override candidates")?;
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["element"]["path"], "Button.tsx");
+    assert_eq!(candidates[0]["forwardedAt"]["path"], "Toolbar.tsx");
+    assert_eq!(candidates[0]["forwardedAt"]["span"]["start"]["line"], 5);
+    assert_eq!(candidates[0]["competingDeclaration"]["value"], "navy");
+    assert_eq!(candidates[1]["competingDeclaration"]["value"], "blue");
+    assert_eq!(
+        candidates[1]["competingRule"]["conditions"],
+        serde_json::json!(["@media (min-width: 48rem)"])
+    );
+    assert_eq!(rows[3]["via"]["path"], "Screen.tsx");
+    Ok(())
+}
+
+#[test]
+fn style_impact_distinguishes_passing_a_class_from_applying_it() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let response = query(
+        &root,
+        &["style", "impact", "Toolbar.module.css", ".override:hover"],
+    )?;
+    let rows = response["rows"]
+        .as_array()
+        .context("missing style impact rows")?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["binding"], "PlainToolbar");
+    assert_eq!(rows[0]["uses"][0]["kind"], "element");
+    assert_eq!(rows[0]["overrides"], serde_json::json!([]));
+    assert_eq!(rows[1]["binding"], "Toolbar");
+    assert_eq!(rows[1]["uses"][0]["kind"], "component-prop");
+    assert_eq!(
+        rows[1]["overrides"][0]["competingRule"]["path"],
+        "Button.module.css"
+    );
+    assert_eq!(rows[2]["binding"], "Screen");
+    Ok(())
+}
+
+#[test]
+fn style_impact_ignores_reassigned_classes_and_equivalent_declaration_values() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let rows = list(
+        &root,
+        &["style", "impact", "Review.module.css", ".reviewRoot"],
+    )?;
+    let rows = rows.as_array().context("missing style impact rows")?;
+    let toolbar = rows
+        .iter()
+        .find(|row| row["binding"] == "ReviewToolbar")
+        .context("missing toolbar")?;
+    assert_eq!(toolbar["overrides"], json!([]));
+    let same_element = rows
+        .iter()
+        .find(|row| row["binding"] == "SameElementColors")
+        .context("missing direct use")?;
+    let candidates = same_element["overrides"]
+        .as_array()
+        .context("missing override candidates")?;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(
+        candidates[0]["competingDeclaration"]["value"],
+        "blue !important /* keep original spelling */"
+    );
+    Ok(())
+}
+
+#[test]
+fn style_impact_skips_jsx_discarded_by_sequences_and_dom_handlers() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    assert_eq!(
+        list(
+            &root,
+            &["style", "impact", "Review.module.css", ".discarded"]
+        )?,
+        json!([])
+    );
+    let rows = list(&root, &["style", "impact", "Review.module.css", ".kept"])?;
+    let rows = rows.as_array().context("missing style impact rows")?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["binding"], "DiscardedEventHandler");
+    assert_eq!(rows[1]["binding"], "DiscardedSequence");
+    Ok(())
+}
+
+#[test]
+fn style_impact_keeps_class_uses_before_spreads_that_cannot_overwrite_them() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let rows = list(
+        &root,
+        &["style", "impact", "Review.module.css", ".spreadClass"],
+    )?;
+    let rows = rows.as_array().context("missing style impact rows")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["binding"], "SafeSpread");
+    Ok(())
+}
+
+#[test]
+fn style_impact_resolves_explicit_local_scope_and_custom_property_blocks() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let rows = list(
+        &root,
+        &[
+            "style",
+            "impact",
+            "Review.module.css",
+            ":global .external :local .scoped",
+        ],
+    )?;
+    assert_eq!(rows[0]["binding"], "ScopedClass");
+    assert_eq!(rows[0]["uses"][0]["classes"], json!(["scoped"]));
+
+    let rows = list(
+        &root,
+        &[
+            "style",
+            "impact",
+            "Review.module.css",
+            ":local(.scoped)",
+            "--property=--theme",
+        ],
+    )?;
+    assert_eq!(rows[0]["binding"], "ScopedClass");
+    let candidates = rows[0]["overrides"]
+        .as_array()
+        .context("missing override candidates")?;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["declaration"]["value"], "{ color: red }");
+    assert_eq!(
+        candidates[0]["competingDeclaration"]["value"],
+        "{ color: blue }"
+    );
+    Ok(())
+}
+
+#[test]
 fn list_commands_share_pagination() -> Result<()> {
     type Query = fn(&Project, Pagination) -> Result<(Value, usize)>;
     let cases: &[(&str, &[&str], Query)] = &[

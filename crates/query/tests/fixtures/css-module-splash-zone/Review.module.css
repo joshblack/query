@@ -1,0 +1,11 @@
+.reviewRoot { color: red; }
+.sameColor { color: red /* note */; }
+.importantColor { color: red !important; }
+.differentColor { color: blue !important /* keep original spelling */; }
+.discarded { color: red; }
+.kept { color: blue; }
+.spreadClass { color: red; }
+
+:global .external :local .scoped { color: red; }
+:local(.scoped) { --theme: { color: red }; }
+.otherTheme { --theme: { color: blue }; }

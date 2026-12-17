@@ -214,6 +214,7 @@ task!(RenderNodesTask, Vec<RenderNode>);
 task!(ComponentDependencyPageTask, ComponentDependencyPage);
 task!(ComponentReusePageTask, ComponentReusePage);
 task!(ComponentImpactPageTask, ComponentImpactPage);
+task!(StyleImpactPageTask, StyleImpactPage);
 task!(PackageDependentPageTask, PackageDependentPage);
 task!(UsedPackageEntrypointPageTask, UsedPackageEntrypointPage);
 task!(UsedPackageExportPageTask, UsedPackageExportPage);
@@ -601,6 +602,39 @@ pub fn list_component_impact(
             result.diagnostics,
             ComponentImpact::from,
         ))
+    })
+}
+
+/// Trace a CSS Modules selector to JSX and find possible declaration overrides.
+#[napi]
+pub fn list_style_impact(
+    root: String,
+    stylesheet: String,
+    selector: String,
+    options: Option<StyleImpactOptions>,
+) -> AsyncTask<StyleImpactPageTask> {
+    let options = options.unwrap_or_default();
+    StyleImpactPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_style_impact(
+            &stylesheet,
+            &selector,
+            options.property.as_deref(),
+            paging.pagination(),
+        )?;
+        Ok(StyleImpactPage {
+            total_rows: int(result.page.total_rows),
+            page: int(paging.number),
+            page_size: int(paging.size.unwrap_or(result.page.total_rows)),
+            rows: result
+                .page
+                .rows
+                .into_iter()
+                .map(StyleImpact::from)
+                .collect(),
+            rules: result.rules.into_iter().map(CssRule::from).collect(),
+            diagnostics: result.diagnostics,
+        })
     })
 }
 

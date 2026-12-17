@@ -136,6 +136,27 @@ export interface ComponentReusePage {
   diagnostics: Array<string>;
 }
 
+export interface CssClassUse {
+  kind: CssClassUseKind;
+  classes: Array<string>;
+  span: Span;
+}
+
+export type CssClassUseKind = "element" | "component-prop";
+
+export interface CssDeclaration {
+  property: string;
+  value: string;
+  span: Span;
+}
+
+export interface CssRule {
+  path: string;
+  selector: string;
+  conditions: Array<string>;
+  span: Span;
+}
+
 export type DependencyKind =
   | "dependencies"
   | "devDependencies"
@@ -350,6 +371,14 @@ export declare function listProjectComponents(
   root: string,
   options?: PageOptions | undefined | null,
 ): Promise<ProjectComponentPage>;
+
+/** Trace a CSS Modules selector to JSX and find possible declaration overrides. */
+export declare function listStyleImpact(
+  root: string,
+  stylesheet: string,
+  selector: string,
+  options?: StyleImpactOptions | undefined | null,
+): Promise<StyleImpactPage>;
 
 /** Lists the entrypoints of a package version that the project imports. */
 export declare function listUsedPackageEntrypoints(
@@ -646,6 +675,48 @@ export interface Span {
 export interface SpreadAttribute {
   /** The source of the spread expression. */
   spread: string;
+}
+
+export interface StyleImpact {
+  id: string;
+  moduleId: string;
+  path: string;
+  binding: string;
+  /** Render hops from a component that uses a class in the selector. */
+  degree: number;
+  uses: Array<CssClassUse>;
+  overrides: Array<StyleOverride>;
+  via?: StyleLocation;
+}
+
+export interface StyleImpactOptions {
+  /** Limit matching to a CSS property as declared. */
+  property?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface StyleImpactPage {
+  rows: Array<StyleImpact>;
+  rules: Array<CssRule>;
+  totalRows: number;
+  page: number;
+  pageSize: number;
+  diagnostics: Array<string>;
+}
+
+export interface StyleLocation {
+  path: string;
+  span: Span;
+}
+
+export interface StyleOverride {
+  rule: CssRule;
+  declaration: CssDeclaration;
+  competingRule: CssRule;
+  competingDeclaration: CssDeclaration;
+  element: StyleLocation;
+  forwardedAt?: StyleLocation;
 }
 
 export interface UsedPackageEntrypoint {

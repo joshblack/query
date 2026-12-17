@@ -13,6 +13,8 @@ use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span, WorkspaceId,
     dependencies::breadth_first,
     exports::ExportReader,
+    packages::parent,
+    project::normalize,
     props::{ComponentProps, Signature, collect_props},
     render::{RenderNode, append_trees, visit_jsx},
     resolution::Resolver,
@@ -354,10 +356,15 @@ impl Project {
         })
     }
 
-    pub(crate) fn jsx_usage_at_path(&self, path: &str) -> Result<ModuleJsxUsage> {
+    pub(crate) fn jsx_usage_at_path(
+        &self,
+        path: &str,
+        include_styles: bool,
+    ) -> Result<ModuleJsxUsage> {
         self.with_components(path, |components, program, source| {
             let imports = components.imports(program);
             let mut definitions = BTreeMap::new();
+            let mut styles = BTreeMap::new();
             for (&key, definition) in &components.definitions {
                 if components.is_component(key) {
                     let mut visitor = JsxUses {
@@ -384,6 +391,26 @@ impl Project {
                         _ => {}
                     }
                     definitions.insert(definition.binding.to_owned(), visitor.sites);
+                    if include_styles {
+                        let class_name =
+                            components
+                                .implementation(key, |_, _| {})
+                                .and_then(|implementation| {
+                                    implementation.class_name_binding(components)
+                                });
+                        let mut visitor = StyleUses {
+                            components,
+                            imports: &imports,
+                            directory: parent(path),
+                            source,
+                            class_name,
+                            sites: Vec::new(),
+                        };
+                        components.returns(key, |expression| visitor.visit_expression(expression));
+                        if !visitor.sites.is_empty() {
+                            styles.insert(definition.binding.to_owned(), visitor.sites);
+                        }
+                    }
                 }
             }
             let default_binding = components
@@ -394,6 +421,7 @@ impl Project {
             Ok(ModuleJsxUsage {
                 definitions,
                 default_binding,
+                styles,
             })
         })
     }
@@ -923,6 +951,305 @@ impl ComponentReference {
 pub(crate) struct ModuleJsxUsage {
     pub definitions: BTreeMap<String, Vec<JsxUse>>,
     pub default_binding: Option<String>,
+    pub styles: BTreeMap<String, Vec<StyleUse>>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct CssClass {
+    pub path: String,
+    pub name: String,
+}
+
+pub(crate) struct StyleUse {
+    pub classes: BTreeSet<CssClass>,
+    pub forwards_class_name: bool,
+    pub intrinsic: bool,
+    pub span: Span,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ClassNameBinding {
+    Prop(SymbolId),
+    Props(SymbolId),
+}
+
+impl<'a> Implementation<'a> {
+    fn class_name_binding(&self, components: &Components<'a>) -> Option<ClassNameBinding> {
+        let parameters = match self {
+            Self::Function(function) => &function.params,
+            Self::Arrow(function) => &function.params,
+            Self::Lazy => return None,
+        };
+        let binding = class_name_binding(parameters.items.first()?)?;
+        let symbol = match binding {
+            ClassNameBinding::Prop(symbol) | ClassNameBinding::Props(symbol) => symbol,
+        };
+        if components.scoping.symbol_is_mutated(symbol) {
+            return None;
+        }
+        if matches!(binding, ClassNameBinding::Props(_)) {
+            let mut writes = ClassNameWrites {
+                components,
+                symbol,
+                found: false,
+            };
+            match self {
+                Self::Function(function) => {
+                    if let Some(body) = &function.body {
+                        writes.visit_function_body(body);
+                    }
+                }
+                Self::Arrow(function) => writes.visit_arrow_function_expression(function),
+                Self::Lazy => return None,
+            }
+            if writes.found {
+                return None;
+            }
+        }
+        Some(binding)
+    }
+}
+
+struct ClassNameWrites<'a, 'b> {
+    components: &'b Components<'a>,
+    symbol: SymbolId,
+    found: bool,
+}
+
+impl ClassNameWrites<'_, '_> {
+    fn member_write(&mut self, member: Option<&MemberExpression<'_>>) {
+        if let Some(member) = member
+            && member
+                .static_property_name()
+                .is_none_or(|name| name == "className")
+            && let Expression::Identifier(reference) = member.object().get_inner_expression()
+            && self.components.symbol(reference) == Some(self.symbol)
+        {
+            self.found = true;
+        }
+    }
+}
+
+impl<'a> Visit<'a> for ClassNameWrites<'a, '_> {
+    fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
+        self.member_write(target.as_member_expression());
+        walk::walk_simple_assignment_target(self, target);
+    }
+
+    fn visit_unary_expression(&mut self, expression: &UnaryExpression<'a>) {
+        if expression.operator == UnaryOperator::Delete {
+            self.member_write(
+                expression
+                    .argument
+                    .get_inner_expression()
+                    .as_member_expression(),
+            );
+        }
+        walk::walk_unary_expression(self, expression);
+    }
+}
+
+fn class_name_binding(parameter: &FormalParameter<'_>) -> Option<ClassNameBinding> {
+    let identifier = |pattern: &BindingPattern<'_>| match pattern {
+        BindingPattern::BindingIdentifier(binding) => binding.symbol_id.get(),
+        BindingPattern::AssignmentPattern(assignment) => match &assignment.left {
+            BindingPattern::BindingIdentifier(binding) => binding.symbol_id.get(),
+            _ => None,
+        },
+        _ => None,
+    };
+    match &parameter.pattern {
+        BindingPattern::ObjectPattern(pattern) => pattern.properties.iter().find_map(|property| {
+            let name = property.key.static_name()?;
+            if name == "className" {
+                identifier(&property.value).map(ClassNameBinding::Prop)
+            } else {
+                None
+            }
+        }),
+        pattern => identifier(pattern).map(ClassNameBinding::Props),
+    }
+}
+
+struct StyleUses<'a, 'b> {
+    components: &'b Components<'a>,
+    imports: &'b HashMap<SymbolId, ComponentReference>,
+    directory: &'b str,
+    source: &'a str,
+    class_name: Option<ClassNameBinding>,
+    sites: Vec<StyleUse>,
+}
+
+impl StyleUses<'_, '_> {
+    fn read_expression(&self, expression: &Expression<'_>, site: &mut StyleUse) {
+        let member = match expression.get_inner_expression() {
+            Expression::StaticMemberExpression(member) => {
+                Some((&member.object, member.property.name.as_str()))
+            }
+            Expression::ComputedMemberExpression(member) => {
+                match member.expression.get_inner_expression() {
+                    Expression::StringLiteral(name) => {
+                        name.value.as_str().map(|name| (&member.object, name))
+                    }
+                    _ => None,
+                }
+            }
+            Expression::Identifier(reference) => {
+                if let Some(symbol) = self.components.symbol(reference)
+                    && self.class_name == Some(ClassNameBinding::Prop(symbol))
+                {
+                    site.forwards_class_name = true;
+                }
+                None
+            }
+            Expression::TemplateLiteral(template) => {
+                for (index, expression) in template.expressions.iter().enumerate() {
+                    let before = template.quasis[index].value.cooked;
+                    let after = template.quasis[index + 1].value.cooked;
+                    let left = before.and_then(|text| text.as_str()).is_some_and(|text| {
+                        (text.is_empty() && index == 0) || text.ends_with(css_whitespace)
+                    });
+                    let right = after.and_then(|text| text.as_str()).is_some_and(|text| {
+                        (text.is_empty() && index + 1 == template.expressions.len())
+                            || text.starts_with(css_whitespace)
+                    });
+                    if left && right {
+                        self.read_expression(expression, site);
+                    }
+                }
+                None
+            }
+            Expression::LogicalExpression(expression)
+                if matches!(
+                    expression.operator,
+                    LogicalOperator::Coalesce | LogicalOperator::Or
+                ) =>
+            {
+                // Only the left expression can be attributed without modeling alternatives.
+                self.read_expression(&expression.left, site);
+                None
+            }
+            Expression::SequenceExpression(sequence) => {
+                if let Some(last) = sequence.expressions.last() {
+                    self.read_expression(last, site);
+                }
+                None
+            }
+            Expression::CallExpression(call) if !call.optional => {
+                if let Expression::Identifier(reference) = call.callee.get_inner_expression()
+                    && let Some(symbol) = self.components.symbol(reference)
+                    && let Some(ComponentReference::Imported { source, name }) =
+                        self.imports.get(&symbol)
+                    && (source == "clsx" && matches!(name.as_str(), "default" | "clsx")
+                        || source == "classnames" && name == "default")
+                {
+                    for argument in &call.arguments {
+                        if let Some(expression) = argument.as_expression() {
+                            self.read_expression(expression, site);
+                        }
+                    }
+                }
+                None
+            }
+            _ => None,
+        };
+        let Some((object, name)) = member else { return };
+        let Expression::Identifier(reference) = object.get_inner_expression() else {
+            return;
+        };
+        let Some(symbol) = self.components.symbol(reference) else {
+            return;
+        };
+        if name == "className" && self.class_name == Some(ClassNameBinding::Props(symbol)) {
+            site.forwards_class_name = true;
+        }
+        if let Some(ComponentReference::Imported {
+            source,
+            name: imported,
+        }) = self.imports.get(&symbol)
+            && imported == "default"
+            && (source.starts_with("./") || source.starts_with("../"))
+            && source.ends_with(".module.css")
+            && let Some(path) = normalize(self.directory, source)
+        {
+            site.classes.insert(CssClass {
+                path,
+                name: name.into(),
+            });
+        }
+    }
+}
+
+impl<'a> Visit<'a> for StyleUses<'a, '_> {
+    fn visit_sequence_expression(&mut self, sequence: &SequenceExpression<'a>) {
+        if let Some(last) = sequence.expressions.last() {
+            self.visit_expression(last);
+        }
+    }
+
+    fn visit_jsx_opening_element(&mut self, opening: &JSXOpeningElement<'a>) {
+        let intrinsic = matches!(opening.name, JSXElementName::Identifier(_));
+        for item in &opening.attributes {
+            if intrinsic
+                && let JSXAttributeItem::Attribute(attribute) = item
+                && let JSXAttributeName::Identifier(name) = &attribute.name
+                && name
+                    .name
+                    .as_str()
+                    .strip_prefix("on")
+                    .and_then(|name| name.bytes().next())
+                    .is_some_and(|first| first.is_ascii_uppercase())
+            {
+                continue;
+            }
+            self.visit_jsx_attribute_item(item);
+        }
+    }
+
+    fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
+        let opening = &node.opening_element;
+        for item in opening.attributes.iter().rev() {
+            let attribute = match item {
+                JSXAttributeItem::Attribute(attribute) => attribute,
+                JSXAttributeItem::SpreadAttribute(spread) => {
+                    if let Expression::ObjectExpression(object) =
+                        spread.argument.get_inner_expression()
+                        && object.properties.iter().all(|property| {
+                            matches!(property, ObjectPropertyKind::ObjectProperty(property)
+                                if !property.computed && property.key.static_name().is_some_and(|name| name != "className"))
+                        })
+                    {
+                        continue;
+                    }
+                    break;
+                }
+            };
+            if !matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "className")
+            {
+                continue;
+            }
+            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
+                && let Some(expression) = container.expression.as_expression()
+            {
+                let mut site = StyleUse {
+                    classes: BTreeSet::new(),
+                    forwards_class_name: false,
+                    intrinsic: matches!(opening.name, JSXElementName::Identifier(_)),
+                    span: span_at(self.source, opening.span),
+                };
+                self.read_expression(expression, &mut site);
+                if !site.classes.is_empty() || site.intrinsic && site.forwards_class_name {
+                    self.sites.push(site);
+                }
+            }
+            break;
+        }
+        walk::walk_jsx_element(self, node);
+    }
+}
+
+fn css_whitespace(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
 
 pub(crate) struct JsxUse {

@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span,
-    components::ComponentReference,
+    components::{ComponentReference, StyleUse},
     exports::{ExportReader, ValueOrigin},
     packages::parent,
     syntax::InvalidModule,
@@ -58,14 +58,14 @@ pub enum ImpactEvidence {
 }
 
 #[derive(Default)]
-struct Sites {
-    uses: Vec<SiteUse>,
+pub(crate) struct Sites {
+    pub uses: Vec<SiteUse>,
 }
 
-struct SiteUse {
+pub(crate) struct SiteUse {
     props: Vec<String>,
     spread: bool,
-    span: Span,
+    pub span: Span,
 }
 
 impl Sites {
@@ -89,12 +89,18 @@ impl Sites {
 }
 
 #[derive(Default)]
-struct ComponentUsage {
-    consumers: BTreeMap<(String, String), Sites>,
+pub(crate) struct ComponentUsage {
+    pub consumers: BTreeMap<(String, String), Sites>,
     labels: BTreeSet<String>,
 }
 
-type UsageGraph = BTreeMap<ValueOrigin, ComponentUsage>;
+pub(crate) type UsageGraph = BTreeMap<ValueOrigin, ComponentUsage>;
+
+pub(crate) struct ComponentIndex {
+    pub graph: UsageGraph,
+    pub styles: BTreeMap<(String, String), Vec<StyleUse>>,
+    pub diagnostics: Vec<String>,
+}
 
 impl Project {
     /// Ranks components by the number of distinct project components that
@@ -103,7 +109,9 @@ impl Project {
         &self,
         pagination: Pagination,
     ) -> Result<ComponentAnalysis<ComponentReuse>> {
-        let (graph, diagnostics) = self.component_usage_graph()?;
+        let ComponentIndex {
+            graph, diagnostics, ..
+        } = self.component_index(false)?;
         let mut rows: Vec<_> = graph
             .into_iter()
             .map(|(target, usage)| {
@@ -149,7 +157,9 @@ impl Project {
         pagination: Pagination,
     ) -> Result<ComponentAnalysis<ComponentImpact>> {
         ensure!(!component.is_empty(), "expected a component name or ID");
-        let (graph, diagnostics) = self.component_usage_graph()?;
+        let ComponentIndex {
+            graph, diagnostics, ..
+        } = self.component_index(false)?;
         let id = component.parse::<ComponentId>().ok();
         let targets: BTreeSet<_> = graph
             .iter()
@@ -251,7 +261,7 @@ impl Project {
         })
     }
 
-    fn component_usage_graph(&self) -> Result<(UsageGraph, Vec<String>)> {
+    pub(crate) fn component_index(&self, include_styles: bool) -> Result<ComponentIndex> {
         let packages: BTreeSet<_> = self
             .list_packages(Pagination::default())?
             .rows
@@ -262,7 +272,7 @@ impl Project {
         let paths: Vec<_> = self.module_files(".")?.into_iter().collect();
         let parsed: Vec<_> = paths
             .par_iter()
-            .map(|path| self.jsx_usage_at_path(path))
+            .map(|path| self.jsx_usage_at_path(path, include_styles))
             .collect();
         let mut modules = BTreeMap::new();
         let mut diagnostics = Vec::new();
@@ -335,7 +345,20 @@ impl Project {
                 }
             }
         }
-        Ok((graph, diagnostics))
+        let styles = modules
+            .into_iter()
+            .flat_map(|(path, module)| {
+                module
+                    .styles
+                    .into_iter()
+                    .map(move |(binding, sites)| ((path.to_owned(), binding), sites))
+            })
+            .collect();
+        Ok(ComponentIndex {
+            graph,
+            styles,
+            diagnostics,
+        })
     }
 }
 

@@ -19,6 +19,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Trace CSS Modules selectors through JSX
+    #[command(subcommand)]
+    Style(StyleCommand),
     /// List JSX components or query their props and render trees
     #[command(subcommand)]
     Component(ComponentCommand),
@@ -229,6 +232,22 @@ enum ComponentImpactCommand {
     },
 }
 
+#[derive(Subcommand)]
+enum StyleCommand {
+    /// List class uses, downstream renders, and possible declaration overrides
+    Impact {
+        /// Project-relative .module.css path
+        stylesheet: String,
+        /// One selector as written in the stylesheet
+        selector: String,
+        /// Limit matching to this CSS property
+        #[arg(long)]
+        property: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum RenderOutput {
     Json,
@@ -387,12 +406,16 @@ impl Page {
     }
 
     fn write<T: Serialize>(&self, result: ListPage<T>) -> Result<()> {
-        write_json(&ListResponse {
+        write_json(&self.response(result))
+    }
+
+    fn response<T>(&self, result: ListPage<T>) -> ListResponse<T> {
+        ListResponse {
             rows: result.rows,
             total_rows: result.total_rows,
             page: self.number(),
             page_size: self.size().unwrap_or(result.total_rows),
-        })
+        }
     }
 }
 
@@ -403,6 +426,13 @@ struct ListResponse<T> {
     total_rows: usize,
     page: usize,
     page_size: usize,
+}
+
+#[derive(Serialize)]
+struct StyleResponse {
+    #[serde(flatten)]
+    page: ListResponse<query::StyleImpact>,
+    rules: Vec<query::CssRule>,
 }
 
 fn write_json(value: &(impl Serialize + ?Sized)) -> Result<()> {
@@ -428,6 +458,26 @@ fn run(cli: Cli) -> Result<()> {
             .or_else(|_| project.module_id_for_path(module))
     };
     match cli.command {
+        Command::Style(StyleCommand::Impact {
+            stylesheet,
+            selector,
+            property,
+            page,
+        }) => {
+            let result = project.list_style_impact(
+                &stylesheet,
+                &selector,
+                property.as_deref(),
+                page.pagination(),
+            )?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            write_json(&StyleResponse {
+                page: page.response(result.page),
+                rules: result.rules,
+            })
+        }
         Command::Component(ComponentCommand::List(page)) => {
             let result = project.list_project_components(page.pagination())?;
             for diagnostic in result.diagnostics {

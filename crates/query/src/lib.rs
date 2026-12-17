@@ -13,6 +13,7 @@ mod props;
 mod render;
 mod resolution;
 mod resolved;
+mod styles;
 mod syntax;
 
 pub use components::{Component, ComponentDependency, ProjectComponent, ProjectComponents};
@@ -31,4 +32,8 @@ pub use project::{
 pub use props::{ComponentProps, Deprecated, JsDoc, JsDocTag, Prop, PropsType, TypeOrigin};
 pub use render::{RenderAttribute, RenderAttributeValue, RenderNode};
 pub use resolved::{PropOrigin, ResolvedProp, ResolvedProps};
+pub use styles::{
+    CssClassUse, CssClassUseKind, CssDeclaration, CssRule, StyleAnalysis, StyleImpact,
+    StyleLocation, StyleOverride,
+};
 pub use syntax::{Position, Span};
