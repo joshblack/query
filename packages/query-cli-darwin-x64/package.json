@@ -1,0 +1,23 @@
+{
+  "name": "@joshblack/query-cli-darwin-x64",
+  "version": "0.1.0",
+  "description": "The darwin-x64 executable for @joshblack/query-cli",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query-cli-darwin-x64"
+  },
+  "files": [
+    "query"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

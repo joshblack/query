@@ -65,14 +65,19 @@ jobs:
         id: unpublished
         if: steps.release.outputs.merged == 'true'
         run: |
+          # @joshblack/query and @joshblack/query-cli share a version, since
+          # they are a fixed changesets group. Publish if either is missing.
           version="$(node -p 'require("./packages/query/package.json").version')"
-          if npm view "@joshblack/query@$version" version > /dev/null 2>&1; then
-            echo "@joshblack/query@$version is already published"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "@joshblack/query@$version is not published yet"
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          fi
+          publish=false
+          for package in @joshblack/query @joshblack/query-cli; do
+            if npm view "$package@$version" version > /dev/null 2>&1; then
+              echo "$package@$version is already published"
+            else
+              echo "$package@$version is not published yet"
+              publish=true
+            fi
+          done
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: version

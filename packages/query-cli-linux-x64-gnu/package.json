@@ -1,0 +1,26 @@
+{
+  "name": "@joshblack/query-cli-linux-x64-gnu",
+  "version": "0.1.0",
+  "description": "The linux-x64-gnu executable for @joshblack/query-cli",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query-cli-linux-x64-gnu"
+  },
+  "files": [
+    "query"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

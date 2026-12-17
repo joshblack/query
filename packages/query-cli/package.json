@@ -1,0 +1,34 @@
+{
+  "name": "@joshblack/query-cli",
+  "version": "0.1.0",
+  "description": "Query JavaScript and TypeScript projects from the command line",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query-cli"
+  },
+  "files": [
+    "bin",
+    "index.cjs",
+    "index.d.ts"
+  ],
+  "bin": {
+    "query": "./bin/query.cjs"
+  },
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "lint": "oxlint --deny-warnings",
+    "test": "vitest run",
+    "type-check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

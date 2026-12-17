@@ -3,7 +3,10 @@
   "private": true,
   "workspaces": [
     "packages/*",
-    "!packages/query-*",
+    "!packages/query-darwin-*",
+    "!packages/query-linux-*",
+    "!packages/query-win32-*",
+    "!packages/query-cli-*",
     "website"
   ],
   "type": "module",
