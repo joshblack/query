@@ -6,10 +6,12 @@
   "types": "./index.d.ts",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test",
+    "test": "vitest run",
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
-    "typescript": "^5.9"
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9",
+    "vitest": "^5.1.2"
   }
 }
