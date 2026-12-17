@@ -125,6 +125,90 @@ fn style_impact_distinguishes_passing_a_class_from_applying_it() -> Result<()> {
 }
 
 #[test]
+fn style_impact_ignores_reassigned_classes_and_equivalent_declaration_values() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let rows = list(
+        &root,
+        &["style", "impact", "Review.module.css", ".reviewRoot"],
+    )?;
+    let rows = rows.as_array().context("missing style impact rows")?;
+    let toolbar = rows
+        .iter()
+        .find(|row| row["binding"] == "ReviewToolbar")
+        .context("missing toolbar")?;
+    assert_eq!(toolbar["overrides"], json!([]));
+    let same_element = rows
+        .iter()
+        .find(|row| row["binding"] == "SameElementColors")
+        .context("missing direct use")?;
+    let candidates = same_element["overrides"]
+        .as_array()
+        .context("missing override candidates")?;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(
+        candidates[0]["competingDeclaration"]["value"],
+        "blue !important /* keep original spelling */"
+    );
+    Ok(())
+}
+
+#[test]
+fn style_impact_skips_jsx_discarded_by_sequences_and_dom_handlers() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    assert_eq!(
+        list(
+            &root,
+            &["style", "impact", "Review.module.css", ".discarded"]
+        )?,
+        json!([])
+    );
+    let rows = list(&root, &["style", "impact", "Review.module.css", ".kept"])?;
+    let rows = rows.as_array().context("missing style impact rows")?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["binding"], "DiscardedEventHandler");
+    assert_eq!(rows[1]["binding"], "DiscardedSequence");
+    Ok(())
+}
+
+#[test]
+fn style_impact_resolves_explicit_local_scope_and_custom_property_blocks() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let rows = list(
+        &root,
+        &[
+            "style",
+            "impact",
+            "Review.module.css",
+            ":global .external :local .scoped",
+        ],
+    )?;
+    assert_eq!(rows[0]["binding"], "ScopedClass");
+    assert_eq!(rows[0]["uses"][0]["classes"], json!(["scoped"]));
+
+    let rows = list(
+        &root,
+        &[
+            "style",
+            "impact",
+            "Review.module.css",
+            ":local(.scoped)",
+            "--property=--theme",
+        ],
+    )?;
+    assert_eq!(rows[0]["binding"], "ScopedClass");
+    let candidates = rows[0]["overrides"]
+        .as_array()
+        .context("missing override candidates")?;
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["declaration"]["value"], "{ color: red }");
+    assert_eq!(
+        candidates[0]["competingDeclaration"]["value"],
+        "{ color: blue }"
+    );
+    Ok(())
+}
+
+#[test]
 fn list_commands_share_pagination() -> Result<()> {
     type Query = fn(&Project, Pagination) -> Result<(Value, usize)>;
     let cases: &[(&str, &[&str], Query)] = &[

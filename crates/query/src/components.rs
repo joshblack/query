@@ -392,15 +392,12 @@ impl Project {
                     }
                     definitions.insert(definition.binding.to_owned(), visitor.sites);
                     if include_styles {
-                        let class_name = match components.implementation(key, |_, _| {}) {
-                            Some(Implementation::Function(function)) => {
-                                function.params.items.first().and_then(class_name_binding)
-                            }
-                            Some(Implementation::Arrow(function)) => {
-                                function.params.items.first().and_then(class_name_binding)
-                            }
-                            _ => None,
-                        };
+                        let class_name =
+                            components
+                                .implementation(key, |_, _| {})
+                                .and_then(|implementation| {
+                                    implementation.class_name_binding(components)
+                                });
                         let mut visitor = StyleUses {
                             components,
                             imports: &imports,
@@ -976,6 +973,82 @@ enum ClassNameBinding {
     Props(SymbolId),
 }
 
+impl<'a> Implementation<'a> {
+    fn class_name_binding(&self, components: &Components<'a>) -> Option<ClassNameBinding> {
+        let parameters = match self {
+            Self::Function(function) => &function.params,
+            Self::Arrow(function) => &function.params,
+            Self::Lazy => return None,
+        };
+        let binding = class_name_binding(parameters.items.first()?)?;
+        let symbol = match binding {
+            ClassNameBinding::Prop(symbol) | ClassNameBinding::Props(symbol) => symbol,
+        };
+        if components.scoping.symbol_is_mutated(symbol) {
+            return None;
+        }
+        if matches!(binding, ClassNameBinding::Props(_)) {
+            let mut writes = ClassNameWrites {
+                components,
+                symbol,
+                found: false,
+            };
+            match self {
+                Self::Function(function) => {
+                    if let Some(body) = &function.body {
+                        writes.visit_function_body(body);
+                    }
+                }
+                Self::Arrow(function) => writes.visit_arrow_function_expression(function),
+                Self::Lazy => return None,
+            }
+            if writes.found {
+                return None;
+            }
+        }
+        Some(binding)
+    }
+}
+
+struct ClassNameWrites<'a, 'b> {
+    components: &'b Components<'a>,
+    symbol: SymbolId,
+    found: bool,
+}
+
+impl ClassNameWrites<'_, '_> {
+    fn member_write(&mut self, member: Option<&MemberExpression<'_>>) {
+        if let Some(member) = member
+            && member
+                .static_property_name()
+                .is_none_or(|name| name == "className")
+            && let Expression::Identifier(reference) = member.object().get_inner_expression()
+            && self.components.symbol(reference) == Some(self.symbol)
+        {
+            self.found = true;
+        }
+    }
+}
+
+impl<'a> Visit<'a> for ClassNameWrites<'a, '_> {
+    fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
+        self.member_write(target.as_member_expression());
+        walk::walk_simple_assignment_target(self, target);
+    }
+
+    fn visit_unary_expression(&mut self, expression: &UnaryExpression<'a>) {
+        if expression.operator == UnaryOperator::Delete {
+            self.member_write(
+                expression
+                    .argument
+                    .get_inner_expression()
+                    .as_member_expression(),
+            );
+        }
+        walk::walk_unary_expression(self, expression);
+    }
+}
+
 fn class_name_binding(parameter: &FormalParameter<'_>) -> Option<ClassNameBinding> {
     let identifier = |pattern: &BindingPattern<'_>| match pattern {
         BindingPattern::BindingIdentifier(binding) => binding.symbol_id.get(),
@@ -1056,6 +1129,12 @@ impl StyleUses<'_, '_> {
                 self.read_expression(&expression.left, site);
                 None
             }
+            Expression::SequenceExpression(sequence) => {
+                if let Some(last) = sequence.expressions.last() {
+                    self.read_expression(last, site);
+                }
+                None
+            }
             Expression::CallExpression(call) if !call.optional => {
                 if let Expression::Identifier(reference) = call.callee.get_inner_expression()
                     && let Some(symbol) = self.components.symbol(reference)
@@ -1102,6 +1181,31 @@ impl StyleUses<'_, '_> {
 }
 
 impl<'a> Visit<'a> for StyleUses<'a, '_> {
+    fn visit_sequence_expression(&mut self, sequence: &SequenceExpression<'a>) {
+        if let Some(last) = sequence.expressions.last() {
+            self.visit_expression(last);
+        }
+    }
+
+    fn visit_jsx_opening_element(&mut self, opening: &JSXOpeningElement<'a>) {
+        let intrinsic = matches!(opening.name, JSXElementName::Identifier(_));
+        for item in &opening.attributes {
+            if intrinsic
+                && let JSXAttributeItem::Attribute(attribute) = item
+                && let JSXAttributeName::Identifier(name) = &attribute.name
+                && name
+                    .name
+                    .as_str()
+                    .strip_prefix("on")
+                    .and_then(|name| name.bytes().next())
+                    .is_some_and(|first| first.is_ascii_uppercase())
+            {
+                continue;
+            }
+            self.visit_jsx_attribute_item(item);
+        }
+    }
+
     fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
         let opening = &node.opening_element;
         for item in opening.attributes.iter().rev() {

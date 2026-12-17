@@ -4,16 +4,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use cssparser::{Delimiter, Parser, ParserInput, SourcePosition, Token};
+use cssparser::{Delimiter, ParseError, Parser, ParserInput, ToCss, Token};
 use serde::Serialize;
 
 use crate::{
-    ComponentId, ListPage, ModuleId, Pagination, Project, Span,
+    ComponentId, ListPage, ModuleId, Pagination, Position, Project, Span,
     components::{CssClass, StyleUse},
     exports::ValueOrigin,
     insights::ComponentIndex,
     project::normalize,
-    syntax::span_at,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -88,7 +87,13 @@ struct Rule {
     source: CssRule,
     classes: BTreeSet<String>,
     compound: bool,
-    declarations: Vec<CssDeclaration>,
+    declarations: Vec<Declaration>,
+}
+
+#[derive(Clone)]
+struct Declaration {
+    source: CssDeclaration,
+    value_tokens: Vec<String>,
 }
 
 #[derive(Default)]
@@ -123,9 +128,9 @@ impl Project {
             .iter()
             .filter(|rule| {
                 rule.source.selector == selector
-                    && property
-                        .as_ref()
-                        .is_none_or(|name| rule.declarations.iter().any(|d| d.property == *name))
+                    && property.as_ref().is_none_or(|name| {
+                        rule.declarations.iter().any(|d| d.source.property == *name)
+                    })
             })
             .collect();
         let selected: BTreeSet<_> = rules.iter().flat_map(|rule| &rule.classes).collect();
@@ -311,7 +316,13 @@ impl Project {
         let source = fs::read_to_string(file).with_context(|| format!("read {path}"))?;
         let mut input = ParserInput::new(&source);
         let mut rules = Vec::new();
-        read_rules(&mut Parser::new(&mut input), path, &source, &[], &mut rules);
+        read_rules(
+            &mut Parser::new(&mut input),
+            path,
+            &SourceIndex::new(&source),
+            &[],
+            &mut rules,
+        );
         Ok(rules)
     }
 }
@@ -371,20 +382,19 @@ impl Competitors<'_> {
                     .iter()
                     .filter(|rule| rule.compound && rule.classes.contains(&class.name))
                 {
-                    for declaration in rule
-                        .declarations
-                        .iter()
-                        .filter(|decl| self.property.is_none_or(|name| name == decl.property))
-                    {
+                    for declaration in rule.declarations.iter().filter(|decl| {
+                        self.property
+                            .is_none_or(|name| name == decl.source.property)
+                    }) {
                         for competing in competing_rule.declarations.iter().filter(|other| {
-                            other.property == declaration.property
-                                && other.value != declaration.value
+                            other.source.property == declaration.source.property
+                                && other.value_tokens != declaration.value_tokens
                         }) {
                             overrides.push(StyleOverride {
                                 rule: rule.source.clone(),
-                                declaration: declaration.clone(),
+                                declaration: declaration.source.clone(),
                                 competing_rule: competing_rule.source.clone(),
-                                competing_declaration: competing.clone(),
+                                competing_declaration: competing.source.clone(),
                                 element: StyleLocation {
                                     path: path.into(),
                                     span,
@@ -405,7 +415,7 @@ impl Competitors<'_> {
 fn read_rules(
     input: &mut Parser<'_, '_>,
     path: &str,
-    source: &str,
+    source: &SourceIndex,
     conditions: &[String],
     rules: &mut Vec<Rule>,
 ) {
@@ -473,23 +483,44 @@ fn read_rules(
 fn read_selector(
     input: &mut Parser<'_, '_>,
     path: &str,
-    source: &str,
+    source: &SourceIndex,
     conditions: &[String],
 ) -> Rule {
+    input.skip_whitespace();
+    let start = input.position();
+    let mut classes = BTreeSet::new();
+    let compound = read_selector_classes(input, true, &mut classes);
+    let text = input.slice_from(start).trim();
+    let span = source.span(start.byte_index(), start.byte_index() + text.len());
+    Rule {
+        source: CssRule {
+            path: path.into(),
+            selector: text.into(),
+            conditions: conditions.to_vec(),
+            span,
+        },
+        compound: compound && classes.len() == 1,
+        classes,
+        declarations: Vec::new(),
+    }
+}
+
+fn read_selector_classes(
+    input: &mut Parser<'_, '_>,
+    mut local: bool,
+    classes: &mut BTreeSet<String>,
+) -> bool {
     #[derive(PartialEq)]
     enum Part {
         Start,
-        Class,
+        Class(bool),
         Tail,
-        Pseudo,
+        Pseudo(bool),
         Other,
     }
 
     input.skip_whitespace();
-    let start = input.position();
-    let mut classes = BTreeSet::new();
     let mut compound = true;
-    let mut scope_switch = false;
     let mut whitespace = false;
     let mut part = Part::Start;
     while let Ok(token) = input.next_including_whitespace().cloned() {
@@ -501,22 +532,51 @@ fn read_selector(
         part = match token {
             Token::Delim('.') => {
                 compound &= part == Part::Start;
-                Part::Class
+                Part::Class(local)
             }
-            Token::Ident(name) if part == Part::Class && !whitespace => {
-                classes.insert(name.to_string());
+            Token::Ident(name) if matches!(part, Part::Class(_)) && !whitespace => {
+                if part == Part::Class(true) {
+                    classes.insert(name.to_string());
+                }
                 Part::Tail
             }
             Token::Colon => {
-                compound &= part == Part::Tail;
-                Part::Pseudo
+                if part == Part::Start {
+                    Part::Pseudo(true)
+                } else if part == Part::Tail {
+                    Part::Pseudo(false)
+                } else {
+                    compound = false;
+                    Part::Other
+                }
             }
-            Token::Ident(name) if part == Part::Pseudo => {
-                scope_switch |= matches!(name.as_ref(), "global" | "local");
-                compound &= !matches!(
-                    name.as_ref(),
-                    "before" | "after" | "first-line" | "first-letter"
-                );
+            Token::Ident(name) if matches!(part, Part::Pseudo(_)) => {
+                if matches!(name.as_ref(), "global" | "local") {
+                    local = name.as_ref() == "local";
+                    compound = false;
+                }
+                compound &= part == Part::Pseudo(false)
+                    && !matches!(
+                        name.as_ref(),
+                        "before" | "after" | "first-line" | "first-letter"
+                    );
+                Part::Tail
+            }
+            Token::Function(name)
+                if matches!(part, Part::Pseudo(_))
+                    && matches!(name.as_ref(), "local" | "global") =>
+            {
+                let inner_local = name.as_ref() == "local";
+                let simple = input
+                    .parse_nested_block(|input| {
+                        Ok::<_, ParseError<'_, ()>>(read_selector_classes(
+                            input,
+                            inner_local,
+                            classes,
+                        ))
+                    })
+                    .unwrap_or(false);
+                compound &= part == Part::Pseudo(true) && inner_local && simple;
                 Part::Tail
             }
             Token::SquareBracketBlock => {
@@ -534,62 +594,86 @@ fn read_selector(
         };
         whitespace = false;
     }
-    if scope_switch {
-        classes.clear();
-    }
-    let text = input.slice(start..input.position()).trim();
-    let span = span_at(
-        source,
-        oxc_span::Span::new(
-            start.byte_index() as u32,
-            (start.byte_index() + text.len()) as u32,
-        ),
-    );
-    Rule {
-        source: CssRule {
-            path: path.into(),
-            selector: text.into(),
-            conditions: conditions.to_vec(),
-            span,
-        },
-        compound: compound && part == Part::Tail && classes.len() == 1,
-        classes,
-        declarations: Vec::new(),
-    }
+    compound && part == Part::Tail
 }
 
-fn read_declarations(input: &mut Parser<'_, '_>, source: &str) -> Vec<CssDeclaration> {
+fn read_declarations(input: &mut Parser<'_, '_>, source: &SourceIndex) -> Vec<Declaration> {
     let mut declarations = Vec::new();
     while !input.is_exhausted() {
         input.skip_whitespace();
         let start = input.position();
-        let result = input.parse_until_before(
-            Delimiter::Semicolon | Delimiter::CurlyBracketBlock,
-            |input| {
-                let name = property_name(input.expect_ident()?.as_ref());
-                input.expect_colon()?;
-                input.skip_whitespace();
-                let value = input.position();
-                consume(input);
-                let text = input.slice_from(value).trim();
-                Ok::<_, cssparser::ParseError<'_, ()>>((name, text))
-            },
-        );
+        let state = input.state();
+        let custom = input
+            .expect_ident()
+            .is_ok_and(|name| name.starts_with("--"))
+            && input.expect_colon().is_ok();
+        input.reset(&state);
+        let delimiter = if custom {
+            Delimiter::Semicolon
+        } else {
+            Delimiter::Semicolon | Delimiter::CurlyBracketBlock
+        };
+        let result = input.parse_until_before(delimiter, |input| {
+            let name = property_name(input.expect_ident()?.as_ref());
+            input.expect_colon()?;
+            input.skip_whitespace();
+            let value = input.position();
+            let mut value_tokens = Vec::new();
+            read_value_tokens(input, true, &mut value_tokens)?;
+            let text = input.slice_from(value).trim();
+            Ok((name, text, value_tokens))
+        });
         let end = input.position();
         let nested = matches!(input.next(), Ok(Token::CurlyBracketBlock));
-        if let Ok((property, value)) = result
+        if let Ok((property, value, value_tokens)) = result
             && !nested
             && !value.is_empty()
             && property != "composes"
         {
-            declarations.push(CssDeclaration {
-                property,
-                value: value.into(),
-                span: source_span(source, start, end),
+            declarations.push(Declaration {
+                source: CssDeclaration {
+                    property,
+                    value: value.into(),
+                    span: source.span(start.byte_index(), end.byte_index()),
+                },
+                value_tokens,
             });
         }
     }
     declarations
+}
+
+fn read_value_tokens<'i>(
+    input: &mut Parser<'i, '_>,
+    strip_important: bool,
+    tokens: &mut Vec<String>,
+) -> Result<(), ParseError<'i, ()>> {
+    while let Ok(token) = input.next().cloned() {
+        if strip_important
+            && token == Token::Delim('!')
+            && input
+                .try_parse(|input| {
+                    input.expect_ident_matching("important")?;
+                    input.expect_exhausted()
+                })
+                .is_ok()
+        {
+            consume(input);
+            break;
+        }
+        let close = match token {
+            Token::Function(_) | Token::ParenthesisBlock => Some(")"),
+            Token::SquareBracketBlock => Some("]"),
+            Token::CurlyBracketBlock => Some("}"),
+            _ => None,
+        };
+        tokens.push(token.to_css_string());
+        if let Some(close) = close {
+            input.parse_nested_block(|input| read_value_tokens(input, false, tokens))?;
+            tokens.push(close.into());
+        }
+    }
+    Ok(())
 }
 
 fn consume(input: &mut Parser<'_, '_>) {
@@ -604,11 +688,48 @@ fn property_name(name: &str) -> String {
     }
 }
 
-fn source_span(source: &str, start: SourcePosition, end: SourcePosition) -> Span {
-    span_at(
-        source,
-        oxc_span::Span::new(start.byte_index() as u32, end.byte_index() as u32),
-    )
+struct SourceIndex {
+    lines: Vec<(usize, usize)>,
+    utf16_adjustments: Vec<(usize, usize)>,
+}
+
+impl SourceIndex {
+    fn new(source: &str) -> Self {
+        let mut lines = vec![(0, 0)];
+        let mut utf16_adjustments = vec![(0, 0)];
+        let mut adjustment = 0;
+        for (start, character) in source.char_indices() {
+            let end = start + character.len_utf8();
+            if character == '\n' {
+                lines.push((end, end - adjustment));
+            } else if !character.is_ascii() {
+                adjustment += character.len_utf8() - character.len_utf16();
+                utf16_adjustments.push((end, adjustment));
+            }
+        }
+        Self {
+            lines,
+            utf16_adjustments,
+        }
+    }
+
+    fn span(&self, start: usize, end: usize) -> Span {
+        let position = |offset| {
+            let line = self.lines.partition_point(|&(start, _)| start <= offset);
+            let adjustment = self
+                .utf16_adjustments
+                .partition_point(|&(end, _)| end <= offset);
+            let utf16_offset = offset - self.utf16_adjustments[adjustment - 1].1;
+            Position {
+                line,
+                column: utf16_offset - self.lines[line - 1].1 + 1,
+            }
+        };
+        Span {
+            start: position(start),
+            end: position(end),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -631,7 +752,7 @@ mod tests {
         read_rules(
             &mut Parser::new(&mut input),
             "Styles.module.css",
-            source,
+            &SourceIndex::new(source),
             &[],
             &mut rules,
         );
@@ -642,7 +763,7 @@ mod tests {
         );
         assert_eq!(rules[0].classes, BTreeSet::from(["root".into()]));
         assert!(rules[0].compound);
-        assert_eq!(rules[0].declarations[0].property, "--accent");
+        assert_eq!(rules[0].declarations[0].source.property, "--accent");
         assert_eq!(rules[1].source.conditions, ["@layer controls"]);
         assert_eq!(rules[1].classes, BTreeSet::from(["link".into()]));
         assert!(!rules[1].compound);
@@ -652,5 +773,24 @@ mod tests {
             BTreeSet::from(["child".into(), "parent".into()])
         );
         assert!(!rules[3].compound);
+    }
+
+    #[test]
+    fn stylesheet_locations_count_utf16_columns_after_comments_and_newlines() {
+        let source = "/* 🚀 */ .é { --x: { color: red }; }\n  .z { color: blue }";
+        let mut input = ParserInput::new(source);
+        let mut rules = Vec::new();
+        read_rules(
+            &mut Parser::new(&mut input),
+            "Styles.module.css",
+            &SourceIndex::new(source),
+            &[],
+            &mut rules,
+        );
+        assert_eq!(rules[0].source.span.start.column, 10);
+        assert_eq!(rules[0].source.span.end.column, 12);
+        assert_eq!(rules[0].declarations[0].source.span.start.column, 15);
+        assert_eq!(rules[1].source.span.start.line, 2);
+        assert_eq!(rules[1].source.span.start.column, 3);
     }
 }

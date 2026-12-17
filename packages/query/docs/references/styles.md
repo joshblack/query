@@ -49,6 +49,8 @@ whether pseudo-classes or media conditions match at runtime, how stylesheets
 are ordered, or how shorthands expand. Classes elsewhere in a complex
 selector still link to JSX uses, but override comparisons are limited to
 single-class selectors with optional attributes and simple pseudo-classes.
+Only local classes link to JSX, including classes marked with `:local`.
+Comments and `!important` do not make otherwise identical values compete.
 
 ### Supported class uses
 
@@ -57,7 +59,8 @@ single-class selectors with optional attributes and simple pseudo-classes.
   `className`, including separate class tokens in template strings and
   direct arguments to imported `clsx` or `classnames` helpers.
 - One hop of explicit `className` forwarding into a DOM element in a
-  project component, using a destructured prop or `props.className`.
+  project component, using a destructured prop or `props.className`. A prop
+  that the component reassigns does not count as forwarding.
 
 Dynamic keys, spread-only props, `composes`, CSS nesting, alias imports,
 and third-party implementations do not supply override evidence. Check
