@@ -17,6 +17,10 @@ pub struct Import {
     pub imported: String,
     pub import_kind: ImportKind,
     pub span: Span,
+    #[serde(skip)]
+    pub path: String,
+    #[serde(skip)]
+    pub source_path: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -27,7 +31,8 @@ pub enum ImportKind {
 }
 
 impl Project {
-    /// Lists the module's static import bindings in source order.
+    /// Lists static import bindings by specifier, then imported name.
+    /// Imports with the same specifier and name retain source order.
     pub fn list_imports(
         &self,
         module: &ModuleId,
@@ -54,9 +59,11 @@ impl Project {
                 .value
                 .as_str()
                 .context("invalid import source")?;
-            let target = resolver
+            let source_path = resolver
                 .resolve(&path, specifier)?
-                .filter(|target| self.module_file(target).is_ok())
+                .filter(|target| self.module_file(target).is_ok());
+            let target = source_path
+                .clone()
                 .map(|target| self.remember_module(target));
             let span = span_at(&source, node.span);
             rows.extend(bindings.iter().map(|binding| {
@@ -71,9 +78,12 @@ impl Project {
                         ImportKind::Value
                     },
                     span,
+                    path: path.clone(),
+                    source_path: source_path.clone(),
                 }
             }));
         }
+        rows.sort_by(|a, b| (&a.specifier, &a.imported).cmp(&(&b.specifier, &b.imported)));
         Ok(pagination.collect(rows.into_iter()))
     }
 }

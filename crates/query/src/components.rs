@@ -11,8 +11,11 @@ use serde::Serialize;
 
 use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span,
+    dependencies::breadth_first,
+    exports::ExportReader,
     props::{Prop, collect_props},
     render::{RenderNode, append_trees, visit_jsx},
+    resolution::Resolver,
     syntax::{InvalidModule, import_binding, is_type, parse, span_at},
 };
 
@@ -39,6 +42,17 @@ pub struct ProjectComponents {
     pub page: ListPage<ProjectComponent>,
     /// Parse errors for modules omitted from the component list.
     pub diagnostics: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentDependency {
+    pub id: ComponentId,
+    pub binding: String,
+    pub module_id: ModuleId,
+    #[serde(skip)]
+    pub path: String,
+    pub degree: usize,
 }
 
 impl Project {
@@ -99,6 +113,106 @@ impl Project {
         self.render_selected(&id.module(), Selection::Id(*id))
     }
 
+    /// Lists the unique component dependencies at their shortest distance.
+    pub fn list_component_dependencies(
+        &self,
+        module: &ModuleId,
+        binding: &str,
+        max_depth: Option<usize>,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentDependency>> {
+        self.component_dependencies(module, Selection::Binding(binding), max_depth, pagination)
+    }
+
+    /// Lists the component dependencies of an opaque component ID.
+    pub fn list_component_dependencies_by_id(
+        &self,
+        id: &ComponentId,
+        max_depth: Option<usize>,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentDependency>> {
+        self.component_dependencies(&id.module(), Selection::Id(*id), max_depth, pagination)
+    }
+
+    fn component_dependencies(
+        &self,
+        module: &ModuleId,
+        selection: Selection<'_>,
+        max_depth: Option<usize>,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentDependency>> {
+        let path = self.module_path(module)?;
+        let (binding, graph) = self.with_components(&path, |components, program, _| {
+            let key = components.component_key(selection)?;
+            let binding = components.definitions[&key].binding;
+            ensure!(
+                components.is_component(key),
+                "{binding:?} is not a JSX component"
+            );
+            Ok((binding.to_owned(), components.reference_graph(program)))
+        })?;
+        let mut graphs = HashMap::from([(path.clone(), graph)]);
+        let mut resolver = Resolver::new(self);
+        let mut exports = ExportReader::new(self);
+        let mut rows = breadth_first((path, binding), max_depth, |(path, binding)| {
+            let references = graphs[path].definitions[binding].clone();
+            let mut neighbors = Vec::new();
+            for reference in references {
+                match reference {
+                    ComponentReference::Local(binding) => {
+                        neighbors.push((path.clone(), binding));
+                    }
+                    ComponentReference::Imported { source, name } => {
+                        let Some(target) = resolver.resolve(path, &source)? else {
+                            continue;
+                        };
+                        if target.split('/').any(|part| part == "node_modules")
+                            || self.module_file(&target).is_err()
+                        {
+                            continue;
+                        }
+                        let Some((target, name)) = exports.value_origin(&target, &name)? else {
+                            continue;
+                        };
+                        if target.split('/').any(|part| part == "node_modules") {
+                            continue;
+                        }
+                        if !graphs.contains_key(&target) {
+                            let graph = self
+                                .with_components(&target, |components, program, _| {
+                                    Ok(components.reference_graph(program))
+                                })?;
+                            graphs.insert(target.clone(), graph);
+                        }
+                        let graph = &graphs[&target];
+                        let binding = if name == "default" {
+                            graph.default_binding.as_deref().unwrap_or(&name)
+                        } else {
+                            &name
+                        };
+                        if graph.definitions.contains_key(binding) {
+                            neighbors.push((target, binding.to_owned()));
+                        }
+                    }
+                }
+            }
+            Ok(neighbors)
+        })?;
+        rows.sort_unstable_by(|(a, da), (b, db)| da.cmp(db).then_with(|| a.cmp(b)));
+        Ok(
+            pagination.collect(rows.into_iter().map(|((path, binding), degree)| {
+                let module_id = self.module_id(&path);
+                ComponentDependency {
+                    id: ComponentId::new(module_id, &binding),
+                    binding,
+                    module_id,
+                    path,
+                    degree,
+                }
+            })),
+        )
+    }
+
     fn render_selected(
         &self,
         module: &ModuleId,
@@ -156,6 +270,46 @@ impl Project {
     ) -> Result<Vec<Component>> {
         self.with_components(path, |components, _, source| {
             Ok(components.list(source, module))
+        })
+    }
+
+    pub(crate) fn component_import_users(
+        &self,
+        path: &str,
+        specifier: &str,
+        imported: &str,
+    ) -> Result<Vec<String>> {
+        self.with_components(path, |components, program, source| {
+            let imports: HashSet<_> = components
+                .imports(program)
+                .into_iter()
+                .filter_map(|(symbol, reference)| match reference {
+                    ComponentReference::Imported { source, name }
+                        if source == specifier && name == imported =>
+                    {
+                        Some(symbol)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let mut rows = Vec::new();
+            if !imports.is_empty() {
+                let module = self.module_id(path);
+                for component in components.list(source, || module) {
+                    let key = components.component_key(Selection::Binding(&component.binding))?;
+                    let mut references = Symbols {
+                        components,
+                        ids: HashSet::new(),
+                    };
+                    components.definitions[&key]
+                        .value
+                        .visit_references(&mut references);
+                    if !references.ids.is_disjoint(&imports) {
+                        rows.push(component.binding);
+                    }
+                }
+            }
+            Ok(rows)
         })
     }
 
@@ -493,16 +647,81 @@ impl<'a> Components<'a> {
                 components: self,
                 pending: &mut pending,
             };
-            match definition.value {
-                Value::Function(function) => {
-                    if let Some(body) = &function.body {
-                        references.visit_function_body(body);
-                    }
-                }
-                Value::Expression(expression) => references.visit_expression(expression),
-            }
+            definition.value.visit_references(&mut references);
         }
         rows.into_values().collect()
+    }
+
+    fn reference_graph(&self, program: &Program<'a>) -> ComponentGraph {
+        let imports = self.imports(program);
+        let keys: HashSet<_> = self
+            .definitions
+            .keys()
+            .copied()
+            .filter(|key| self.is_component(*key))
+            .collect();
+        let definitions = keys
+            .iter()
+            .map(|key| {
+                let definition = &self.definitions[key];
+                let mut references = Symbols {
+                    components: self,
+                    ids: HashSet::new(),
+                };
+                definition.value.visit_references(&mut references);
+                let edges = references
+                    .ids
+                    .into_iter()
+                    .filter_map(|symbol| {
+                        let key = Key::Local(symbol);
+                        if keys.contains(&key) {
+                            Some(ComponentReference::Local(
+                                self.definitions[&key].binding.into(),
+                            ))
+                        } else {
+                            imports.get(&symbol).cloned()
+                        }
+                    })
+                    .collect();
+                (definition.binding.to_owned(), edges)
+            })
+            .collect();
+        let default_binding = self
+            .exports
+            .get("default")
+            .and_then(|key| self.definitions.get(key))
+            .map(|definition| definition.binding.to_owned());
+        ComponentGraph {
+            definitions,
+            default_binding,
+        }
+    }
+
+    fn imports(&self, program: &Program<'a>) -> HashMap<SymbolId, ComponentReference> {
+        let mut imports = HashMap::new();
+        for statement in &program.body {
+            if let Statement::ImportDeclaration(import) = statement
+                && let Some(source) = import.source.value.as_str()
+            {
+                for specifier in import.specifiers.iter().flatten() {
+                    let (local, name, kind) = import_binding(specifier);
+                    if !is_type(import.import_kind, kind)
+                        && let Some(symbol) = self
+                            .scoping
+                            .get_binding(self.scoping.root_scope_id(), local.into())
+                    {
+                        imports.insert(
+                            symbol,
+                            ComponentReference::Imported {
+                                source: source.into(),
+                                name: name.into(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        imports
     }
 
     fn component_key(&self, selection: Selection<'_>) -> Result<Key> {
@@ -525,7 +744,46 @@ impl<'a> Components<'a> {
             .filter(|key| self.definitions.contains_key(key))
             .with_context(|| format!("unknown component {binding:?}"))
     }
+}
 
+impl<'a> Value<'a> {
+    fn visit_references(self, visitor: &mut impl Visit<'a>) {
+        match self {
+            Self::Function(function) => {
+                if let Some(body) = &function.body {
+                    visitor.visit_function_body(body);
+                }
+            }
+            Self::Expression(expression) => visitor.visit_expression(expression),
+        }
+    }
+}
+
+struct ComponentGraph {
+    definitions: HashMap<String, Vec<ComponentReference>>,
+    default_binding: Option<String>,
+}
+
+#[derive(Clone)]
+pub(crate) enum ComponentReference {
+    Local(String),
+    Imported { source: String, name: String },
+}
+
+struct Symbols<'a, 'b> {
+    components: &'b Components<'a>,
+    ids: HashSet<SymbolId>,
+}
+
+impl<'a> Visit<'a> for Symbols<'a, '_> {
+    fn visit_identifier_reference(&mut self, reference: &IdentifierReference<'a>) {
+        if let Some(symbol) = self.components.symbol(reference) {
+            self.ids.insert(symbol);
+        }
+    }
+}
+
+impl Components<'_> {
     fn render(&self, key: Key, source: &str) -> Result<Vec<RenderNode>> {
         let binding = self.definitions[&key].binding;
         let mut nodes = Vec::new();

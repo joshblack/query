@@ -135,6 +135,71 @@ fn list_commands_share_pagination() -> Result<()> {
                 json_page(project.list_imports(&project.module_id_for_path("input.ts")?, page)?)
             },
         ),
+        (
+            "dependencies-cycle",
+            &["module", "dependency", "list", "input.ts"],
+            |project, page| {
+                json_page(project.list_dependencies(
+                    &project.module_id_for_path("input.ts")?,
+                    None,
+                    page,
+                )?)
+            },
+        ),
+        (
+            "component-dependencies-local",
+            &[
+                "component",
+                "dependency",
+                "list",
+                "input.tsx#T1",
+                "--max-depth",
+                "1",
+            ],
+            |project, page| {
+                json_page(project.list_component_dependencies(
+                    &project.module_id_for_path("input.tsx")?,
+                    "T1",
+                    Some(1),
+                    page,
+                )?)
+            },
+        ),
+        (
+            "package-entrypoints",
+            &["package", "entrypoint", "list", "@fixture/ui", "1.2.0"],
+            |project, page| {
+                json_page(project.list_package_entrypoints("@fixture/ui", "1.2.0", page)?)
+            },
+        ),
+        (
+            "package-dependents",
+            &["package", "dependent", "list", "@fixture/ui", "1.2.0"],
+            |project, page| {
+                json_page(project.list_package_dependents("@fixture/ui", "1.2.0", page)?)
+            },
+        ),
+        (
+            "package-import-dependents",
+            &[
+                "package",
+                "import-dependent",
+                "list",
+                "@fixture/ui",
+                "1.2.0",
+                "./feature",
+                "t1",
+            ],
+            |project, page| {
+                json_page(project.list_package_import_dependents(
+                    "@fixture/ui",
+                    "1.2.0",
+                    "./feature",
+                    "t1",
+                    page,
+                )?)
+            },
+        ),
     ];
     for (name, args, run) in cases {
         let root = fixture(name);
@@ -165,6 +230,28 @@ fn list_commands_share_pagination() -> Result<()> {
             "{name}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn package_entrypoint_export_lists_keep_totals_on_empty_pages() -> Result<()> {
+    let root = fixture("package-entrypoint-exports");
+    let args = [
+        "package",
+        "entrypoint",
+        "export",
+        "list",
+        "@fixture/ui",
+        "1.2.0",
+        "./feature",
+    ];
+    assert_eq!(list(&root, &args)?[0]["binding"], "t3");
+    let mut args = args.to_vec();
+    args.extend(["--page", "2", "--per-page", "1"]);
+    assert_eq!(
+        query(&root, &args)?,
+        json!({"rows":[],"totalRows":1,"page":2,"pageSize":1})
+    );
     Ok(())
 }
 

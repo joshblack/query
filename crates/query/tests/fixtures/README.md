@@ -61,9 +61,11 @@ export. Results are sorted by binding.
 Default exports use `default` as the binding. Named re-exports follow the
 referenced declaration to distinguish `type` from `value`.
 
-`list_imports` returns imports in source order. `specifier` is the string as
-written. `source` is the ID of the resolved module, or `null` when the
-specifier does not resolve to a file in the project (for example, `mod`).
+`list_imports` sorts by specifier, then imported name, before pagination.
+Rows with the same specifier and imported name retain source order.
+`specifier` is the string as written. `source` is the ID of the resolved
+module, or `null` when the specifier does not resolve to a file in the project
+(for example, `mod`).
 Default imports use `default` as the imported name, namespace imports use
 `*`, and aliased imports use the original name. Imports marked `type` have
 `"importKind": "type"`; other imports have `"importKind": "value"`.
@@ -79,7 +81,8 @@ appears once, with its lowest degree (a direct dependency has degree `1`):
 starting module are excluded.
 
 Set `args.maxDepth` to cap traversal (`0` returns no dependencies). Results
-sort by degree, then module ID, before applying `args.offset` and `args.limit`.
+sort by degree, then project-relative module path, before applying
+`args.offset` and `args.limit`.
 By default, depth and page size are unlimited, and the offset is `0`.
 
 `list_components` starts with exported JSX-producing components and follows
@@ -133,7 +136,7 @@ component `id`, its local `binding`, its `moduleId`, and its shortest `degree`
 from the starting component. IDs use `@path#binding` in fixtures. Named and
 default imports refer to the component's definition, not the import alias.
 Only components appear in the results, each once, and the starting component
-is excluded. Results sort by degree, then module ID and binding, before
+is excluded. Results sort by degree, then module path and binding, before
 pagination.
 
 `list_workspaces` runs from the case root with `"args": {}`. Results are
@@ -194,13 +197,14 @@ Package specs cover direct external dependencies and public entrypoints:
   declaring workspaces as `{ kind: "workspace", id }` and project modules
   that import the package as `{ kind: "module", id }`. Root and subpath
   imports both count. Workspace rows come first, then module rows; each group
-  is sorted by ID.
+  is sorted by project-relative path.
 - `list_package_import_dependents` also takes `args.subpath` and
   `args.imported`. Module rows identify files that import that binding.
   Component rows (`{ kind: "component", id }`) identify components that
   reference it. Use the exported name, not the local alias. A matching name
   from a different entrypoint does not count. Module rows come first, then
-  component rows; each group is sorted by ID.
+  component rows; each group is sorted by module path, then binding for
+  components.
 
 `query_fixture_specs` checks each request and its matching JSON output,
 without running queries or comparing results. Module and component selectors
@@ -210,8 +214,9 @@ manifest, and entrypoint selectors must name a public subpath.
 results for project and workspace queries and for module imports and exports,
 respectively. `component_render_fixtures` compares component lists and
 render trees, and `component_props_fixtures` compares declared props and
-defaults.
+defaults. `dependency_fixtures` and `package_fixtures` compare dependency
+graphs and package queries.
 
 ```sh
-cargo nextest run --workspace -E 'test(query_fixture_specs) | test(project_workspace_fixtures) | test(module_import_export_fixtures) | test(component_render_fixtures) | test(component_props_fixtures)'
+cargo nextest run --workspace -E 'binary(query_fixtures)'
 ```

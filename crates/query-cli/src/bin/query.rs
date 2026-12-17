@@ -35,10 +35,72 @@ enum Command {
 enum PackageCommand {
     /// List direct external packages across the project
     List(Page),
+    #[command(subcommand)]
+    Entrypoint(PackageEntrypointCommand),
+    #[command(subcommand)]
+    Dependent(PackageDependentCommand),
+    #[command(subcommand)]
+    ImportDependent(PackageImportDependentCommand),
+}
+
+#[derive(Args)]
+struct PackagePage {
+    /// External package name
+    package: String,
+    /// Package version
+    version: String,
+    #[command(flatten)]
+    page: Page,
+}
+
+#[derive(Subcommand)]
+enum PackageEntrypointCommand {
+    /// List public entrypoints of an installed package
+    List(PackagePage),
+    #[command(subcommand)]
+    Export(PackageExportCommand),
+}
+
+#[derive(Subcommand)]
+enum PackageExportCommand {
+    /// List the exports of a public package entrypoint
+    List {
+        #[command(flatten)]
+        package: PackagePage,
+        /// Public package subpath (. for the root)
+        subpath: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum PackageDependentCommand {
+    /// List workspaces and modules that depend on a package
+    List(PackagePage),
+}
+
+#[derive(Subcommand)]
+enum PackageImportDependentCommand {
+    /// List modules and components that reference a package export
+    List(PackageBindingPage),
+}
+
+#[derive(Args)]
+struct PackageBindingPage {
+    #[command(flatten)]
+    package: PackagePage,
+    /// Public package subpath (. for the root)
+    subpath: String,
+    /// Exported name (not the local import alias)
+    imported: String,
 }
 
 #[derive(Subcommand)]
 enum ModuleCommand {
+    /// Read a module's source and project-relative path
+    Source {
+        /// Module ID or project-relative path
+        module: String,
+    },
     /// Query JSX components
     #[command(subcommand)]
     Component(ModuleList),
@@ -48,12 +110,47 @@ enum ModuleCommand {
     /// Query named and default exports
     #[command(subcommand)]
     Export(ModuleList),
+    #[command(subcommand)]
+    Dependency(ModuleDependencyCommand),
+}
+
+#[derive(Subcommand)]
+enum ModuleDependencyCommand {
+    /// List a module's static dependencies
+    List {
+        /// Module ID or project-relative path
+        module: String,
+        #[command(flatten)]
+        depth: DepthPage,
+    },
+}
+
+#[derive(Subcommand)]
+enum ComponentDependencyCommand {
+    /// List a component's dependencies
+    List {
+        /// Component ID, or a module ID or path followed by # and a binding name
+        component: String,
+        #[command(flatten)]
+        depth: DepthPage,
+    },
+}
+
+#[derive(Args)]
+struct DepthPage {
+    /// Maximum dependency distance (unlimited by default)
+    #[arg(long)]
+    max_depth: Option<usize>,
+    #[command(flatten)]
+    page: Page,
 }
 
 #[derive(Subcommand)]
 enum ComponentCommand {
     /// List JSX components across the project
     List(Page),
+    #[command(subcommand)]
+    Dependency(ComponentDependencyCommand),
     /// List possible JSX trees returned by a component
     Render {
         /// Component ID, or a module ID or path followed by # and a binding name
@@ -262,8 +359,29 @@ fn run(cli: Cli) -> Result<()> {
             let (module, binding) = component_selector(&component)?;
             write_json(&project.props(&module_id(module)?, binding)?)
         }
+        Command::Component(ComponentCommand::Dependency(ComponentDependencyCommand::List {
+            component,
+            depth,
+        })) => {
+            let pagination = depth.page.pagination();
+            let rows = if let Ok(id) = component.parse::<ComponentId>() {
+                project.list_component_dependencies_by_id(&id, depth.max_depth, pagination)?
+            } else {
+                let (module, binding) = component_selector(&component)?;
+                project.list_component_dependencies(
+                    &module_id(module)?,
+                    binding,
+                    depth.max_depth,
+                    pagination,
+                )?
+            };
+            depth.page.write(rows)
+        }
         Command::Module(ModuleCommand::Component(ModuleList::List { module, page })) => {
             page.write(project.list_components(&module_id(&module)?, page.pagination())?)
+        }
+        Command::Module(ModuleCommand::Source { module }) => {
+            write_json(&project.module_source(&module_id(&module)?)?)
         }
         Command::Module(ModuleCommand::Import(ModuleList::List { module, page })) => {
             page.write(project.list_imports(&module_id(&module)?, page.pagination())?)
@@ -271,9 +389,69 @@ fn run(cli: Cli) -> Result<()> {
         Command::Module(ModuleCommand::Export(ModuleList::List { module, page })) => {
             page.write(project.list_exports(&module_id(&module)?, page.pagination())?)
         }
+        Command::Module(ModuleCommand::Dependency(ModuleDependencyCommand::List {
+            module,
+            depth,
+        })) => depth.page.write(project.list_dependencies(
+            &module_id(&module)?,
+            depth.max_depth,
+            depth.page.pagination(),
+        )?),
         Command::Package(PackageCommand::List(page)) => {
             page.write(project.list_packages(page.pagination())?)
         }
+        Command::Package(PackageCommand::Entrypoint(PackageEntrypointCommand::List(
+            PackagePage {
+                package,
+                version,
+                page,
+            },
+        ))) => {
+            page.write(project.list_package_entrypoints(&package, &version, page.pagination())?)
+        }
+        Command::Package(PackageCommand::Entrypoint(PackageEntrypointCommand::Export(
+            PackageExportCommand::List {
+                package:
+                    PackagePage {
+                        package,
+                        version,
+                        page,
+                    },
+                subpath,
+            },
+        ))) => page.write(project.list_package_entrypoint_exports(
+            &package,
+            &version,
+            &subpath,
+            page.pagination(),
+        )?),
+        Command::Package(PackageCommand::Dependent(PackageDependentCommand::List(
+            PackagePage {
+                package,
+                version,
+                page,
+            },
+        ))) => {
+            page.write(project.list_package_dependents(&package, &version, page.pagination())?)
+        }
+        Command::Package(PackageCommand::ImportDependent(PackageImportDependentCommand::List(
+            PackageBindingPage {
+                package:
+                    PackagePage {
+                        package,
+                        version,
+                        page,
+                    },
+                subpath,
+                imported,
+            },
+        ))) => page.write(project.list_package_import_dependents(
+            &package,
+            &version,
+            &subpath,
+            &imported,
+            page.pagination(),
+        )?),
         Command::Workspace(command) => match command {
             WorkspaceCommand::List(page) => page.write(project.list_workspaces(page.pagination())?),
             WorkspaceCommand::Get(workspace) => {

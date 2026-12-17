@@ -16,6 +16,8 @@ pub struct WorkspaceEntrypoint {
     pub id: EntrypointId,
     pub subpath: String,
     pub module_id: ModuleId,
+    #[serde(skip)]
+    pub path: String,
 }
 
 impl Project {
@@ -40,6 +42,7 @@ impl Project {
             rows.push(WorkspaceEntrypoint {
                 id: EntrypointId::new(*workspace, &subpath),
                 module_id: self.module_id(&module),
+                path: module,
                 subpath,
             });
         }
@@ -75,7 +78,11 @@ impl Project {
     }
 
     /// Concrete public subpaths. Wildcards expand to matching module files.
-    fn subpaths(&self, directory: &str, targets: &Targets<'_>) -> Result<BTreeSet<String>> {
+    pub(crate) fn subpaths(
+        &self,
+        directory: &str,
+        targets: &Targets<'_>,
+    ) -> Result<BTreeSet<String>> {
         let mut subpaths = BTreeSet::new();
         let mut files = None;
         let prefix = if directory == "." {
@@ -109,9 +116,13 @@ impl Project {
         Ok(subpaths)
     }
 
-    fn entrypoint_module(&self, directory: &str, subpath: &str, target: &str) -> Result<String> {
-        let label =
-            || format!("resolve entrypoint {subpath:?} in workspace {directory:?} to {target:?}");
+    pub(crate) fn entrypoint_module(
+        &self,
+        directory: &str,
+        subpath: &str,
+        target: &str,
+    ) -> Result<String> {
+        let label = || format!("resolve entrypoint {subpath:?} in {directory:?} to {target:?}");
         let module = normalize(".", target)
             .filter(|target| target != ".")
             .and_then(|target| normalize(directory, &target))

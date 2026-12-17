@@ -20,6 +20,8 @@ pub struct Prop {
     pub optional: Option<bool>,
     pub default: Option<String>,
     pub span: Span,
+    #[serde(skip)]
+    pub path: String,
 }
 
 pub(crate) fn collect_props(
@@ -75,6 +77,7 @@ pub(crate) fn collect_props(
                     optional: default.as_ref().map(|_| true),
                     default,
                     span: span_at(source, property.span),
+                    path: path.to_owned(),
                 });
             }
         }
@@ -216,6 +219,7 @@ impl Props<'_> {
                 optional: Some(property.optional),
                 default: None,
                 span: span_at(module.source, property.span),
+                path: module.path.to_owned(),
             };
             if let Some(existing) = self.rows.iter_mut().find(|prop| prop.name == name) {
                 *existing = row;

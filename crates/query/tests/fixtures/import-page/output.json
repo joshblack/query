@@ -2,7 +2,7 @@
   {
     "specifier": "mod",
     "source": null,
-    "imported": "t1",
+    "imported": "t2",
     "importKind": "value",
     "span": {
       "start": {

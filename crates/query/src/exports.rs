@@ -24,6 +24,8 @@ pub struct Export {
     pub binding: String,
     pub export_kind: ExportKind,
     pub span: Span,
+    #[serde(skip)]
+    pub path: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -275,13 +277,123 @@ fn declaration_has_values(declaration: &Declaration<'_>) -> bool {
     }
 }
 
-struct ExportReader<'a> {
+pub(crate) struct ExportReader<'a> {
     project: &'a Project,
     resolver: Resolver<'a>,
     modules: HashMap<String, Rc<Module>>,
 }
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ValueOrigin {
+    Module(String, String),
+    Package(String, String),
+}
+
 impl ExportReader<'_> {
+    pub(crate) fn new(project: &Project) -> ExportReader<'_> {
+        ExportReader {
+            project,
+            resolver: Resolver::new(project),
+            modules: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn value_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+    ) -> Result<Option<(String, String)>> {
+        Ok(self
+            .find_value_origin(path, name, None, &mut HashSet::new())?
+            .and_then(|origin| match origin {
+                ValueOrigin::Module(path, name) => Some((path, name)),
+                ValueOrigin::Package(_, _) => None,
+            }))
+    }
+
+    fn import_origin(
+        &mut self,
+        path: &str,
+        source: &str,
+        name: &str,
+        is_declared_package: Option<&dyn Fn(&str) -> bool>,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ValueOrigin>> {
+        let target = self.resolver.resolve(path, source)?;
+        if let Some(is_declared_package) = is_declared_package
+            && (target
+                .as_deref()
+                .is_some_and(|target| target.split('/').any(|part| part == "node_modules"))
+                || (target.is_none() && is_declared_package(source)))
+        {
+            return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
+        }
+        if let Some(target) = target
+            && self.project.module_file(&target).is_ok()
+        {
+            return self.find_value_origin(&target, name, is_declared_package, active);
+        }
+        Ok(None)
+    }
+
+    fn find_value_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        is_declared_package: Option<&dyn Fn(&str) -> bool>,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ValueOrigin>> {
+        let key = (path.to_owned(), name.to_owned());
+        if !active.insert(key.clone()) {
+            return Ok(None);
+        }
+        let result = self.own_value_origin(path, name, is_declared_package, active);
+        active.remove(&key);
+        result
+    }
+
+    fn own_value_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        is_declared_package: Option<&dyn Fn(&str) -> bool>,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ValueOrigin>> {
+        let module = self.module(path)?;
+        if let Some((binding, _)) = module.named.get(name) {
+            let (name, binding) = if let Binding::Local(local) = binding {
+                (local.as_str(), module.locals.get(local))
+            } else {
+                (name, Some(binding))
+            };
+            return match binding {
+                Some(Binding::Declared(ExportKind::Value)) => {
+                    Ok(Some(ValueOrigin::Module(path.to_owned(), name.to_owned())))
+                }
+                Some(Binding::Remote { source, name }) => {
+                    self.import_origin(path, source, name, is_declared_package, active)
+                }
+                _ => Ok(None),
+            };
+        }
+        if name != "default" {
+            let mut origin = None;
+            for (source, type_only) in &module.stars {
+                if !type_only
+                    && let Some(found) =
+                        self.import_origin(path, source, name, is_declared_package, active)?
+                {
+                    if origin.as_ref().is_some_and(|existing| existing != &found) {
+                        return Ok(None);
+                    }
+                    origin = Some(found);
+                }
+            }
+            return Ok(origin);
+        }
+        Ok(None)
+    }
+
     fn module(&mut self, path: &str) -> Result<Rc<Module>> {
         if let Some(module) = self.modules.get(path) {
             return Ok(Rc::clone(module));
@@ -378,11 +490,7 @@ pub(crate) fn list(
     path: &str,
     pagination: Pagination,
 ) -> Result<ListPage<Export>> {
-    let mut reader = ExportReader {
-        project,
-        resolver: Resolver::new(project),
-        modules: HashMap::new(),
-    };
+    let mut reader = ExportReader::new(project);
     let module = reader.module(path)?;
     let mut active = HashSet::new();
     pagination.try_collect(module.named.iter().map(|(binding, (_, span))| {
@@ -390,6 +498,7 @@ pub(crate) fn list(
             binding: binding.clone(),
             export_kind: reader.export_kind(path, binding, &mut active)?,
             span: *span,
+            path: path.to_owned(),
         })
     }))
 }

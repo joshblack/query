@@ -39,6 +39,12 @@ pub struct WorkspaceModule {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ModuleSource {
+    pub path: String,
+    pub source: String,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceDependency {
     pub name: String,
@@ -66,6 +72,7 @@ pub struct Project {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Manifest {
     name: Option<String>,
+    pub(crate) version: Option<String>,
     workspaces: WorkspacePatterns,
     dependencies: BTreeMap<String, String>,
     dev_dependencies: BTreeMap<String, String>,
@@ -296,6 +303,13 @@ impl Project {
         Ok(self.remember_module(path))
     }
 
+    /// Reads the source and project-relative path of a module.
+    pub fn module_source(&self, module: &ModuleId) -> Result<ModuleSource> {
+        let path = self.module_path(module)?;
+        let source = self.read_module(&path)?;
+        Ok(ModuleSource { path, source })
+    }
+
     pub(crate) fn remember_module(&self, path: String) -> ModuleId {
         let id = self.module_id(&path);
         self.module_paths.lock().unwrap().insert(id, path);
@@ -455,10 +469,29 @@ impl Project {
         Ok(slot.get_or_init(|| manifest))
     }
 
-    fn manifests(&self) -> impl Iterator<Item = Result<(&str, &Manifest)>> {
+    pub(crate) fn manifests(&self) -> impl Iterator<Item = Result<(&str, &Manifest)>> {
         self.workspaces
             .keys()
             .map(|path| Ok((path.as_str(), self.manifest(path)?)))
+    }
+
+    pub(crate) fn declaring_workspaces(
+        &self,
+        name: &str,
+        version: &str,
+    ) -> Result<BTreeSet<String>> {
+        let lockfile = self.lockfile()?;
+        let mut workspaces = BTreeSet::new();
+        for workspace in self.manifests() {
+            let (path, manifest) = workspace?;
+            if self
+                .packages(path, manifest, &lockfile)
+                .any(|p| p.name == name && p.version == version)
+            {
+                workspaces.insert(path.to_owned());
+            }
+        }
+        Ok(workspaces)
     }
 
     fn packages<'a>(

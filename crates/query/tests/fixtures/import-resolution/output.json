@@ -1,21 +1,5 @@
 [
   {
-    "specifier": "@src/z",
-    "source": "@src/z.ts",
-    "imported": "z",
-    "importKind": "value",
-    "span": {
-      "start": {
-        "line": 1,
-        "column": 1
-      },
-      "end": {
-        "line": 1,
-        "column": 27
-      }
-    }
-  },
-  {
     "specifier": "./a.js",
     "source": "@a.ts",
     "imported": "a",
@@ -44,6 +28,22 @@
       "end": {
         "line": 3,
         "column": 30
+      }
+    }
+  },
+  {
+    "specifier": "@src/z",
+    "source": "@src/z.ts",
+    "imported": "z",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 1
+      },
+      "end": {
+        "line": 1,
+        "column": 27
       }
     }
   },

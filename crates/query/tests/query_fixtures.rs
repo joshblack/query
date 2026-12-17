@@ -46,7 +46,7 @@ struct ProjectArgs {
 struct ModuleArgs {
     module: String,
     #[serde(rename = "maxDepth")]
-    _max_depth: Option<usize>,
+    max_depth: Option<usize>,
     offset: Option<usize>,
     limit: Option<usize>,
 }
@@ -56,11 +56,9 @@ struct ModuleArgs {
 struct ComponentArgs {
     component: String,
     #[serde(rename = "maxDepth")]
-    _max_depth: Option<usize>,
-    #[serde(rename = "offset")]
-    _offset: Option<usize>,
-    #[serde(rename = "limit")]
-    _limit: Option<usize>,
+    max_depth: Option<usize>,
+    offset: Option<usize>,
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -297,6 +295,29 @@ fn module_import_export_fixtures() -> Result<()> {
     })
 }
 
+#[test]
+fn dependency_fixtures() -> Result<()> {
+    assert_fixtures("dependency", |request| {
+        matches!(
+            request,
+            Request::ListDependencies(_) | Request::ListComponentDependencies(_)
+        )
+    })
+}
+
+#[test]
+fn package_fixtures() -> Result<()> {
+    assert_fixtures("package", |request| {
+        matches!(
+            request,
+            Request::ListPackageEntrypoints(_)
+                | Request::ListPackageEntrypointExports(_)
+                | Request::ListPackageDependents(_)
+                | Request::ListPackageImportDependents(_)
+        )
+    })
+}
+
 fn assert_fixtures(group: &str, includes: impl Fn(&Request) -> bool) -> Result<()> {
     let mut failures = Vec::new();
     let mut count = 0;
@@ -340,6 +361,73 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
     let pagination =
         |offset: Option<usize>, limit| Pagination::new(offset.unwrap_or_default(), limit);
     Ok(match request {
+        Request::ListDependencies(args) => (
+            serde_json::to_value(
+                project
+                    .list_dependencies(
+                        &ids.module(&args.module)?,
+                        args.max_depth,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
+            )?,
+            expected("module")?,
+        ),
+        Request::ListComponentDependencies(args) => (
+            serde_json::to_value(
+                project
+                    .list_component_dependencies_by_id(
+                        &ids.component(&args.component)?,
+                        args.max_depth,
+                        pagination(args.offset, args.limit),
+                    )?
+                    .rows,
+            )?,
+            expected("component")?,
+        ),
+        Request::ListPackageEntrypoints(args) => (
+            serde_json::to_value(
+                project
+                    .list_package_entrypoints(&args.package, &args.version, Pagination::default())?
+                    .rows,
+            )?,
+            expected("package")?,
+        ),
+        Request::ListPackageEntrypointExports(args) => (
+            serde_json::to_value(
+                project
+                    .list_package_entrypoint_exports(
+                        &args.package,
+                        &args.version,
+                        &args.subpath,
+                        Pagination::default(),
+                    )?
+                    .rows,
+            )?,
+            expected("export")?,
+        ),
+        Request::ListPackageDependents(args) => (
+            serde_json::to_value(
+                project
+                    .list_package_dependents(&args.package, &args.version, Pagination::default())?
+                    .rows,
+            )?,
+            expected("dependent")?,
+        ),
+        Request::ListPackageImportDependents(args) => (
+            serde_json::to_value(
+                project
+                    .list_package_import_dependents(
+                        &args.package,
+                        &args.version,
+                        &args.subpath,
+                        &args.imported,
+                        Pagination::default(),
+                    )?
+                    .rows,
+            )?,
+            expected("dependent")?,
+        ),
         Request::ListComponents(args) => (
             serde_json::to_value(
                 project
@@ -473,7 +561,6 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             )?,
             expected("workspace")?,
         ),
-        _ => anyhow::bail!("query not implemented"),
     })
 }
 
@@ -539,11 +626,21 @@ impl Placeholders {
             return;
         };
         for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            let kind = if id_kind == "dependent" {
+                match row.get("kind").and_then(Value::as_str) {
+                    Some("workspace") => "workspace",
+                    Some("module") => "module",
+                    Some("component") => "component",
+                    _ => id_kind,
+                }
+            } else {
+                id_kind
+            };
             for (field, value) in row.iter_mut() {
                 let Some(placeholder) = value.as_str() else {
                     continue;
                 };
-                let id = match (field.as_str(), id_kind) {
+                let id = match (field.as_str(), kind) {
                     ("workspaceId", _) | ("id", "workspace") => {
                         self.workspace(placeholder).map(|id| id.to_string())
                     }
