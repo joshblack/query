@@ -1030,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "query"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "query-bench"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "query-cli"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "query-native"
-version = "0.1.0"
+version = "0.0.0"
 dependencies = [
  "anyhow",
  "napi",
