@@ -14,11 +14,12 @@ npm install @joshblack/query
 ```
 
 The package is a Node-API addon. npm installs a prebuilt binary for your
-platform as an optional dependency. We publish binaries for macOS (arm64 and
-x64), Linux with glibc (arm64 and x64), and Windows (arm64 and x64).
+platform as an optional dependency. We publish binaries for macOS (Apple
+silicon), Linux with glibc (arm64 and x64), and Windows (arm64 and x64).
 
-Other platforms, including Linux with musl, are not supported yet. If you
-install with `--omit=optional`, the binary is skipped and `require` throws.
+Other platforms, including macOS on Intel and Linux with musl, are not
+supported yet. If you install with `--omit=optional`, the binary is skipped and
+`require` throws.
 
 The package does not declare an `engines` range yet. We develop and test it
 with Node.js 26.
