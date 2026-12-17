@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query-cli-darwin-x64",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "The darwin-x64 executable for @joshblack/query-cli",
   "license": "MIT",
   "repository": {
