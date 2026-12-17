@@ -1,11 +1,17 @@
 [
   {
-    "id": "@."
+    "id": "@.",
+    "path": ".",
+    "name": "t"
   },
   {
-    "id": "@packages/t1"
+    "id": "@packages/t1",
+    "path": "packages/t1",
+    "name": "t1"
   },
   {
-    "id": "@packages/t2"
+    "id": "@packages/t2",
+    "path": "packages/t2",
+    "name": "t2"
   }
 ]

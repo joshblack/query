@@ -1,0 +1,92 @@
+[
+  {
+    "id": "@direct.tsx#A",
+    "moduleId": "@direct.tsx",
+    "path": "direct.tsx",
+    "binding": "A",
+    "degree": 1,
+    "evidence": "explicit-prop",
+    "span": {
+      "start": {
+        "line": 7,
+        "column": 7
+      },
+      "end": {
+        "line": 7,
+        "column": 31
+      }
+    }
+  },
+  {
+    "id": "@direct.tsx#Spread",
+    "moduleId": "@direct.tsx",
+    "path": "direct.tsx",
+    "binding": "Spread",
+    "degree": 1,
+    "evidence": "possible-spread",
+    "span": {
+      "start": {
+        "line": 16,
+        "column": 7
+      },
+      "end": {
+        "line": 16,
+        "column": 31
+      }
+    }
+  },
+  {
+    "id": "@indirect.tsx#B",
+    "moduleId": "@indirect.tsx",
+    "path": "indirect.tsx",
+    "binding": "B",
+    "degree": 2,
+    "evidence": "downstream",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 10
+      },
+      "end": {
+        "line": 4,
+        "column": 15
+      }
+    }
+  },
+  {
+    "id": "@indirect.tsx#Possible",
+    "moduleId": "@indirect.tsx",
+    "path": "indirect.tsx",
+    "binding": "Possible",
+    "degree": 2,
+    "evidence": "possible-downstream",
+    "span": {
+      "start": {
+        "line": 12,
+        "column": 10
+      },
+      "end": {
+        "line": 12,
+        "column": 20
+      }
+    }
+  },
+  {
+    "id": "@indirect.tsx#C",
+    "moduleId": "@indirect.tsx",
+    "path": "indirect.tsx",
+    "binding": "C",
+    "degree": 3,
+    "evidence": "downstream",
+    "span": {
+      "start": {
+        "line": 8,
+        "column": 10
+      },
+      "end": {
+        "line": 8,
+        "column": 15
+      }
+    }
+  }
+]

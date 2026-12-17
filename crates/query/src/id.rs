@@ -2,7 +2,8 @@
 //!
 //! Each part is the xxHash3-64 of a project-relative key, written as 11
 //! base64url characters. IDs for items inside a workspace start with the
-//! workspace's hash, so a lookup only searches that workspace.
+//! workspace's hash, so a lookup only searches that workspace. Modules in an
+//! installed package start with the hash of the package directory instead.
 
 use std::{fmt, str::FromStr};
 
@@ -130,7 +131,8 @@ pub struct ModuleId {
 
 impl ModuleId {
     /// The ID of the module at `path`. `workspace` is the nearest workspace
-    /// that contains it, if any.
+    /// that contains it, if any. For a file in an installed package, it is
+    /// the package directory, such as `node_modules/@scope/name`.
     pub fn new(workspace: Option<WorkspaceId>, path: &str) -> Self {
         Self {
             workspace: workspace.map_or(NO_WORKSPACE, |workspace| workspace.0),
@@ -138,7 +140,8 @@ impl ModuleId {
         }
     }
 
-    /// The workspace that owns this module, if any.
+    /// The workspace that owns this module, if any. For a module in an
+    /// installed package, this identifies the package directory instead.
     pub fn workspace(&self) -> Option<WorkspaceId> {
         (self.workspace != NO_WORKSPACE).then_some(WorkspaceId(self.workspace))
     }
@@ -153,6 +156,45 @@ id_traits!(
     |parts| Self {
         workspace: parts[0],
         path: parts[1],
+    }
+);
+
+/// Identifies a component by its defining module and local binding.
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct ComponentId {
+    module: ModuleId,
+    binding: Part,
+}
+
+impl ComponentId {
+    pub fn new(module: ModuleId, binding: &str) -> Self {
+        Self {
+            module,
+            binding: Part::hash(binding),
+        }
+    }
+
+    pub fn module(&self) -> ModuleId {
+        self.module
+    }
+
+    pub(crate) fn matches_binding(&self, binding: &str) -> bool {
+        self.binding == Part::hash(binding)
+    }
+}
+
+id_traits!(
+    ComponentId,
+    "c_",
+    "component",
+    3,
+    |id| [id.module.workspace, id.module.path, id.binding],
+    |parts| Self {
+        module: ModuleId {
+            workspace: parts[0],
+            path: parts[1],
+        },
+        binding: parts[2],
     }
 );
 
@@ -200,11 +242,15 @@ mod tests {
     fn round_trips_and_rejects_other_kinds() -> Result<()> {
         let workspace = WorkspaceId::from_path("packages/a");
         let module = ModuleId::new(Some(workspace), "packages/a/index.ts");
+        let component = ComponentId::new(module, "Button");
         let entrypoint = EntrypointId::new(workspace, "./feature");
         let text = module.to_string();
         assert_eq!(text.len(), 2 + 2 * PART_LEN);
         assert_eq!(&text[2..2 + PART_LEN], &workspace.to_string()[2..]);
         assert_eq!(text.parse::<ModuleId>()?, module);
+        assert_eq!(component.to_string().parse::<ComponentId>()?, component);
+        assert_eq!(component.module(), module);
+        assert!(text.parse::<ComponentId>().is_err());
         assert_eq!(entrypoint.to_string().parse::<EntrypointId>()?, entrypoint);
         assert!(text.parse::<EntrypointId>().is_err());
         assert!("w_short".parse::<WorkspaceId>().is_err());

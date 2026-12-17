@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Export, Project, exports,
+    Export, ListPage, Pagination, Project, exports,
     id::{EntrypointId, ModuleId, WorkspaceId},
     project::{Manifest, is_module, normalize},
 };
@@ -16,13 +16,16 @@ pub struct WorkspaceEntrypoint {
     pub id: EntrypointId,
     pub subpath: String,
     pub module_id: ModuleId,
+    #[serde(skip)]
+    pub path: String,
 }
 
 impl Project {
     pub fn list_workspace_entrypoints(
         &self,
         workspace: &WorkspaceId,
-    ) -> Result<Vec<WorkspaceEntrypoint>> {
+        pagination: Pagination,
+    ) -> Result<ListPage<WorkspaceEntrypoint>> {
         let (directory, manifest) = self.workspace(workspace)?;
         let targets = Targets::from_manifest(manifest);
         let mut rows = Vec::new();
@@ -39,16 +42,18 @@ impl Project {
             rows.push(WorkspaceEntrypoint {
                 id: EntrypointId::new(*workspace, &subpath),
                 module_id: self.module_id(&module),
+                path: module,
                 subpath,
             });
         }
-        Ok(rows)
+        Ok(pagination.collect(rows.into_iter()))
     }
 
     pub fn list_workspace_entrypoint_exports(
         &self,
         entrypoint: &EntrypointId,
-    ) -> Result<Vec<Export>> {
+        pagination: Pagination,
+    ) -> Result<ListPage<Export>> {
         let (directory, manifest) = self.workspace(&entrypoint.workspace())?;
         let targets = Targets::from_manifest(manifest);
         let explicit = targets
@@ -69,11 +74,15 @@ impl Project {
             bail!("unknown workspace entrypoint {entrypoint}");
         };
         let module = self.entrypoint_module(directory, &subpath, &target)?;
-        exports::list(self, &module)
+        exports::list(self, &module, pagination)
     }
 
     /// Concrete public subpaths. Wildcards expand to matching module files.
-    fn subpaths(&self, directory: &str, targets: &Targets<'_>) -> Result<BTreeSet<String>> {
+    pub(crate) fn subpaths(
+        &self,
+        directory: &str,
+        targets: &Targets<'_>,
+    ) -> Result<BTreeSet<String>> {
         let mut subpaths = BTreeSet::new();
         let mut files = None;
         let prefix = if directory == "." {
@@ -107,9 +116,13 @@ impl Project {
         Ok(subpaths)
     }
 
-    fn entrypoint_module(&self, directory: &str, subpath: &str, target: &str) -> Result<String> {
-        let label =
-            || format!("resolve entrypoint {subpath:?} in workspace {directory:?} to {target:?}");
+    pub(crate) fn entrypoint_module(
+        &self,
+        directory: &str,
+        subpath: &str,
+        target: &str,
+    ) -> Result<String> {
+        let label = || format!("resolve entrypoint {subpath:?} in {directory:?} to {target:?}");
         let module = normalize(".", target)
             .filter(|target| target != ".")
             .and_then(|target| normalize(directory, &target))

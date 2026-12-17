@@ -2,20 +2,33 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{Mutex, OnceLock},
 };
 
 use anyhow::{Context, Result, ensure};
 use globset::{GlobBuilder, GlobSetBuilder};
 use ignore::WalkBuilder;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::id::{ModuleId, WorkspaceId};
+use crate::{
+    ListPage, Pagination,
+    id::{ModuleId, WorkspaceId},
+};
 
 #[derive(Debug, Serialize)]
 pub struct Workspace {
     pub id: WorkspaceId,
+    /// Relative to the project root, with `/` separators. `.` is the root.
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WorkspaceName {
+    name: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -23,6 +36,12 @@ pub struct WorkspaceModule {
     pub id: ModuleId,
     /// Relative to the project root, with `/` separators.
     pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModuleSource {
+    pub path: String,
+    pub source: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -40,18 +59,20 @@ pub struct Package {
     pub version: String,
 }
 
-/// A project rooted at one directory. IDs use project-relative paths prefixed with `@`.
+/// A project rooted at one directory. Workspace and module IDs are opaque.
 pub struct Project {
     pub(crate) root: PathBuf,
     /// Manifests load on first use, so discovery only checks that they exist.
     workspaces: BTreeMap<String, OnceLock<Manifest>>,
     ids: HashMap<WorkspaceId, String>,
+    module_paths: Mutex<HashMap<ModuleId, String>>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Manifest {
     name: Option<String>,
+    pub(crate) version: Option<String>,
     workspaces: WorkspacePatterns,
     dependencies: BTreeMap<String, String>,
     dev_dependencies: BTreeMap<String, String>,
@@ -168,28 +189,101 @@ impl Project {
             root,
             workspaces,
             ids,
+            module_paths: Mutex::default(),
         })
     }
 
-    pub fn list_workspaces(&self) -> Vec<Workspace> {
-        self.workspaces
-            .keys()
-            .map(|path| Workspace {
-                id: WorkspaceId::from_path(path),
-            })
-            .collect()
+    pub fn list_workspaces(&self, pagination: Pagination) -> Result<ListPage<Workspace>> {
+        if pagination != Pagination::default() || self.workspaces.len() < 64 {
+            return pagination.try_collect(self.workspaces());
+        }
+        let paths: Vec<_> = self.workspaces.keys().collect();
+        let rows: Vec<_> = paths
+            .into_par_iter()
+            .map(|path| self.workspace_row(path))
+            .collect();
+        pagination.try_collect(rows.into_iter())
     }
 
-    pub fn list_workspace_modules(&self, workspace: &WorkspaceId) -> Result<Vec<WorkspaceModule>> {
+    /// Iterates in path order, reading manifests only for the rows consumed.
+    pub fn workspaces(&self) -> impl ExactSizeIterator<Item = Result<Workspace>> + '_ {
+        self.workspaces.keys().map(|path| self.workspace_row(path))
+    }
+
+    /// Selects a workspace by ID, project-relative path, or unique manifest name.
+    /// IDs and paths take precedence over names.
+    pub fn lookup_workspace(&self, selector: &str) -> Result<Workspace> {
+        if let Ok(id) = selector.parse() {
+            let path = self
+                .ids
+                .get(&id)
+                .with_context(|| format!("unknown workspace {id}"))?;
+            return self.workspace_row(path);
+        }
+        if let Some(path) = normalize(".", selector)
+            && self.workspaces.contains_key(&path)
+        {
+            return self.workspace_row(&path);
+        }
+        let mut matched = None;
+        for workspace in self.list_workspaces(Pagination::default())?.rows {
+            if workspace.name.as_deref() != Some(selector) {
+                continue;
+            }
+            if let Some(previous) = &matched {
+                let previous: &Workspace = previous;
+                anyhow::bail!(
+                    "ambiguous workspace name {selector:?}: {:?} and {:?}; use a path or ID",
+                    previous.path,
+                    workspace.path
+                );
+            }
+            matched = Some(workspace);
+        }
+        matched.with_context(|| format!("unknown workspace {selector:?}"))
+    }
+
+    fn workspace_row(&self, path: &str) -> Result<Workspace> {
+        let name = match self.workspaces[path].get() {
+            Some(manifest) => manifest.name.clone(),
+            None => {
+                let file = self.root.join(path).join("package.json");
+                let metadata: WorkspaceName = read_optional(&file, json)?
+                    .with_context(|| format!("missing {}", file.display()))?;
+                metadata.name
+            }
+        };
+        Ok(Workspace {
+            id: WorkspaceId::from_path(path),
+            path: path.to_owned(),
+            name,
+        })
+    }
+
+    pub fn list_workspace_modules(
+        &self,
+        workspace: &WorkspaceId,
+        pagination: Pagination,
+    ) -> Result<ListPage<WorkspaceModule>> {
+        let files = self.workspace_module_files(workspace)?;
+        Ok(
+            pagination.collect(files.into_iter().map(|path| WorkspaceModule {
+                id: ModuleId::new(Some(*workspace), &path),
+                path,
+            })),
+        )
+    }
+
+    /// Source modules owned by a workspace, excluding nested workspaces' files.
+    pub(crate) fn workspace_module_files(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<BTreeSet<String>> {
         let (directory, _) = self.workspace(workspace)?;
         Ok(self
             .module_files(directory)?
             .into_iter()
             .filter(|file| self.owner(file) == Some(directory))
-            .map(|path| WorkspaceModule {
-                id: ModuleId::new(Some(*workspace), &path),
-                path,
-            })
             .collect())
     }
 
@@ -207,7 +301,140 @@ impl Project {
     }
 
     pub(crate) fn module_id(&self, file: &str) -> ModuleId {
-        ModuleId::new(self.owner(file).map(WorkspaceId::from_path), file)
+        let package = package_directory(file);
+        let owner = package.as_deref().or_else(|| self.owner(file));
+        ModuleId::new(owner.map(WorkspaceId::from_path), file)
+    }
+
+    /// Identifies an existing JS or TS file given its project-relative path.
+    pub fn module_id_for_path(&self, path: &str) -> Result<ModuleId> {
+        let path = normalize(".", path).with_context(|| format!("invalid module path {path:?}"))?;
+        self.module_file(&path)?;
+        Ok(self.remember_module(path))
+    }
+
+    /// Reads the source and project-relative path of a module.
+    pub fn module_source(&self, module: &ModuleId) -> Result<ModuleSource> {
+        let path = self.module_path(module)?;
+        let source = self.read_module(&path)?;
+        Ok(ModuleSource { path, source })
+    }
+
+    pub(crate) fn remember_module(&self, path: String) -> ModuleId {
+        let id = self.module_id(&path);
+        self.module_paths.lock().unwrap().insert(id, path);
+        id
+    }
+
+    pub(crate) fn module_path(&self, module: &ModuleId) -> Result<String> {
+        if let Some(path) = self.module_paths.lock().unwrap().get(module).cloned() {
+            return Ok(path);
+        }
+        let workspace = module.workspace();
+        let owner = workspace.map(|workspace| self.ids.get(&workspace).map(String::as_str));
+        if let (Some(workspace), Some(None)) = (workspace, owner) {
+            // Modules in installed packages use the package directory as
+            // their workspace, which source discovery never visits.
+            let directory = self
+                .installed_package_directory(workspace)?
+                .with_context(|| format!("unknown module {module}"))?;
+            let discovered: HashMap<_, _> = self
+                .export_target_files(&directory)?
+                .into_iter()
+                .map(|file| (self.module_id(&file), file))
+                .collect();
+            let result = discovered
+                .get(module)
+                .cloned()
+                .with_context(|| format!("unknown module {module}"));
+            self.module_paths.lock().unwrap().extend(discovered);
+            return result;
+        }
+        let owner = owner.flatten();
+        let directory = owner.unwrap_or(".");
+        let mut discovered: HashMap<_, _> = self
+            .module_files(directory)?
+            .into_iter()
+            .filter(|file| self.owner(file) == owner)
+            .map(|file| (ModuleId::new(workspace, &file), file))
+            .collect();
+        // Entrypoints may identify modules hidden by ignore rules.
+        if !discovered.contains_key(module)
+            && let Some(file) = self
+                .export_target_files(directory)?
+                .into_iter()
+                .find(|file| self.module_id(file) == *module)
+        {
+            discovered.insert(*module, file);
+        }
+        let result = discovered
+            .get(module)
+            .cloned()
+            .with_context(|| format!("unknown module {module}"));
+        self.module_paths.lock().unwrap().extend(discovered);
+        result
+    }
+
+    /// Finds the `node_modules` package directory, under the root or a
+    /// workspace, whose path hashes to `id`.
+    fn installed_package_directory(&self, id: WorkspaceId) -> Result<Option<String>> {
+        let mut pending: Vec<_> = self
+            .workspaces
+            .keys()
+            .map(String::as_str)
+            .chain(["."])
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|directory| normalize(directory, "node_modules"))
+            .collect();
+        while let Some(modules) = pending.pop() {
+            for child in children(&self.root, &modules)? {
+                if child.name.starts_with('.') {
+                    continue;
+                }
+                let path = join(&modules, &child.name);
+                let packages = if child.name.starts_with('@') {
+                    children(&self.root, &path)?
+                        .into_iter()
+                        .map(|package| (join(&path, &package.name), package.symlink))
+                        .collect()
+                } else {
+                    vec![(path, child.symlink)]
+                };
+                for (package, symlink) in packages {
+                    if WorkspaceId::from_path(&package) == id {
+                        return Ok(Some(package));
+                    }
+                    // Linked packages can point back into the project, so
+                    // only nested installs in real directories are searched.
+                    if !symlink {
+                        pending.push(join(&package, "node_modules"));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn module_file(&self, path: &str) -> Result<PathBuf> {
+        let file = self
+            .root
+            .join(path)
+            .canonicalize()
+            .with_context(|| format!("resolve {path}"))?;
+        ensure!(
+            file.starts_with(&self.root),
+            "{path} is outside the project"
+        );
+        ensure!(
+            is_module(Path::new(path)) && file.is_file(),
+            "{path} is not a module"
+        );
+        Ok(file)
+    }
+
+    pub(crate) fn read_module(&self, path: &str) -> Result<String> {
+        fs::read_to_string(self.module_file(path)?).with_context(|| format!("read {path}"))
     }
 
     pub(crate) fn module_files(&self, directory: &str) -> Result<BTreeSet<String>> {
@@ -243,7 +470,8 @@ impl Project {
     pub fn list_workspace_dependencies(
         &self,
         workspace: &WorkspaceId,
-    ) -> Result<Vec<WorkspaceDependency>> {
+        pagination: Pagination,
+    ) -> Result<ListPage<WorkspaceDependency>> {
         let (path, manifest) = self.workspace(workspace)?;
         let lockfile = self.lockfile()?;
         let mut rows = Vec::new();
@@ -259,27 +487,30 @@ impl Project {
             });
         }
         rows.sort_by(|a, b| (&a.name, a.kind).cmp(&(&b.name, b.kind)));
-        Ok(rows)
+        Ok(pagination.collect(rows.into_iter()))
     }
 
-    pub fn list_packages(&self) -> Result<Vec<Package>> {
+    pub fn list_packages(&self, pagination: Pagination) -> Result<ListPage<Package>> {
         let lockfile = self.lockfile()?;
         let mut packages = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
             packages.extend(self.packages(path, manifest, &lockfile));
         }
-        Ok(packages.into_iter().collect())
+        Ok(pagination.collect(packages.into_iter()))
     }
 
-    pub fn list_workspace_packages(&self, workspace: &WorkspaceId) -> Result<Vec<Package>> {
+    pub fn list_workspace_packages(
+        &self,
+        workspace: &WorkspaceId,
+        pagination: Pagination,
+    ) -> Result<ListPage<Package>> {
         let (path, manifest) = self.workspace(workspace)?;
         let lockfile = self.lockfile()?;
-        Ok(self
+        let packages = self
             .packages(path, manifest, &lockfile)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect())
+            .collect::<BTreeSet<_>>();
+        Ok(pagination.collect(packages.into_iter()))
     }
 
     pub(crate) fn workspace(&self, workspace: &WorkspaceId) -> Result<(&str, &Manifest)> {
@@ -301,10 +532,29 @@ impl Project {
         Ok(slot.get_or_init(|| manifest))
     }
 
-    fn manifests(&self) -> impl Iterator<Item = Result<(&str, &Manifest)>> {
+    pub(crate) fn manifests(&self) -> impl Iterator<Item = Result<(&str, &Manifest)>> {
         self.workspaces
             .keys()
             .map(|path| Ok((path.as_str(), self.manifest(path)?)))
+    }
+
+    pub(crate) fn declaring_workspaces(
+        &self,
+        name: &str,
+        version: &str,
+    ) -> Result<BTreeSet<String>> {
+        let lockfile = self.lockfile()?;
+        let mut workspaces = BTreeSet::new();
+        for workspace in self.manifests() {
+            let (path, manifest) = workspace?;
+            if self
+                .packages(path, manifest, &lockfile)
+                .any(|p| p.name == name && p.version == version)
+            {
+                workspaces.insert(path.to_owned());
+            }
+        }
+        Ok(workspaces)
     }
 
     fn packages<'a>(
@@ -372,6 +622,22 @@ impl Project {
             }
         }
         Ok(None)
+    }
+
+    /// The discovered workspace that an installed package directory links to.
+    pub(crate) fn installed_workspace(&self, package: &str) -> Result<Option<(&str, &Manifest)>> {
+        let Ok(target) = self.root.join(package).canonicalize() else {
+            return Ok(None);
+        };
+        let Ok(relative) = target.strip_prefix(&self.root) else {
+            return Ok(None);
+        };
+        let relative = relative_id_path(relative)?;
+        let key = if relative.is_empty() { "." } else { &relative };
+        match self.workspaces.get_key_value(key) {
+            Some((path, _)) => Ok(Some((path, self.manifest(path)?))),
+            None => Ok(None),
+        }
     }
 
     /// Reads the manifest in a project-relative directory outside discovery,
@@ -496,6 +762,19 @@ fn join(directory: &str, child: &str) -> String {
 /// Declarations that point at code in this project instead of the registry.
 fn is_local(specifier: &str) -> bool {
     specifier.starts_with("workspace:") || specifier.starts_with("link:")
+}
+
+/// The innermost installed package directory that contains `file`, such as
+/// `node_modules/@scope/name`.
+fn package_directory(file: &str) -> Option<String> {
+    let parts: Vec<_> = file.split('/').collect();
+    let index = parts.iter().rposition(|part| *part == "node_modules")?;
+    let length = if parts.get(index + 1)?.starts_with('@') {
+        3
+    } else {
+        2
+    };
+    (parts.len() > index + length).then(|| parts[..index + length].join("/"))
 }
 
 pub(crate) fn is_module(path: &Path) -> bool {

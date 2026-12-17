@@ -1,0 +1,18 @@
+[
+  {
+    "specifier": "@src/t",
+    "source": "@packages/shared/t.ts",
+    "imported": "t",
+    "importKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 1
+      },
+      "end": {
+        "line": 1,
+        "column": 27
+      }
+    }
+  }
+]

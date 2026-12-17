@@ -1,0 +1,18 @@
+[
+  {
+    "subpath": ".",
+    "binding": "Button"
+  },
+  {
+    "subpath": ".",
+    "binding": "Theme"
+  },
+  {
+    "subpath": ".",
+    "binding": "default"
+  },
+  {
+    "subpath": "./dialog",
+    "binding": "Dialog"
+  }
+]

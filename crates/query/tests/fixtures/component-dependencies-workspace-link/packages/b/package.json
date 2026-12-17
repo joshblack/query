@@ -1,0 +1,6 @@
+{
+  "name": "@fixture/b",
+  "dependencies": {
+    "@fixture/a": "*"
+  }
+}

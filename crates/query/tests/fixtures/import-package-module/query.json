@@ -1,0 +1,6 @@
+{
+  "query": "list_imports",
+  "args": {
+    "module": "@node_modules/@fixture/ui/index.js"
+  }
+}

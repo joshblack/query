@@ -1,0 +1,6 @@
+{
+  "query": "list_exports",
+  "args": {
+    "module": "@node_modules/@fixture/ui/node_modules/dep/index.js"
+  }
+}

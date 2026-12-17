@@ -2,6 +2,22 @@
   {
     "specifier": "./values",
     "source": "@values.ts",
+    "imported": "A",
+    "importKind": "type",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 1
+      },
+      "end": {
+        "line": 5,
+        "column": 18
+      }
+    }
+  },
+  {
+    "specifier": "./values",
+    "source": "@values.ts",
     "imported": "default",
     "importKind": "value",
     "span": {
@@ -20,22 +36,6 @@
     "source": "@values.ts",
     "imported": "z",
     "importKind": "value",
-    "span": {
-      "start": {
-        "line": 2,
-        "column": 1
-      },
-      "end": {
-        "line": 5,
-        "column": 18
-      }
-    }
-  },
-  {
-    "specifier": "./values",
-    "source": "@values.ts",
-    "imported": "A",
-    "importKind": "type",
     "span": {
       "start": {
         "line": 2,

@@ -1,9 +1,32 @@
+mod components;
+mod dependencies;
 mod entrypoints;
 mod exports;
 mod id;
+mod imports;
+mod insights;
+mod package_usage;
+mod packages;
+mod pagination;
 mod project;
+mod props;
+mod render;
+mod resolution;
+mod syntax;
 
+pub use components::{Component, ComponentDependency, ProjectComponent, ProjectComponents};
+pub use dependencies::ModuleDependency;
 pub use entrypoints::WorkspaceEntrypoint;
-pub use exports::{Export, ExportKind, Position, Span};
-pub use id::{EntrypointId, ModuleId, WorkspaceId};
-pub use project::{Package, Project, Workspace, WorkspaceDependency, WorkspaceModule};
+pub use exports::{Export, ExportKind};
+pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
+pub use imports::{Import, ImportKind};
+pub use insights::{ComponentAnalysis, ComponentImpact, ComponentReuse, ImpactEvidence};
+pub use package_usage::{UsedPackageEntrypoint, UsedPackageExport};
+pub use packages::{PackageDependent, PackageEntrypoint};
+pub use pagination::{ListPage, Pagination};
+pub use project::{
+    ModuleSource, Package, Project, Workspace, WorkspaceDependency, WorkspaceModule,
+};
+pub use props::Prop;
+pub use render::{RenderAttribute, RenderAttributeValue, RenderNode};
+pub use syntax::{Position, Span};

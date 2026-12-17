@@ -22,7 +22,7 @@ name = "primer-react"
 github = "primer/react"
 rev = "3a87b767beab6427e343327fd8f1e93a6b6f1111"
 
-# Builds the whole project (discovery and parsing) before listing workspaces.
+# Discover workspaces and return the first page.
 [[workload]]
 name = "primer-react/workspace-list"
 project = "primer-react"
@@ -30,7 +30,6 @@ args = ["workspace", "list", "--page", "1"]
 
 # A session of related queries against one input: discover workspaces, then
 # drill into one workspace's modules, dependencies, entrypoints, and exports.
-# Add module exports and dependency steps as those commands land.
 [[workload]]
 name = "primer-react/session"
 project = "primer-react"
@@ -41,3 +40,50 @@ steps = [
   ["workspace", "entrypoint", "list", "packages/rolldown-plugin-import-css"],
   ["workspace", "entrypoint", "export", "list", "packages/rolldown-plugin-import-css#."],
 ]
+
+[[workload]]
+name = "primer-react/module-import-export"
+project = "primer-react"
+steps = [
+  ["module", "import", "list", "packages/rolldown-plugin-import-css/src/index.ts"],
+  ["module", "export", "list", "packages/rolldown-plugin-import-css/src/index.ts"],
+]
+
+[[workload]]
+name = "primer-react/component-render"
+project = "primer-react"
+steps = [
+  ["module", "component", "list", "packages/react/src/Heading/Heading.tsx"],
+  ["component", "render", "packages/react/src/Heading/Heading.tsx#Heading"],
+]
+
+[[workload]]
+name = "primer-react/project-component-list"
+project = "primer-react"
+args = ["component", "list"]
+
+# Isolate import resolution, barrel traversal, component discovery, and rendering.
+[[workload]]
+name = "primer-react/module-imports"
+project = "primer-react"
+args = ["module", "import", "list", "packages/react/src/SelectPanel/SelectPanel.tsx"]
+
+[[workload]]
+name = "primer-react/barrel-exports"
+project = "primer-react"
+args = ["module", "export", "list", "packages/react/src/ActionList/index.ts"]
+
+[[workload]]
+name = "primer-react/module-components"
+project = "primer-react"
+args = ["module", "component", "list", "packages/react/src/Button/Button.tsx"]
+
+[[workload]]
+name = "primer-react/render-tree"
+project = "primer-react"
+args = ["component", "render", "packages/react/src/Spinner/Spinner.tsx#Spinner"]
+
+[[workload]]
+name = "primer-react/project-component-list-paged"
+project = "primer-react"
+args = ["component", "list", "--page", "2", "--per-page", "25"]

@@ -1,0 +1,7 @@
+{
+  "query": "list_used_package_entrypoints",
+  "args": {
+    "package": "@fixture/ui",
+    "version": "1.2.0"
+  }
+}

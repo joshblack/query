@@ -1,5 +1,6 @@
 [
   {
+    "id": "@input.tsx#default",
     "binding": "default",
     "span": {
       "start": {

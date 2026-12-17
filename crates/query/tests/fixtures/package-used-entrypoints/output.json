@@ -1,0 +1,14 @@
+[
+  {
+    "subpath": "."
+  },
+  {
+    "subpath": "./dialog"
+  },
+  {
+    "subpath": "./icons"
+  },
+  {
+    "subpath": "./styles"
+  }
+]
