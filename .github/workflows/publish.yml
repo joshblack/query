@@ -143,39 +143,10 @@ jobs:
         with:
           pattern: bindings-*
           path: artifacts
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # @joshblack/query and @joshblack/query-cli are a fixed changesets
-        # group, so they share a version and a release.
-        run: |
-          version="$(node -p 'require("./packages/query/package.json").version')"
-          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "Release v$version already exists"
-            exit 0
-          fi
-          notes=""
-          for package in query query-cli; do
-            changelog="packages/$package/CHANGELOG.md"
-            if [[ ! -f "$changelog" ]]; then
-              continue
-            fi
-            section="$(awk -v heading="## $version" '$0 == heading { found = 1; next } found && /^## / { exit } found { print }' "$changelog")"
-            if [[ -n "${section//[[:space:]]/}" ]]; then
-              notes+=$'## @joshblack/'"$package"$'\n'"$section"$'\n\n'
-            fi
-          done
-          gh release create "v$version" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "v$version" \
-            --notes "${notes:-Initial release of @joshblack/query and @joshblack/query-cli.}"
-      # Attach the query executables so tools like mise can install them from
+      # Package the query executables so tools like mise can install them from
       # the release. Asset names use Rust target triples so installers can
       # match them to the host platform.
-      - name: Upload executables to GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Package executables
         run: |
           version="$(node -p 'require("./packages/query/package.json").version')"
           declare -A targets=(
@@ -204,6 +175,43 @@ jobs:
           cd release-assets
           sha256sum "${assets[@]}" | sort -k 2 > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "v$version" "${assets[@]}" SHA256SUMS \
+      # Releases are immutable once published, so attach the executables to a
+      # draft release and publish it last. A rerun resumes an existing draft.
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # @joshblack/query and @joshblack/query-cli are a fixed changesets
+        # group, so they share a version and a release.
+        run: |
+          version="$(node -p 'require("./packages/query/package.json").version')"
+          if draft="$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null)"; then
+            if [[ "$draft" != "true" ]]; then
+              echo "Release v$version is already published"
+              exit 0
+            fi
+            echo "Resuming draft release v$version"
+          else
+            notes=""
+            for package in query query-cli; do
+              changelog="packages/$package/CHANGELOG.md"
+              if [[ ! -f "$changelog" ]]; then
+                continue
+              fi
+              section="$(awk -v heading="## $version" '$0 == heading { found = 1; next } found && /^## / { exit } found { print }' "$changelog")"
+              if [[ -n "${section//[[:space:]]/}" ]]; then
+                notes+=$'## @joshblack/'"$package"$'\n'"$section"$'\n\n'
+              fi
+            done
+            gh release create "v$version" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --target "$GITHUB_SHA" \
+              --title "v$version" \
+              --notes "${notes:-Initial release of @joshblack/query and @joshblack/query-cli.}"
+          fi
+          gh release upload "v$version" release-assets/* \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
+          gh release edit "v$version" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft=false
