@@ -1,0 +1,27 @@
+{
+  "name": "@joshblack/query-linux-arm64-gnu",
+  "version": "0.1.0",
+  "description": "The linux-arm64-gnu binary for @joshblack/query",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query-linux-arm64-gnu"
+  },
+  "files": [
+    "query.node"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "main": "query.node",
+  "publishConfig": {
+    "access": "public"
+  }
+}

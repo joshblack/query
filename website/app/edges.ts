@@ -1,4 +1,4 @@
-import type { QueryName } from "@query/native";
+import type { QueryName } from "@joshblack/query";
 import { pageLink, type Search } from "./nodes";
 
 export interface View {

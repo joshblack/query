@@ -1,0 +1,86 @@
+name: release
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      publish: ${{ steps.unpublished.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          cache_key: "{{default}}-${{ github.job }}"
+      - run: npm ci
+      # Opens or updates the release pull request while changesets are pending.
+      # Publishing happens in the publish workflow since our native bindings
+      # are built on a runner for each platform.
+      - name: Create release pull request
+        id: changesets
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          github-token: ${{ github.token }}
+          version-script: npm run version-packages
+          commit-message: "chore: release"
+          pr-title: "chore: release"
+      # Only publish when this push is the merge of the release pull request
+      # that changesets/action opened, not any other push to main.
+      - name: Check for a merged release pull request
+        id: release
+        if: steps.changesets.outputs.has-changesets == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '
+            map(select(
+              .merged_at != null
+              and .base.ref == "main"
+              and .head.ref == "changeset-release/main"
+              and .head.repo.full_name == env.GITHUB_REPOSITORY
+            )) | first | .number // empty
+          ')"
+          if [[ -n "$pr" ]]; then
+            echo "$GITHUB_SHA merges release pull request #$pr"
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$GITHUB_SHA is not a release pull request merge"
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check for an unpublished version
+        id: unpublished
+        if: steps.release.outputs.merged == 'true'
+        run: |
+          version="$(node -p 'require("./packages/query/package.json").version')"
+          if npm view "@joshblack/query@$version" version > /dev/null 2>&1; then
+            echo "@joshblack/query@$version is already published"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "@joshblack/query@$version is not published yet"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/publish.yml
+    with:
+      dry-run: false
+    secrets: inherit

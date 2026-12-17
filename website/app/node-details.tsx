@@ -1,4 +1,4 @@
-import type { QueryRequest } from "@query/native";
+import type { QueryRequest } from "@joshblack/query";
 import { queryLocalProject } from "./explore/native";
 import { definitionFor, isFilterable, requestFrom } from "./explore/queries";
 import { Results } from "./explore/results";

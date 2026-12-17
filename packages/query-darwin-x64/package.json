@@ -1,0 +1,24 @@
+{
+  "name": "@joshblack/query-darwin-x64",
+  "version": "0.1.0",
+  "description": "The darwin-x64 binary for @joshblack/query",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query-darwin-x64"
+  },
+  "files": [
+    "query.node"
+  ],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "main": "query.node",
+  "publishConfig": {
+    "access": "public"
+  }
+}

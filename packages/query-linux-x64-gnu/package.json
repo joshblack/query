@@ -1,0 +1,27 @@
+{
+  "name": "@joshblack/query-linux-x64-gnu",
+  "version": "0.1.0",
+  "description": "The linux-x64-gnu binary for @joshblack/query",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/joshblack/query.git",
+    "directory": "packages/query-linux-x64-gnu"
+  },
+  "files": [
+    "query.node"
+  ],
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "libc": [
+    "glibc"
+  ],
+  "main": "query.node",
+  "publishConfig": {
+    "access": "public"
+  }
+}
