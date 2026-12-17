@@ -59,8 +59,10 @@ export const packageImportDependents: View = {
   query: "package-import-dependents",
 };
 
-export function viewLink(path: string, view: View, selection?: Search) {
-  return pageLink(path, {
+export function viewLink(href: string, view: View, selection?: Search) {
+  const url = new URL(href, "http://localhost");
+  return pageLink(url.pathname, {
+    ...Object.fromEntries(url.searchParams),
     ...selection,
     view: view.key,
   });
