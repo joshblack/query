@@ -5,6 +5,11 @@ use query::Pagination;
 use serde::Deserialize;
 use serde_json::Value;
 
+#[path = "support/package_source.rs"]
+mod package_source;
+
+use package_source::PackageSource;
+
 #[derive(Deserialize)]
 #[serde(
     tag = "query",
@@ -103,6 +108,10 @@ struct PackageEntrypointArgs {
     package: String,
     version: String,
     subpath: String,
+    #[serde(default)]
+    source: PackageSource,
+    #[serde(default, rename = "includeSource")]
+    include_source: bool,
 }
 
 #[derive(Deserialize)]
@@ -170,7 +179,7 @@ impl Request {
                     is_public_subpath(&args.subpath),
                     "expected a public subpath"
                 );
-                Ok(())
+                args.source.validate(&args.package, &args.version)
             }
             Self::ListUsedPackageExports(args) => {
                 validate_package(&args.package, &args.version)?;
@@ -396,7 +405,14 @@ fn assert_fixtures(group: &str, includes: impl Fn(&Request) -> bool) -> Result<(
 }
 
 fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
-    let project = query::Project::open(path)?;
+    let download = match &request {
+        Request::ListPackageEntrypointExports(args) => {
+            args.source.prepare(&args.package, &args.version)?
+        }
+        _ => None,
+    };
+    let root = download.as_ref().map_or(path, tempfile::TempDir::path);
+    let project = query::Project::open(root)?;
     let ids = Placeholders::new(&project)?;
     let expected = |field: &str| -> Result<Value> {
         let mut output: Value = read_json(&path.join("output.json"))?;
@@ -453,7 +469,8 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             expected("package")?,
         ),
         Request::ListPackageEntrypointExports(args) => (
-            serde_json::to_value(
+            package_export_rows(
+                root,
                 project
                     .list_package_entrypoint_exports(
                         &args.package,
@@ -462,6 +479,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
                         Pagination::default(),
                     )?
                     .rows,
+                args.include_source,
             )?,
             expected("export")?,
         ),
@@ -672,6 +690,45 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             expected("workspace")?,
         ),
     })
+}
+
+fn package_export_rows(root: &Path, rows: Vec<query::Export>, include: bool) -> Result<Value> {
+    let Some(first) = rows.first().filter(|_| include) else {
+        return Ok(serde_json::to_value(rows)?);
+    };
+    let path = fixture_file(&root.canonicalize()?, &root.join(&first.path))?;
+    let source = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let offset = |position: query::Position| -> Option<usize> {
+        let start = if position.line == 1 {
+            0
+        } else {
+            source.match_indices('\n').nth(position.line - 2)?.0 + 1
+        };
+        let line = source[start..].split('\n').next()?;
+        let mut column = 1;
+        for (byte, ch) in line.char_indices() {
+            if column == position.column {
+                return Some(start + byte);
+            }
+            column += ch.len_utf16();
+        }
+        (column == position.column).then_some(start + line.len())
+    };
+    let mut output = serde_json::to_value(&rows)?;
+    for (row, value) in rows
+        .iter()
+        .zip(output.as_array_mut().context("expected rows")?)
+    {
+        let start = offset(row.span.start).context("invalid export span start")?;
+        let end = offset(row.span.end).context("invalid export span end")?;
+        value["sourceText"] = Value::String(
+            source
+                .get(start..end)
+                .context("invalid export span")?
+                .into(),
+        );
+    }
+    Ok(output)
 }
 
 /// Translates fixture placeholders (`@path`, `@workspace#subpath`) into the

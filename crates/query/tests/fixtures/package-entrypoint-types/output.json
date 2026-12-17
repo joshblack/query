@@ -5,7 +5,8 @@
     "span": {
       "start": { "line": 1, "column": 8 },
       "end": { "line": 3, "column": 2 }
-    }
+    },
+    "sourceText": "interface Options {\n  uppercase?: boolean;\n}"
   },
   {
     "binding": "format",
@@ -13,6 +14,7 @@
     "span": {
       "start": { "line": 5, "column": 17 },
       "end": { "line": 5, "column": 83 }
-    }
+    },
+    "sourceText": "declare function format(value: string, options?: Options): string;"
   }
 ]
