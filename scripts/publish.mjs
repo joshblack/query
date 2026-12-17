@@ -1,14 +1,25 @@
-// Publishes the platform packages (packages/query-*) and then @joshblack/query.
+// Publishes the platform packages and then the packages that depend on them:
 //
-// Each platform package needs its query.node binding. Pass --bindings with a
-// directory of bindings-<platform>/query.node folders, which is the layout of
-// the publish workflow's artifacts:
+//   packages/query-<platform>      then  @joshblack/query      (query.node)
+//   packages/query-cli-<platform>  then  @joshblack/query-cli  (query or query.exe)
+//
+// Each platform package needs its binary. Pass --bindings with a directory of
+// bindings-<platform> folders, which is the layout of the publish workflow's
+// artifacts. Each folder has query.node and the CLI executable (query, or
+// query.exe on Windows):
+//
+//   artifacts/
+//     bindings-darwin-arm64/query.node
+//     bindings-darwin-arm64/query
+//     bindings-win32-x64-msvc/query.node
+//     bindings-win32-x64-msvc/query.exe
+//     ...
 //
 //   gh run download <run-id> --pattern 'bindings-*' --dir artifacts
 //   node scripts/publish.mjs --bindings artifacts --dry-run
 //
 // Options:
-//   --bindings <dir>  copy bindings from <dir>/bindings-<platform>/query.node
+//   --bindings <dir>  copy binaries from <dir>/bindings-<platform>/
 //   --dry-run         run npm publish with --dry-run
 //   --provenance      run npm publish with --provenance (CI only)
 //
@@ -17,6 +28,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   readFileSync,
@@ -48,45 +60,86 @@ const { values: options } = parseArgs({
 const registry = "https://registry.npmjs.org/";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const packages = join(root, "packages");
-const main = join(packages, "query");
-const mainManifestPath = join(main, "package.json");
-const mainSource = readFileSync(mainManifestPath, "utf8");
-const mainManifest = JSON.parse(mainSource);
 
-const platforms = readdirSync(packages)
-  .filter((entry) => {
-    return entry.startsWith("query-");
-  })
-  .toSorted()
-  .map((entry) => {
-    const dir = join(packages, entry);
-    const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-    return {
-      dir,
-      platform: entry.slice("query-".length),
-      manifest,
-    };
-  });
+function readManifest(dir) {
+  const path = join(dir, "package.json");
+  const source = readFileSync(path, "utf8");
+  return {
+    path,
+    source,
+    manifest: JSON.parse(source),
+  };
+}
+
+// Matches the platform part of a directory name, like `darwin-arm64` in
+// `query-darwin-arm64` or `query-cli-darwin-arm64`.
+const platformPattern = /^(darwin|linux|win32)-/;
+
+function platformPackages(prefix, binary) {
+  return readdirSync(packages)
+    .filter((entry) => {
+      return entry.startsWith(prefix) && platformPattern.test(entry.slice(prefix.length));
+    })
+    .toSorted()
+    .map((entry) => {
+      const dir = join(packages, entry);
+      const platform = entry.slice(prefix.length);
+      return {
+        dir,
+        platform,
+        binary: binary(platform),
+        ...readManifest(dir),
+      };
+    });
+}
+
+const groups = [
+  {
+    dir: join(packages, "query"),
+    platforms: platformPackages("query-", () => {
+      return "query.node";
+    }),
+    executable: false,
+  },
+  {
+    dir: join(packages, "query-cli"),
+    platforms: platformPackages("query-cli-", (platform) => {
+      return platform.startsWith("win32-") ? "query.exe" : "query";
+    }),
+    executable: true,
+  },
+].map((group) => {
+  return {
+    ...group,
+    ...readManifest(group.dir),
+  };
+});
 
 const errors = [];
-for (const { dir, platform, manifest } of platforms) {
-  if (options.bindings !== undefined) {
-    const binding = join(options.bindings, `bindings-${platform}`, "query.node");
-    if (existsSync(binding)) {
-      copyFileSync(binding, join(dir, "query.node"));
+for (const group of groups) {
+  if (group.platforms.length === 0) {
+    errors.push(`No platform packages found for ${group.manifest.name} in ${packages}`);
+  }
+  for (const { dir, platform, binary, manifest } of group.platforms) {
+    const destination = join(dir, binary);
+    if (options.bindings !== undefined) {
+      const source = join(options.bindings, `bindings-${platform}`, binary);
+      if (existsSync(source)) {
+        copyFileSync(source, destination);
+      }
+    }
+    if (!existsSync(destination)) {
+      errors.push(`${manifest.name} is missing ${destination}`);
+    } else if (group.executable && !platform.startsWith("win32-")) {
+      // Artifacts do not keep file modes, and npm packs the mode we set here.
+      chmodSync(destination, 0o755);
+    }
+    if (manifest.version !== group.manifest.version) {
+      errors.push(
+        `${manifest.name}@${manifest.version} does not match ${group.manifest.name}@${group.manifest.version}`,
+      );
     }
   }
-  if (!existsSync(join(dir, "query.node"))) {
-    errors.push(`${manifest.name} is missing ${join(dir, "query.node")}`);
-  }
-  if (manifest.version !== mainManifest.version) {
-    errors.push(
-      `${manifest.name}@${manifest.version} does not match @joshblack/query@${mainManifest.version}`,
-    );
-  }
-}
-if (platforms.length === 0) {
-  errors.push(`No platform packages found in ${packages}`);
 }
 if (errors.length > 0) {
   console.error(`Cannot publish:\n  ${errors.join("\n  ")}`);
@@ -140,14 +193,18 @@ function publish(dir, name, version) {
   });
 }
 
-const licenses = [
-  main,
-  ...platforms.map(({ dir }) => {
-    return dir;
-  }),
-].map((dir) => {
-  return join(dir, "LICENSE");
-});
+const licenses = groups
+  .flatMap((group) => {
+    return [
+      group.dir,
+      ...group.platforms.map(({ dir }) => {
+        return dir;
+      }),
+    ];
+  })
+  .map((dir) => {
+    return join(dir, "LICENSE");
+  });
 
 try {
   for (const license of licenses) {
@@ -156,28 +213,36 @@ try {
 
   // The platform packages are added as optional dependencies at publish time
   // so that local and CI installs do not depend on them being published.
-  const optionalDependencies = {};
-  for (const { manifest } of platforms) {
-    optionalDependencies[manifest.name] = manifest.version;
+  for (const group of groups) {
+    const optionalDependencies = {};
+    for (const { manifest } of group.platforms) {
+      optionalDependencies[manifest.name] = manifest.version;
+    }
+    writeFileSync(
+      group.path,
+      `${JSON.stringify(
+        {
+          ...group.manifest,
+          optionalDependencies,
+        },
+        null,
+        2,
+      )}\n`,
+    );
   }
-  writeFileSync(
-    mainManifestPath,
-    `${JSON.stringify(
-      {
-        ...mainManifest,
-        optionalDependencies,
-      },
-      null,
-      2,
-    )}\n`,
-  );
 
-  for (const { dir, manifest } of platforms) {
-    publish(dir, manifest.name, manifest.version);
+  for (const group of groups) {
+    for (const { dir, manifest } of group.platforms) {
+      publish(dir, manifest.name, manifest.version);
+    }
   }
-  publish(main, mainManifest.name, mainManifest.version);
+  for (const group of groups) {
+    publish(group.dir, group.manifest.name, group.manifest.version);
+  }
 } finally {
-  writeFileSync(mainManifestPath, mainSource);
+  for (const group of groups) {
+    writeFileSync(group.path, group.source);
+  }
   for (const license of licenses) {
     rmSync(license, {
       force: true,

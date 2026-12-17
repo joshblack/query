@@ -1,0 +1,33 @@
+{
+  "$schema": "https://turborepo.dev/schema.v2.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "description": "Compiles the query executable from our Rust workspace.",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!*.test.mts",
+        "!tsconfig.json",
+        "$TURBO_ROOT$/crates/query/**",
+        "!$TURBO_ROOT$/crates/query/tests/**",
+        "$TURBO_ROOT$/crates/query-cli/**",
+        "!$TURBO_ROOT$/crates/query-cli/tests/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      "outputs": ["query", "query.exe"],
+      "env": ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_*", "CARGO_PROFILE_*"],
+      "passThroughEnv": ["CARGO_*", "RUSTUP_*", "MISE_*", "MBX_*"]
+    },
+    "test": {
+      "description": "Installs the packed CLI and runs it against the shared Rust fixtures.",
+      "dependsOn": ["build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/query/tests/fixtures/**",
+        "$TURBO_ROOT$/packages/query-cli-*/package.json"
+      ]
+    }
+  }
+}

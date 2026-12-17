@@ -7,4 +7,8 @@ node_modules/
 /website/.env.local
 /packages/query/*.node
 /packages/query-*/*.node
+/packages/query-cli/query
+/packages/query-cli/query.exe
+/packages/query-cli-*/query
+/packages/query-cli-*/query.exe
 .turbo

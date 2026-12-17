@@ -15,11 +15,13 @@ const { data } = await queryProject("/path/to/project", {
 
 ## Packages
 
-| Package                                             | Description                                                               |
-| :-------------------------------------------------- | :------------------------------------------------------------------------ |
-| [`@joshblack/query`](packages/query)                | Node.js API for running queries against a project. Start here.            |
-| [`@joshblack/query-<platform>`](#platform-packages) | Prebuilt native binaries for `@joshblack/query`. Installed automatically. |
-| [`website`](website)                                | A private Next.js explorer for browsing projects with `@joshblack/query`. |
+| Package                                                 | Description                                                                       |
+| :------------------------------------------------------ | :-------------------------------------------------------------------------------- |
+| [`@joshblack/query`](packages/query)                    | Node.js API for running queries against a project. Start here.                    |
+| [`@joshblack/query-cli`](packages/query-cli)            | The `query` command line tool, installed from npm.                                |
+| [`@joshblack/query-<platform>`](#platform-packages)     | Prebuilt native binaries for `@joshblack/query`. Installed automatically.         |
+| [`@joshblack/query-cli-<platform>`](#platform-packages) | Prebuilt `query` executables for `@joshblack/query-cli`. Installed automatically. |
+| [`website`](website)                                    | A private Next.js explorer for browsing projects with `@joshblack/query`.         |
 
 The engine is written in Rust:
 
@@ -31,28 +33,32 @@ The engine is written in Rust:
 
 ### Platform packages
 
-`@joshblack/query` installs one of these as an optional dependency, so you
-should not need to install them directly:
+`@joshblack/query` and `@joshblack/query-cli` each install one of these as an
+optional dependency, so you should not need to install them directly:
 
-- [`@joshblack/query-darwin-arm64`](packages/query-darwin-arm64)
-- [`@joshblack/query-darwin-x64`](packages/query-darwin-x64)
-- [`@joshblack/query-linux-arm64-gnu`](packages/query-linux-arm64-gnu)
-- [`@joshblack/query-linux-x64-gnu`](packages/query-linux-x64-gnu)
-- [`@joshblack/query-win32-arm64-msvc`](packages/query-win32-arm64-msvc)
-- [`@joshblack/query-win32-x64-msvc`](packages/query-win32-x64-msvc)
+| Platform              | `@joshblack/query`                                                     | `@joshblack/query-cli`                                                         |
+| :-------------------- | :--------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| macOS (Apple silicon) | [`@joshblack/query-darwin-arm64`](packages/query-darwin-arm64)         | [`@joshblack/query-cli-darwin-arm64`](packages/query-cli-darwin-arm64)         |
+| macOS (Intel)         | [`@joshblack/query-darwin-x64`](packages/query-darwin-x64)             | [`@joshblack/query-cli-darwin-x64`](packages/query-cli-darwin-x64)             |
+| Linux arm64 (glibc)   | [`@joshblack/query-linux-arm64-gnu`](packages/query-linux-arm64-gnu)   | [`@joshblack/query-cli-linux-arm64-gnu`](packages/query-cli-linux-arm64-gnu)   |
+| Linux x64 (glibc)     | [`@joshblack/query-linux-x64-gnu`](packages/query-linux-x64-gnu)       | [`@joshblack/query-cli-linux-x64-gnu`](packages/query-cli-linux-x64-gnu)       |
+| Windows arm64         | [`@joshblack/query-win32-arm64-msvc`](packages/query-win32-arm64-msvc) | [`@joshblack/query-cli-win32-arm64-msvc`](packages/query-cli-win32-arm64-msvc) |
+| Windows x64           | [`@joshblack/query-win32-x64-msvc`](packages/query-win32-x64-msvc)     | [`@joshblack/query-cli-win32-x64-msvc`](packages/query-cli-win32-x64-msvc)     |
 
 ## Repository layout
 
 ```text
 crates/
-  query/          Rust library and query fixtures (tests/fixtures)
-  query-cli/      `query` CLI
-  query-bench/    Benchmarks (results in benchmarks/)
+  query/              Rust library and query fixtures (tests/fixtures)
+  query-cli/          `query` CLI
+  query-bench/        Benchmarks (results in benchmarks/)
 packages/
-  query/          @joshblack/query: Node-API binding, types, and docs
-  query-<target>/ Platform packages with the prebuilt binary
-website/          Next.js explorer
-scripts/          Release and lockfile scripts
+  query/              @joshblack/query: Node-API binding, types, and docs
+  query-<target>/     Platform packages with the prebuilt binary
+  query-cli/          @joshblack/query-cli: npm wrapper for the `query` CLI
+  query-cli-<target>/ Platform packages with the prebuilt `query` executable
+website/              Next.js explorer
+scripts/              Release and lockfile scripts
 ```
 
 ## Contributing
@@ -92,9 +98,9 @@ dev server with `npm run dev -w website`:
 QUERY_PROJECTS='[{"name":"owner/repo","root":"/path/to/checkout"}]'
 ```
 
-If your change affects consumers of `@joshblack/query`, add a changeset with
-`npm run changeset`. See [AGENTS.md](AGENTS.md) for commit, pull request, and
-performance guidelines.
+If your change affects consumers of `@joshblack/query` or
+`@joshblack/query-cli`, add a changeset with `npm run changeset`. See
+[AGENTS.md](AGENTS.md) for commit, pull request, and performance guidelines.
 
 ## License
 

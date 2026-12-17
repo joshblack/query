@@ -32,7 +32,9 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/crates/query/tests/fixtures/**",
-        "$TURBO_ROOT$/packages/query-*/package.json"
+        "$TURBO_ROOT$/packages/query-darwin-*/package.json",
+        "$TURBO_ROOT$/packages/query-linux-*/package.json",
+        "$TURBO_ROOT$/packages/query-win32-*/package.json"
       ]
     }
   }
