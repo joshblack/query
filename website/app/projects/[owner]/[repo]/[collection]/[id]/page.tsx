@@ -7,7 +7,7 @@ import {
   viewLink,
   workspaceViews,
 } from "../../../../../edges";
-import { nodeParents, projectWorkspaceIds, queryLocalProject } from "../../../../../explore/native";
+import { lookupWorkspace, nodeParents, projectWorkspaceIds } from "../../../../../explore/native";
 import Loading from "../../../../../loading";
 import { NodeDetails, type Search } from "../../../../../node-details";
 import { moduleLink, nodePath, pageLink } from "../../../../../nodes";
@@ -102,19 +102,11 @@ async function entityTitle(
   query: string,
 ) {
   if (collection === "workspaces" && query !== "workspace") {
-    const workspace = await queryLocalProject(project, { query: "workspace", target: id }).catch(
-      () => {
-        return undefined;
-      },
-    );
-    const data = workspace?.data;
-    if (typeof data === "object" && data !== null) {
-      if ("name" in data && typeof data.name === "string") {
-        return data.name;
-      }
-      if ("path" in data && typeof data.path === "string") {
-        return data.path;
-      }
+    const workspace = await lookupWorkspace(project, id).catch(() => {
+      return undefined;
+    });
+    if (workspace) {
+      return workspace.name ?? workspace.path;
     }
   }
   return title;

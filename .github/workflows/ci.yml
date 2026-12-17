@@ -91,3 +91,5 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
       - run: npm ci
       - run: npx turbo run build test
+      - name: Check that index.d.ts matches the Rust API
+        run: git diff --exit-code -- packages/query/index.d.ts

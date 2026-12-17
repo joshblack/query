@@ -5,8 +5,8 @@ workspace, module, component, entrypoint, and package mean here.
 
 `@joshblack/query` reads a JavaScript or TypeScript project from disk and
 answers questions about it. It parses source with [oxc](https://oxc.rs), and it
-does not run your code or your build. Each `queryProject` call opens the
-project fresh, runs on a background thread, and resolves with JSON.
+does not run your code or your build. Each query function opens the
+project fresh, runs on a background thread, and resolves with plain objects.
 
 ## How the pieces fit together
 
@@ -80,12 +80,10 @@ not move. See [IDs](ids.md).
 
 ## What results look like
 
-Every call resolves with `{ data, diagnostics }`:
-
-- List queries return `{ rows, totalRows, page, pageSize }` in `data`.
-- Single-item queries (`workspace`, `module-source`, `component-props`, and
-  `component-render`) return their own shape.
+- List functions resolve with `{ rows, totalRows, page, pageSize, diagnostics }`.
+- Single-item functions (`lookupWorkspace`, `moduleSource`, `componentProps`,
+  and `componentRender`) resolve with their own shape.
 - `diagnostics` lists modules that component queries skipped because they
   could not be parsed.
 
-See [Queries](queries.md) for the full request and result reference.
+See [Queries](queries.md) for the full function and result reference.

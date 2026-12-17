@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { queryLocalProject } from "../../../explore/native";
+import { lookupWorkspace } from "../../../explore/native";
 import { TableLoading } from "../../../loading";
 import { NodeDetails } from "../../../node-details";
 import { nodePath, type Search } from "../../../nodes";
@@ -62,10 +62,10 @@ export default function ProjectOverview({
 
 async function RootWorkspace({ project: projectInput }: { project: Promise<Project> }) {
   const project = await projectInput;
-  const result = await queryLocalProject(project, { query: "workspace", target: "." }).then(
-    ({ data }) => {
+  const result = await lookupWorkspace(project, ".").then(
+    (root) => {
       return {
-        root: data as { id: string; path: string; name?: string },
+        root,
       };
     },
     (problem: unknown) => {

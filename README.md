@@ -4,11 +4,9 @@ Query JavaScript and TypeScript projects: workspaces, modules, imports and
 exports, React components and props, and how packages are used.
 
 ```ts
-import { queryProject } from "@joshblack/query";
+import { listComponentImpact } from "@joshblack/query";
 
-const { data } = await queryProject("/path/to/project", {
-  query: "component-impact",
-  target: "Button",
+const data = await listComponentImpact("/path/to/project", "Button", {
   package: "@primer/react",
 });
 ```

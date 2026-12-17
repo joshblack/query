@@ -32,15 +32,13 @@ with Node.js 26.
 
 ## Usage
 
-`queryProject` opens a project root and runs one query. Results come back as
-plain JSON.
+Each query is an async function that opens a project root and resolves with
+plain, typed objects.
 
 ```ts
-import { queryProject } from "@joshblack/query";
+import { listModuleImports } from "@joshblack/query";
 
-const { data } = await queryProject("/path/to/project", {
-  query: "module-imports",
-  target: "input.ts",
+const data = await listModuleImports("/path/to/project", "input.ts", {
   page: 1,
   pageSize: 1,
 });
@@ -64,19 +62,20 @@ const { data } = await queryProject("/path/to/project", {
   ],
   "totalRows": 4,
   "page": 1,
-  "pageSize": 1
+  "pageSize": 1,
+  "diagnostics": []
 }
 ```
 
 The package is CommonJS with named exports, so both
-`import { queryProject } from "@joshblack/query"` and
-`const { queryProject } = require("@joshblack/query")` work.
+`import { listModuleImports } from "@joshblack/query"` and
+`const { listModuleImports } = require("@joshblack/query")` work.
 
 To learn more, check out the [docs](./docs/AGENTS.md):
 
 - [Getting started](./docs/references/getting-started.md)
 - [Overview](./docs/references/overview.md) of the project model and IDs
-- [Queries](./docs/references/queries.md), including pagination and filters
+- [Queries](./docs/references/queries.md), including every function and pagination
 - [Workspaces](./docs/references/workspaces.md),
   [modules](./docs/references/modules.md),
   [components](./docs/references/components.md), and

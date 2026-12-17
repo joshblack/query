@@ -1,5 +1,5 @@
 import { sourceFiles } from "./github-source";
-import { queryLocalProject } from "./native";
+import { listProjectComponents } from "./native";
 import type { Project } from "../project-config";
 import { ResultTable } from "./result-table";
 
@@ -23,8 +23,7 @@ function parseDiagnostic(text: string): Diagnostic {
 
 export async function ProjectDiagnostics({ project }: { project: Promise<Project> }) {
   const resolved = await project;
-  const { diagnostics } = await queryLocalProject(resolved, {
-    query: "components",
+  const { diagnostics } = await listProjectComponents(resolved, {
     page: 1,
     pageSize: 1,
   });

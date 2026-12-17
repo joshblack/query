@@ -32,37 +32,35 @@ If loading fails, the error names the platform package it expected:
 
 ## 2. Import it
 
-The package is CommonJS and exports two functions: `queryProject` and
-`nodeParents`.
+The package is CommonJS with named exports: one async function per query, plus
+`nodeParents`. See [Queries](queries.md#functions) for the full list.
 
 ```ts
 // ESM
-import { nodeParents, queryProject } from "@joshblack/query";
+import { listWorkspaces, nodeParents } from "@joshblack/query";
 ```
 
 ```js
 // CommonJS
-const { queryProject, nodeParents } = require("@joshblack/query");
+const { listWorkspaces, nodeParents } = require("@joshblack/query");
 ```
 
-Types come from `index.d.ts`. `QueryRequest`, `QueryName`, and `QueryResult`
-are exported as types:
+Types come from `index.d.ts`. Option and result types such as `PageOptions`,
+`WorkspacePage`, and `Workspace` are exported as types:
 
 ```ts
-import type { QueryRequest } from "@joshblack/query";
+import type { Workspace } from "@joshblack/query";
 ```
 
 ## 3. Run a first query
 
-Pass the project root (the directory with the root `package.json`) and a
-request. A relative root resolves against `process.cwd()`.
+Pass the project root (the directory with the root `package.json`). A relative
+root resolves against `process.cwd()`.
 
 ```ts
-import { queryProject } from "@joshblack/query";
+import { listWorkspaceModules, listWorkspaces } from "@joshblack/query";
 
-const { data, diagnostics } = await queryProject("/path/to/project", {
-  query: "workspaces",
-});
+const data = await listWorkspaces("/path/to/project");
 ```
 
 For a monorepo with a few packages, `data` looks like this:
@@ -93,7 +91,8 @@ For a monorepo with a few packages, `data` looks like this:
   ],
   "totalRows": 4,
   "page": 1,
-  "pageSize": 4
+  "pageSize": 4,
+  "diagnostics": []
 }
 ```
 
@@ -102,29 +101,18 @@ modules they had to skip.
 
 ## 4. Chain a second query
 
-`data` is typed as `unknown`, so check its shape before reading it. Then feed
-an ID from one result into the next request. IDs select exactly one item, so
-they are the safest way to chain queries.
+Feed an ID from one result into the next query. IDs select exactly one item,
+so they are the safest way to chain queries.
 
 ```ts
-function listRows(data: unknown): Array<Record<string, unknown>> {
-  if (typeof data !== "object" || data === null || !("rows" in data) || !Array.isArray(data.rows)) {
-    throw new Error("Expected a list result");
-  }
-  return data.rows;
-}
-
-const workspace = listRows(data).find((row) => {
+const workspace = data.rows.find((row) => {
   return row.path === "packages/t1";
 });
-if (typeof workspace?.id !== "string") {
-  throw new Error("Expected a workspace ID");
+if (!workspace) {
+  throw new Error("Expected the packages/t1 workspace");
 }
 
-const { data: modules } = await queryProject("/path/to/project", {
-  query: "workspace-modules",
-  target: workspace.id,
-});
+const modules = await listWorkspaceModules("/path/to/project", workspace.id);
 ```
 
 ```json
@@ -141,13 +129,14 @@ const { data: modules } = await queryProject("/path/to/project", {
   ],
   "totalRows": 2,
   "page": 1,
-  "pageSize": 2
+  "pageSize": 2,
+  "diagnostics": []
 }
 ```
 
-See [Queries](queries.md) for the result shape of each query.
+See [Queries](queries.md) for the arguments and result shape of each function.
 
 ## Next steps
 
 - [Overview](overview.md) of workspaces, modules, components, and packages
-- [Queries](queries.md) for every query name, pagination, and filters
+- [Queries](queries.md) for every function, its options, and pagination

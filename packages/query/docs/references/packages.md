@@ -4,22 +4,22 @@
 entrypoints and exports of an installed package, or finding where a package
 version and its exports are used.
 
-Package queries take `package` (the npm name, such as `@fixture/ui`) and
-`version` (an exact version, such as `1.2.0`). Use the `name` and `version`
-from a [`packages`](#packages-and-workspace-packages) row so they match what
+Package functions take the package `name` (such as `@fixture/ui`) and
+`version` (an exact version, such as `1.2.0`) after `root`. Use the `name` and `version`
+from a [`listPackages`](#listpackages-and-listworkspacepackages) row so they match what
 the project declares.
 
 ## Choosing a query
 
 | Question                                                    | Query                                                                |
 | :---------------------------------------------------------- | :------------------------------------------------------------------- |
-| Which packages and versions does the project use?           | [`packages`](#packages-and-workspace-packages)                       |
-| Which packages does one workspace use?                      | [`workspace-packages`](#packages-and-workspace-packages)             |
-| What entrypoints and exports does an installed version have? | [`package-entrypoints`](#package-entrypoints), [`package-entrypoint-exports`](#package-entrypoint-exports) |
-| Which workspaces and modules depend on a version?           | [`package-dependents`](#package-dependents)                          |
-| Which modules import one export directly?                   | [`package-import-dependents`](#package-import-dependents)            |
-| Which entrypoints and exports does the project actually use? | [`used-package-entrypoints`](#used-package-entrypoints), [`used-package-exports`](#used-package-exports) |
-| What uses an export, including through local re-exports?    | [`package-export-dependents`](#package-export-dependents)            |
+| Which packages and versions does the project use?           | [`listPackages`](#listpackages-and-listworkspacepackages)                       |
+| Which packages does one workspace use?                      | [`listWorkspacePackages`](#listpackages-and-listworkspacepackages)             |
+| What entrypoints and exports does an installed version have? | [`listPackageEntrypoints`](#listpackageentrypoints), [`listPackageEntrypointExports`](#listpackageentrypointexports) |
+| Which workspaces and modules depend on a version?           | [`listPackageDependents`](#listpackagedependents)                          |
+| Which modules import one export directly?                   | [`listPackageImportDependents`](#listpackageimportdependents)            |
+| Which entrypoints and exports does the project actually use? | [`listUsedPackageEntrypoints`](#listusedpackageentrypoints), [`listUsedPackageExports`](#listusedpackageexports) |
+| What uses an export, including through local re-exports?    | [`listPackageExportDependents`](#listpackageexportdependents)            |
 
 ## How versions match
 
@@ -33,16 +33,14 @@ A module uses a package version when:
 This lets usage queries work before `npm install`, and keeps two versions of
 the same package apart in a monorepo.
 
-## `packages` and `workspace-packages`
+## `listPackages` and `listWorkspacePackages`
 
-`packages` lists direct external dependencies from every workspace manifest.
-`workspace-packages` takes a workspace `target` and lists only that
+`listPackages` lists direct external dependencies from every workspace manifest.
+`listWorkspacePackages` takes a workspace selector and lists only that
 workspace's declarations.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "packages",
-});
+const data = await listPackages(root);
 ```
 
 ```json
@@ -67,7 +65,8 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 4,
   "page": 1,
-  "pageSize": 4
+  "pageSize": 4,
+  "diagnostics": []
 }
 ```
 
@@ -79,10 +78,10 @@ const { data } = await queryProject(root, {
   `peerDependencies` all count.
 - Transitive packages and local links (`workspace:` and `link:` specifiers, or
   lockfile links) are not listed. Use
-  [`workspace-dependencies`](workspaces.md#workspace-dependencies) to see
+  [`listWorkspaceDependencies`](workspaces.md#listworkspacedependencies) to see
   those.
 
-## `package-entrypoints`
+## `listPackageEntrypoints`
 
 Lists the public entrypoints of an installed package version, sorted by
 subpath. The package must be installed in `node_modules` with a
@@ -90,11 +89,7 @@ subpath. The package must be installed in `node_modules` with a
 `package <name>@<version> is not installed`.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "package-entrypoints",
-  package: "@fixture/ui",
-  version: "1.2.0",
-});
+const data = await listPackageEntrypoints(root, "@fixture/ui", "1.2.0");
 ```
 
 ```json
@@ -113,30 +108,26 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 2,
   "page": 1,
-  "pageSize": 2
+  "pageSize": 2,
+  "diagnostics": []
 }
 ```
 
 Subpaths follow the same `exports`, `module`, and `main` rules as
-[`workspace-entrypoints`](workspaces.md#workspace-entrypoints).
+[`listWorkspaceEntrypoints`](workspaces.md#listworkspaceentrypoints).
 
-## `package-entrypoint-exports`
+## `listPackageEntrypointExports`
 
-Lists the exports of one entrypoint of an installed package. Takes `package`,
+Lists the exports of one entrypoint of an installed package. Takes `name`,
 `version`, and `subpath` (`.` for the root). Rows match
-[`module-exports`](modules.md#module-exports), with `spanPath` inside
+[`listModuleExports`](modules.md#listmoduleexports), with `spanPath` inside
 `node_modules`.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "package-entrypoint-exports",
-  package: "@fixture/ui",
-  version: "1.2.0",
-  subpath: ".",
-});
+const data = await listPackageEntrypointExports(root, "@fixture/ui", "1.2.0", ".");
 ```
 
-## `package-dependents`
+## `listPackageDependents`
 
 Lists workspaces that declare a package version, then modules that import it.
 
@@ -164,7 +155,8 @@ Lists workspaces that declare a package version, then modules that import it.
   ],
   "totalRows": 4,
   "page": 1,
-  "pageSize": 4
+  "pageSize": 4,
+  "diagnostics": []
 }
 ```
 
@@ -172,20 +164,14 @@ Lists workspaces that declare a package version, then modules that import it.
   both count. Only `import` declarations count, not re-exports.
 - Each group sorts by project-relative path.
 
-## `package-import-dependents`
+## `listPackageImportDependents`
 
 Lists modules that import a specific export from a specific entrypoint, then
-components in those modules that use it. Takes `package`, `version`,
+components in those modules that use it. Takes `name`, `version`,
 `subpath`, and `imported`.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "package-import-dependents",
-  package: "@fixture/ui",
-  version: "1.2.0",
-  subpath: "./feature",
-  imported: "t1",
-});
+const data = await listPackageImportDependents(root, "@fixture/ui", "1.2.0", "./feature", "t1");
 ```
 
 ```json
@@ -209,7 +195,8 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 3,
   "page": 1,
-  "pageSize": 3
+  "pageSize": 3,
+  "diagnostics": []
 }
 ```
 
@@ -218,11 +205,11 @@ const { data } = await queryProject(root, {
 - The import must come from that exact entrypoint. Importing `t1` from
   `@fixture/ui` does not match `subpath: "./feature"`.
 - Only direct imports count. To follow local re-exports and barrels, use
-  [`package-export-dependents`](#package-export-dependents).
+  [`listPackageExportDependents`](#listpackageexportdependents).
 - Module rows come first, then component rows. Each group sorts by module
   path, and components then by binding.
 
-## `used-package-entrypoints`
+## `listUsedPackageEntrypoints`
 
 Lists the package subpaths that the project imports or re-exports, sorted by
 subpath. It does not need the package to be installed.
@@ -256,17 +243,18 @@ export { Icon } from "@fixture/ui/icons";
   ],
   "totalRows": 4,
   "page": 1,
-  "pageSize": 4
+  "pageSize": 4,
+  "diagnostics": []
 }
 ```
 
 Side-effect imports, type-only imports, namespace imports, and re-exports all
 count. `@fixture/ui-extra` is a different package.
 
-## `used-package-exports`
+## `listUsedPackageExports`
 
 Lists the `{ subpath, binding }` pairs that the project imports or re-exports
-by name, sorted by subpath and then binding. Set `subpath` to limit rows to
+by name, sorted by subpath and then binding. Set the `subpath` option to limit rows to
 one entrypoint.
 
 For a module like this:
@@ -301,7 +289,8 @@ export * from "@fixture/ui/unknown";
   ],
   "totalRows": 4,
   "page": 1,
-  "pageSize": 4
+  "pageSize": 4,
+  "diagnostics": []
 }
 ```
 
@@ -309,12 +298,12 @@ export * from "@fixture/ui/unknown";
   local alias.
 - A namespace import or `export *` alone names no binding, so `./icons` and
   `./unknown` have no rows here. Use
-  [`used-package-entrypoints`](#used-package-entrypoints) to see them.
+  [`listUsedPackageEntrypoints`](#listusedpackageentrypoints) to see them.
 
-## `package-export-dependents`
+## `listPackageExportDependents`
 
 Lists everything that uses a package export, directly or through local
-re-exports. Takes `package`, `version`, `subpath`, and `imported`.
+re-exports. Takes `name`, `version`, `subpath`, and `imported`.
 
 ```ts
 // base.ts
@@ -339,13 +328,13 @@ export function Consumer() {
 ```
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "package-export-dependents",
-  package: "@fixture/ui",
-  version: "1.2.0",
-  subpath: "./controls",
-  imported: "Button",
-});
+const data = await listPackageExportDependents(
+  root,
+  "@fixture/ui",
+  "1.2.0",
+  "./controls",
+  "Button",
+);
 ```
 
 ```json
@@ -392,7 +381,8 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 8,
   "page": 1,
-  "pageSize": 8
+  "pageSize": 8,
+  "diagnostics": []
 }
 ```
 
@@ -403,6 +393,6 @@ const { data } = await queryProject(root, {
 - Workspace rows are the workspaces that own a matching module. Module rows
   are every module on a path from the package to a use. Component rows are
   components that reference the imported binding.
-- `package-import-dependents` returns no rows for this example, since no
+- `listPackageImportDependents` returns no rows for this example, since no
   module imports `Button` from `@fixture/ui/controls` directly.
 - Workspace rows come first, then modules, then components.

@@ -25,7 +25,11 @@
     "type-check": "tsc --noEmit"
   },
   "devDependencies": {
+    "@napi-rs/cli": "^3.12.0",
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
+  },
+  "napi": {
+    "binaryName": "query"
   }
 }

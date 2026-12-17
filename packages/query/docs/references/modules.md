@@ -3,21 +3,18 @@
 **Use when:** reading a module's source, imports, or exports, or walking its
 static dependency graph.
 
-Module queries take a module selector in `target`: a module ID or a
+Module functions take a module selector after `root`: a module ID or a
 project-relative file path such as `src/index.ts`. Modules are JS and TS files
 (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`). To list
 components in a module, see
-[`module-components`](components.md#components-and-module-components).
+[`listModuleComponents`](components.md#listprojectcomponents-and-listmodulecomponents).
 
-## `module-source`
+## `moduleSource`
 
 Resolves with the module's path and full text.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "module-source",
-  target: "input.ts",
-});
+const data = await moduleSource(root, "input.ts");
 ```
 
 ```json
@@ -27,16 +24,13 @@ const { data } = await queryProject(root, {
 }
 ```
 
-## `module-imports`
+## `listModuleImports`
 
 Lists one row per imported binding, sorted by specifier and then imported
 name.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "module-imports",
-  target: "values.ts",
-});
+const data = await listModuleImports(root, "values.ts");
 ```
 
 ```json
@@ -57,7 +51,8 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 1,
   "page": 1,
-  "pageSize": 1
+  "pageSize": 1,
+  "diagnostics": []
 }
 ```
 
@@ -73,7 +68,7 @@ const { data } = await queryProject(root, {
 
 Aliases do not change `imported`. For `import { t1 as t3 } from "mod"`,
 `imported` is `t1`. Side-effect imports (`import "./setup"`) and re-exports
-produce no rows here. Use [`module-dependencies`](#module-dependencies) to
+produce no rows here. Use [`listModuleDependencies`](#listmoduledependencies) to
 include them. Neither query follows dynamic `import()` calls.
 
 Resolution follows relative paths (with extension and `index` lookups), path
@@ -83,17 +78,18 @@ a module ID, and you can pass it to other module queries. An installed link to
 a workspace resolves to the workspace's own files, not the `node_modules`
 path.
 
-## `module-exports`
+## `listModuleExports`
 
 Lists the module's own named and default exports, sorted by binding.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "module-exports",
-  target: "input.ts",
-  filter: "binding:t1",
+const data = await listModuleExports(root, "input.ts", {
+  page: 1,
+  pageSize: 1,
 });
 ```
+
+For a module with six exports, the first page is:
 
 ```json
 {
@@ -108,9 +104,10 @@ const { data } = await queryProject(root, {
       "spanPath": "input.ts"
     }
   ],
-  "totalRows": 1,
+  "totalRows": 6,
   "page": 1,
-  "pageSize": 1
+  "pageSize": 1,
+  "diagnostics": []
 }
 ```
 
@@ -122,16 +119,13 @@ const { data } = await queryProject(root, {
   re-exports (`export { a } from "./x"`) and `export * as ns from "./x"` are.
 - `span` covers the declaration or specifier.
 
-## `module-dependencies`
+## `listModuleDependencies`
 
 Lists every module that the target reaches through static imports and
 re-exports, sorted by `degree` and then path.
 
 ```ts
-const { data } = await queryProject(root, {
-  query: "module-dependencies",
-  target: "input.ts",
-});
+const data = await listModuleDependencies(root, "input.ts");
 ```
 
 ```json
@@ -150,7 +144,8 @@ const { data } = await queryProject(root, {
   ],
   "totalRows": 2,
   "page": 1,
-  "pageSize": 2
+  "pageSize": 2,
+  "diagnostics": []
 }
 ```
 

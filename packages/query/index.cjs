@@ -57,6 +57,32 @@ function load() {
 const binding = load();
 
 // Assign each export by name so Node's CommonJS export analysis exposes them as
-// named exports to ESM consumers (`import { queryProject } from "@joshblack/query"`).
-exports.queryProject = binding.queryProject;
+// named exports to ESM consumers (`import { listWorkspaces } from "@joshblack/query"`).
+exports.componentProps = binding.componentProps;
+exports.componentRender = binding.componentRender;
+exports.listComponentDependencies = binding.listComponentDependencies;
+exports.listComponentImpact = binding.listComponentImpact;
+exports.listComponentReuse = binding.listComponentReuse;
+exports.listModuleComponents = binding.listModuleComponents;
+exports.listModuleDependencies = binding.listModuleDependencies;
+exports.listModuleExports = binding.listModuleExports;
+exports.listModuleImports = binding.listModuleImports;
+exports.listPackageDependents = binding.listPackageDependents;
+exports.listPackageEntrypointExports = binding.listPackageEntrypointExports;
+exports.listPackageEntrypoints = binding.listPackageEntrypoints;
+exports.listPackageExportDependents = binding.listPackageExportDependents;
+exports.listPackageImportDependents = binding.listPackageImportDependents;
+exports.listPackages = binding.listPackages;
+exports.listProjectComponents = binding.listProjectComponents;
+exports.listUsedPackageEntrypoints = binding.listUsedPackageEntrypoints;
+exports.listUsedPackageExports = binding.listUsedPackageExports;
+exports.listWorkspaceComponents = binding.listWorkspaceComponents;
+exports.listWorkspaceDependencies = binding.listWorkspaceDependencies;
+exports.listWorkspaceEntrypointExports = binding.listWorkspaceEntrypointExports;
+exports.listWorkspaceEntrypoints = binding.listWorkspaceEntrypoints;
+exports.listWorkspaceModules = binding.listWorkspaceModules;
+exports.listWorkspacePackages = binding.listWorkspacePackages;
+exports.listWorkspaces = binding.listWorkspaces;
+exports.lookupWorkspace = binding.lookupWorkspace;
+exports.moduleSource = binding.moduleSource;
 exports.nodeParents = binding.nodeParents;

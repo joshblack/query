@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+const packageDir = fileURLToPath(new URL(".", import.meta.url));
 const { values } = parseArgs({
   options: {
     target: {
@@ -11,12 +13,63 @@ const { values } = parseArgs({
     },
     out: {
       type: "string",
-      default: fileURLToPath(new URL(".", import.meta.url)),
+      default: packageDir,
     },
   },
 });
 
 const cwd = fileURLToPath(new URL("../..", import.meta.url));
+const out = resolve(values.out);
+
+function bin(name, path) {
+  const require = createRequire(import.meta.url);
+  return join(dirname(require.resolve(`${name}/package.json`)), path);
+}
+
+// Local builds use the napi CLI, which also writes `index.d.ts` from the Rust
+// API. We build the rest of the workspace first so the CLI stays fresh too.
+if (values.target === undefined) {
+  execFileSync("cargo", ["build", "--workspace", "--exclude", "query-native", "--release"], {
+    cwd,
+    stdio: "inherit",
+  });
+  const dts = join(packageDir, "index.d.ts");
+  execFileSync(
+    process.execPath,
+    [
+      bin("@napi-rs/cli", "dist/cli.js"),
+      "build",
+      "--release",
+      "--output-dir",
+      out,
+      "--no-const-enum",
+      "--dts",
+      relative(out, dts),
+    ],
+    {
+      cwd: packageDir,
+      stdio: "inherit",
+    },
+  );
+  execFileSync(process.execPath, [bin("oxfmt", "bin/oxfmt"), dts], {
+    cwd,
+    stdio: "inherit",
+  });
+  console.log(`Wrote ${join(out, "query.node")} and ${dts}`);
+  process.exit(0);
+}
+
+// Release builds for a specific target only need the addon, and the publish
+// workflow runs them without npm dependencies. `query-bench` is Unix-only, so
+// building the whole workspace would fail on Windows.
+execFileSync(
+  "cargo",
+  ["build", "--package", "query-native", "--release", "--target", values.target],
+  {
+    cwd,
+    stdio: "inherit",
+  },
+);
 const metadata = JSON.parse(
   execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], {
     cwd,
@@ -24,26 +77,7 @@ const metadata = JSON.parse(
   }),
 );
 
-// Release builds for a specific target only need the addon. `query-bench` is
-// Unix-only, so building the whole workspace would fail on Windows.
-const cargoArgs =
-  values.target === undefined
-    ? ["build", "--workspace", "--release"]
-    : ["build", "--package", "query-native", "--release", "--target", values.target];
-execFileSync("cargo", cargoArgs, {
-  cwd,
-  stdio: "inherit",
-});
-
 function libraryFilename(target) {
-  if (target === undefined) {
-    const filenames = {
-      darwin: "libquery_native.dylib",
-      linux: "libquery_native.so",
-      win32: "query_native.dll",
-    };
-    return filenames[process.platform];
-  }
   if (target.includes("-apple-darwin")) {
     return "libquery_native.dylib";
   }
@@ -58,14 +92,10 @@ function libraryFilename(target) {
 
 const filename = libraryFilename(values.target);
 if (!filename) {
-  throw new Error(`Unsupported native build target: ${values.target ?? process.platform}`);
+  throw new Error(`Unsupported native build target: ${values.target}`);
 }
-const releaseDir =
-  values.target === undefined
-    ? join(metadata.target_directory, "release")
-    : join(metadata.target_directory, values.target, "release");
-const addon = join(resolve(values.out), "query.node");
+const addon = join(out, "query.node");
 // Recreate the file so macOS does not reuse cached signature data for its inode.
 rmSync(addon, { force: true });
-copyFileSync(join(releaseDir, filename), addon);
+copyFileSync(join(metadata.target_directory, values.target, "release", filename), addon);
 console.log(`Wrote ${addon}`);

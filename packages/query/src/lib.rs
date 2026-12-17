@@ -1,509 +1,800 @@
 use anyhow::{Context, Result, ensure};
 use napi::{Env, Task, bindgen_prelude::AsyncTask};
 use napi_derive::napi;
-use query::{ComponentId, EntrypointId, ListPage, ModuleId, PackageDependent, Pagination, Project};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use query::{ComponentId, EntrypointId, ListPage, ModuleId, Pagination, Project, WorkspaceId};
 
-mod filter;
-use filter::Filter;
+mod types;
+pub use types::*;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum Query {
-    Workspaces,
-    Workspace,
-    WorkspaceModules,
-    WorkspaceComponents,
-    WorkspaceDependencies,
-    WorkspacePackages,
-    WorkspaceEntrypoints,
-    WorkspaceEntrypointExports,
-    ModuleSource,
-    ModuleImports,
-    ModuleExports,
-    ModuleDependencies,
-    ModuleComponents,
-    Components,
-    ComponentProps,
-    ComponentRender,
-    ComponentDependencies,
-    ComponentReuse,
-    ComponentImpact,
-    Packages,
-    PackageEntrypoints,
-    PackageEntrypointExports,
-    PackageDependents,
-    PackageImportDependents,
-    UsedPackageEntrypoints,
-    UsedPackageExports,
-    PackageExportDependents,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Request {
-    query: Query,
-    target: Option<String>,
-    package: Option<String>,
-    version: Option<String>,
-    subpath: Option<String>,
-    imported: Option<String>,
-    prop: Option<String>,
-    page: Option<usize>,
-    page_size: Option<usize>,
-    max_depth: Option<usize>,
-    filter: Option<String>,
-}
-
-struct Page {
+struct Paging {
     number: usize,
     size: Option<usize>,
-    filter: Filter,
 }
 
-impl Page {
-    fn new(request: &Request) -> Result<Self> {
-        ensure!(request.page != Some(0), "page must be positive");
-        ensure!(request.page_size != Some(0), "pageSize must be positive");
+impl Paging {
+    fn new(page: Option<f64>, page_size: Option<f64>) -> Result<Self> {
+        let page = count(page, "page")?;
+        let page_size = count(page_size, "pageSize")?;
+        ensure!(page != Some(0), "page must be positive");
+        ensure!(page_size != Some(0), "pageSize must be positive");
         ensure!(
-            request.page.is_some() || request.page_size.is_none(),
+            page.is_some() || page_size.is_none(),
             "pageSize requires page"
         );
         Ok(Self {
-            number: request.page.unwrap_or(1),
-            size: request.page.map(|_| request.page_size.unwrap_or(10)),
-            filter: Filter::parse(request.filter.as_deref().unwrap_or_default())?,
+            number: page.unwrap_or(1),
+            size: page.map(|_| page_size.unwrap_or(10)),
         })
     }
 
     fn pagination(&self) -> Pagination {
-        if self.filter.is_empty() {
-            Pagination::new(self.offset(), self.size)
-        } else {
-            Pagination::default()
-        }
+        Pagination::new(
+            (self.number - 1).saturating_mul(self.size.unwrap_or(0)),
+            self.size,
+        )
     }
+}
 
-    fn offset(&self) -> usize {
-        (self.number - 1).saturating_mul(self.size.unwrap_or(0))
-    }
-
-    fn value<T: Serialize>(&self, result: ListPage<T>) -> Result<Value> {
-        if self.filter.is_empty() {
-            self.response(result)
-        } else {
-            self.mapped(result, |row| Ok(serde_json::to_value(row)?))
-        }
-    }
-
-    fn response<T: Serialize>(&self, result: ListPage<T>) -> Result<Value> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Response<T> {
-            rows: Vec<T>,
-            total_rows: usize,
-            page: usize,
-            page_size: usize,
-        }
-        Ok(serde_json::to_value(Response {
-            rows: result.rows,
-            total_rows: result.total_rows,
-            page: self.number,
-            page_size: self.size.unwrap_or(result.total_rows),
-        })?)
-    }
-
-    fn located<T: Serialize>(
-        &self,
-        result: ListPage<T>,
-        location: impl Fn(&T) -> (Option<&str>, Option<&str>),
-    ) -> Result<Value> {
-        self.mapped(result, |row| {
-            let (module, span) = location(row);
-            located(row, module, span)
+/// Reads a JavaScript number that must be a whole, non-negative count.
+fn count(value: Option<f64>, name: &str) -> Result<Option<usize>> {
+    value
+        .map(|value| {
+            ensure!(
+                value >= 0.0 && value.fract() == 0.0 && value <= u32::MAX as f64,
+                "{name} must be a non-negative integer"
+            );
+            Ok(value as usize)
         })
-    }
+        .transpose()
+}
 
-    fn mapped<T>(&self, result: ListPage<T>, map: impl Fn(&T) -> Result<Value>) -> Result<Value> {
-        if self.filter.is_empty() {
-            return self.response(ListPage {
-                rows: result.rows.iter().map(map).collect::<Result<_>>()?,
-                total_rows: result.total_rows,
-            });
+fn int(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+macro_rules! page {
+    ($doc:literal, $name:ident, $row:ident) => {
+        #[doc = $doc]
+        #[napi(object, object_from_js = false)]
+        pub struct $name {
+            pub rows: Vec<$row>,
+            /// The number of rows across every page.
+            pub total_rows: u32,
+            /// The 1-based page these rows come from.
+            pub page: u32,
+            /// The requested page size, or `totalRows` when every row is returned.
+            pub page_size: u32,
+            /// Problems the query skipped over, such as modules that failed to parse.
+            pub diagnostics: Vec<String>,
         }
-        let mut rows = Vec::new();
-        let mut total_rows = 0;
-        let offset = self.offset();
-        for row in result.rows.iter().map(map) {
-            let row = row?;
-            if self.filter.matches(&row) {
-                if total_rows >= offset && rows.len() < self.size.unwrap_or(usize::MAX) {
-                    rows.push(row);
+
+        impl $name {
+            fn new<T>(
+                paging: &Paging,
+                list: ListPage<T>,
+                diagnostics: Vec<String>,
+                map: impl FnMut(T) -> $row,
+            ) -> Self {
+                Self {
+                    total_rows: int(list.total_rows),
+                    page: int(paging.number),
+                    page_size: int(paging.size.unwrap_or(list.total_rows)),
+                    rows: list.rows.into_iter().map(map).collect(),
+                    diagnostics,
                 }
-                total_rows += 1;
             }
         }
-        self.response(ListPage { rows, total_rows })
-    }
+    };
+}
 
-    fn props(&self, props: &query::ComponentProps) -> Result<Value> {
-        let mut rows = Vec::new();
-        for prop in &props.props {
-            let row = located(prop, None, Some(&prop.path))?;
-            if self
-                .filter
-                .matches(&prop_columns(row.clone(), prop.jsdoc.as_ref()))
-            {
-                rows.push(row);
-            }
+page!("A page of workspaces.", WorkspacePage, Workspace);
+page!(
+    "A page of workspace modules.",
+    WorkspaceModulePage,
+    WorkspaceModule
+);
+page!(
+    "A page of workspace dependencies.",
+    WorkspaceDependencyPage,
+    WorkspaceDependency
+);
+page!("A page of packages.", PackagePage, Package);
+page!(
+    "A page of workspace entrypoints.",
+    WorkspaceEntrypointPage,
+    WorkspaceEntrypoint
+);
+page!(
+    "A page of package entrypoints.",
+    PackageEntrypointPage,
+    PackageEntrypoint
+);
+page!("A page of imports.", ImportPage, Import);
+page!("A page of exports.", ExportPage, Export);
+page!(
+    "A page of module dependencies.",
+    ModuleDependencyPage,
+    ModuleDependency
+);
+page!(
+    "A page of components defined in one module.",
+    ComponentPage,
+    Component
+);
+page!(
+    "A page of components defined in a project or workspace.",
+    ProjectComponentPage,
+    ProjectComponent
+);
+page!(
+    "A page of component dependencies.",
+    ComponentDependencyPage,
+    ComponentDependency
+);
+page!(
+    "A page of reused components.",
+    ComponentReusePage,
+    ComponentReuse
+);
+page!(
+    "A page of affected components.",
+    ComponentImpactPage,
+    ComponentImpact
+);
+page!(
+    "A page of package dependents.",
+    PackageDependentPage,
+    PackageDependent
+);
+page!(
+    "A page of used package entrypoints.",
+    UsedPackageEntrypointPage,
+    UsedPackageEntrypoint
+);
+page!(
+    "A page of used package exports.",
+    UsedPackageExportPage,
+    UsedPackageExport
+);
+
+type Run<T> = Box<dyn FnOnce(&Project) -> Result<T> + Send>;
+
+macro_rules! task {
+    ($task:ident, $output:ty) => {
+        pub struct $task {
+            root: String,
+            run: Option<Run<$output>>,
         }
-        let resolved = match &props.resolved {
-            Some(resolved) => {
-                let mut rows = Vec::new();
-                for prop in &resolved.props {
-                    if self.filter.matches(&resolved_columns(prop)?) {
-                        rows.push(prop);
-                    }
-                }
-                serde_json::json!({
-                    "tsconfig": resolved.tsconfig,
-                    "props": rows,
+
+        impl $task {
+            fn spawn(
+                root: String,
+                run: impl FnOnce(&Project) -> Result<$output> + Send + 'static,
+            ) -> AsyncTask<Self> {
+                AsyncTask::new(Self {
+                    root,
+                    run: Some(Box::new(run)),
                 })
             }
-            None => Value::Null,
-        };
-        Ok(serde_json::json!({
-            "type": props.props_type,
-            "cast": props.cast,
-            "props": rows,
-            "resolved": resolved,
-        }))
-    }
-}
-
-/// Matches the columns the website shows for a declared prop, so filters see the
-/// JSDoc fields by their displayed names instead of one nested `jsdoc` value.
-fn prop_columns(mut row: Value, doc: Option<&query::JsDoc>) -> Value {
-    let Some(fields) = row.as_object_mut() else {
-        return row;
-    };
-    fields.remove("jsdoc");
-    let Some(doc) = doc else {
-        return row;
-    };
-    let tags = doc
-        .tags
-        .iter()
-        .filter(|tag| {
-            !matches!(
-                tag.tag.as_str(),
-                "deprecated" | "default" | "defaultValue" | "example" | "see"
-            )
-        })
-        .map(|tag| format!("@{}", tag.tag))
-        .collect::<Vec<_>>();
-    let columns = [
-        ("docDefault", doc.default.clone()),
-        ("description", doc.description.clone()),
-        (
-            "deprecated",
-            doc.deprecated.as_ref().map(|deprecated| {
-                deprecated
-                    .message
-                    .clone()
-                    .unwrap_or_else(|| "Deprecated".into())
-            }),
-        ),
-        ("examples", join(&doc.examples, "\n\n")),
-        ("see", join(&doc.see, "\n")),
-        ("tags", join(&tags, " ")),
-    ];
-    for (key, value) in columns {
-        if let Some(value) = value {
-            fields.insert(key.into(), value.into());
         }
-    }
-    row
-}
 
-fn join(values: &[String], separator: &str) -> Option<String> {
-    (!values.is_empty()).then(|| values.join(separator))
-}
+        #[napi]
+        impl Task for $task {
+            type Output = $output;
+            type JsValue = $output;
 
-/// Matches the columns the website shows for a checker-backed prop.
-fn resolved_columns(prop: &query::ResolvedProp) -> Result<Value> {
-    let mut row = serde_json::to_value(prop)?;
-    if let Some(fields) = row.as_object_mut() {
-        fields.remove("origin");
-        match &prop.origin {
-            Some(query::PropOrigin::Module { module, path }) => {
-                fields.insert("moduleId".into(), serde_json::to_value(module)?);
-                fields.insert("modulePath".into(), path.clone().into());
+            fn compute(&mut self) -> napi::Result<Self::Output> {
+                let run = self.run.take().context("query already ran");
+                run.and_then(|run| run(&Project::open(&self.root)?))
+                    .map_err(|error| napi::Error::from_reason(format!("{error:#}")))
             }
-            Some(query::PropOrigin::Package { package }) => {
-                fields.insert("package".into(), package.clone().into());
-            }
-            None => {
-                fields.insert("package".into(), "TypeScript".into());
+
+            fn resolve(&mut self, _: Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+                Ok(output)
             }
         }
-    }
-    Ok(row)
-}
-
-fn located(
-    row: impl Serialize,
-    module_path: Option<&str>,
-    span_path: Option<&str>,
-) -> Result<Value> {
-    let mut value = serde_json::to_value(row)?;
-    if let Some(path) = module_path {
-        value["modulePath"] = path.into();
-    }
-    if let Some(path) = span_path {
-        value["spanPath"] = path.into();
-    }
-    Ok(value)
-}
-
-fn dependent_location(row: &PackageDependent) -> (Option<&str>, Option<&str>) {
-    match row {
-        PackageDependent::Module { path, .. } | PackageDependent::Component { path, .. } => {
-            (Some(path), None)
-        }
-        PackageDependent::Workspace { .. } => (None, None),
-    }
-}
-
-fn select(project: &Project, request: Request) -> Result<(Value, Vec<String>)> {
-    let page = Page::new(&request)?;
-    let pagination = page.pagination();
-    let target = || request.target.as_deref().context("missing target");
-    let module_id = |target: &str| -> Result<ModuleId> {
-        target
-            .parse()
-            .or_else(|_| project.module_id_for_path(target))
     };
-    let module = || module_id(target()?);
-    let workspace = || Ok::<_, anyhow::Error>(project.lookup_workspace(target()?)?.id);
-    let package = || request.package.as_deref().context("missing package");
-    let version = || request.version.as_deref().context("missing version");
-    let subpath = || request.subpath.as_deref().context("missing subpath");
-    let mut diagnostics = Vec::new();
-    let value = match request.query {
-        Query::Workspaces => page.value(project.list_workspaces(pagination)?)?,
-        Query::Workspace => serde_json::to_value(project.lookup_workspace(target()?)?)?,
-        Query::WorkspaceModules => {
-            page.value(project.list_workspace_modules(&workspace()?, pagination)?)?
-        }
-        Query::WorkspaceComponents => {
-            let result = project.list_workspace_components(&workspace()?, pagination)?;
-            diagnostics = result.diagnostics;
-            page.located(result.page, |row| (None, Some(&row.path)))?
-        }
-        Query::WorkspaceDependencies => {
-            page.value(project.list_workspace_dependencies(&workspace()?, pagination)?)?
-        }
-        Query::WorkspacePackages => {
-            page.value(project.list_workspace_packages(&workspace()?, pagination)?)?
-        }
-        Query::WorkspaceEntrypoints => page.located(
-            project.list_workspace_entrypoints(&workspace()?, pagination)?,
-            |row| (Some(&row.path), None),
-        )?,
-        Query::WorkspaceEntrypointExports => {
-            let target = target()?;
-            let entrypoint = match target.parse::<EntrypointId>() {
-                Ok(id) => id,
-                Err(_) => {
-                    let (workspace, subpath) = target
-                        .rsplit_once('#')
-                        .context("expected workspace#subpath")?;
-                    EntrypointId::new(project.lookup_workspace(workspace)?.id, subpath)
-                }
-            };
-            page.located(
-                project.list_workspace_entrypoint_exports(&entrypoint, pagination)?,
-                |row| (None, Some(&row.path)),
-            )?
-        }
-        Query::ModuleSource => serde_json::to_value(project.module_source(&module()?)?)?,
-        Query::ModuleImports => page
-            .located(project.list_imports(&module()?, pagination)?, |row| {
-                (row.source_path.as_deref(), Some(&row.path))
-            })?,
-        Query::ModuleExports => page
-            .located(project.list_exports(&module()?, pagination)?, |row| {
-                (None, Some(&row.path))
-            })?,
-        Query::ModuleDependencies => page.located(
-            project.list_dependencies(&module()?, request.max_depth, pagination)?,
-            |row| (Some(&row.path), None),
-        )?,
-        Query::ModuleComponents => {
-            let module = module()?;
-            let path = project.module_source(&module)?.path;
-            page.mapped(project.list_components(&module, pagination)?, |row| {
-                located(row, Some(&path), Some(&path))
-            })?
-        }
-        Query::Components => {
-            let result = project.list_project_components(pagination)?;
-            diagnostics = result.diagnostics;
-            page.located(result.page, |row| (None, Some(&row.path)))?
-        }
-        Query::ComponentReuse => {
-            let result = project.list_component_reuse(pagination)?;
-            diagnostics = result.diagnostics;
-            page.value(result.page)?
-        }
-        Query::ComponentImpact => {
-            let result = project.list_component_impact(
-                target()?,
-                request.package.as_deref(),
-                request.prop.as_deref(),
-                pagination,
-            )?;
-            diagnostics = result.diagnostics;
-            page.located(result.page, |row| (None, Some(&row.path)))?
-        }
-        Query::ComponentProps | Query::ComponentRender | Query::ComponentDependencies => {
-            let target = target()?;
-            match target.parse() {
-                Ok(id) => match request.query {
-                    Query::ComponentProps => page.props(&project.props_by_id(&id)?)?,
-                    Query::ComponentRender => serde_json::to_value(project.render_by_id(&id)?)?,
-                    _ => page.located(
-                        project.list_component_dependencies_by_id(
-                            &id,
-                            request.max_depth,
-                            pagination,
-                        )?,
-                        |row| (Some(&row.path), None),
-                    )?,
-                },
-                Err(_) => {
-                    let (module, binding) =
-                        target.rsplit_once('#').context("expected module#binding")?;
-                    let module = module_id(module)?;
-                    match request.query {
-                        Query::ComponentProps => page.props(&project.props(&module, binding)?)?,
-                        Query::ComponentRender => {
-                            serde_json::to_value(project.render(&module, binding)?)?
-                        }
-                        _ => page.located(
-                            project.list_component_dependencies(
-                                &module,
-                                binding,
-                                request.max_depth,
-                                pagination,
-                            )?,
-                            |row| (Some(&row.path), None),
-                        )?,
-                    }
-                }
-            }
-        }
-        Query::Packages => page.value(project.list_packages(pagination)?)?,
-        Query::PackageEntrypoints => page.located(
-            project.list_package_entrypoints(package()?, version()?, pagination)?,
-            |row| (Some(&row.path), None),
-        )?,
-        Query::PackageEntrypointExports => page.located(
-            project.list_package_entrypoint_exports(
-                package()?,
-                version()?,
-                subpath()?,
-                pagination,
-            )?,
-            |row| (None, Some(&row.path)),
-        )?,
-        Query::PackageDependents => page.located(
-            project.list_package_dependents(package()?, version()?, pagination)?,
-            dependent_location,
-        )?,
-        Query::PackageImportDependents => page.located(
-            project.list_package_import_dependents(
-                package()?,
-                version()?,
-                subpath()?,
-                request
-                    .imported
-                    .as_deref()
-                    .context("missing imported name")?,
-                pagination,
-            )?,
-            dependent_location,
-        )?,
-        Query::UsedPackageEntrypoints => page.value(project.list_used_package_entrypoints(
-            package()?,
-            version()?,
-            pagination,
-        )?)?,
-        Query::UsedPackageExports => page.value(project.list_used_package_exports(
-            package()?,
-            version()?,
-            request.subpath.as_deref(),
-            pagination,
-        )?)?,
-        Query::PackageExportDependents => page.located(
-            project.list_package_export_dependents(
-                package()?,
-                version()?,
-                subpath()?,
-                request
-                    .imported
-                    .as_deref()
-                    .context("missing imported name")?,
-                pagination,
-            )?,
-            dependent_location,
-        )?,
-    };
-    Ok((value, diagnostics))
 }
 
-pub struct QueryTask {
-    root: String,
-    request: Value,
+task!(WorkspaceTask, Workspace);
+task!(WorkspacePageTask, WorkspacePage);
+task!(WorkspaceModulePageTask, WorkspaceModulePage);
+task!(WorkspaceDependencyPageTask, WorkspaceDependencyPage);
+task!(PackagePageTask, PackagePage);
+task!(WorkspaceEntrypointPageTask, WorkspaceEntrypointPage);
+task!(PackageEntrypointPageTask, PackageEntrypointPage);
+task!(ModuleSourceTask, ModuleSource);
+task!(ImportPageTask, ImportPage);
+task!(ExportPageTask, ExportPage);
+task!(ModuleDependencyPageTask, ModuleDependencyPage);
+task!(ComponentPageTask, ComponentPage);
+task!(ProjectComponentPageTask, ProjectComponentPage);
+task!(ComponentPropsTask, ComponentProps);
+task!(RenderNodesTask, Vec<RenderNode>);
+task!(ComponentDependencyPageTask, ComponentDependencyPage);
+task!(ComponentReusePageTask, ComponentReusePage);
+task!(ComponentImpactPageTask, ComponentImpactPage);
+task!(PackageDependentPageTask, PackageDependentPage);
+task!(UsedPackageEntrypointPageTask, UsedPackageEntrypointPage);
+task!(UsedPackageExportPageTask, UsedPackageExportPage);
+
+fn workspace_id(project: &Project, selector: &str) -> Result<WorkspaceId> {
+    Ok(project.lookup_workspace(selector)?.id)
 }
 
-#[napi(object)]
-pub struct QueryResponse {
-    pub data: Value,
-    pub diagnostics: Vec<String>,
+fn module_id(project: &Project, module: &str) -> Result<ModuleId> {
+    module
+        .parse()
+        .or_else(|_| project.module_id_for_path(module))
 }
 
-impl Task for QueryTask {
-    type Output = QueryResponse;
-    type JsValue = QueryResponse;
-
-    fn compute(&mut self) -> napi::Result<Self::Output> {
-        let result = (|| {
-            let request = serde_json::from_value(std::mem::take(&mut self.request))?;
-            let (data, diagnostics) = select(&Project::open(&self.root)?, request)?;
-            Ok::<_, anyhow::Error>(QueryResponse { data, diagnostics })
-        })();
-        result.map_err(|error| napi::Error::from_reason(format!("{error:#}")))
+fn entrypoint_id(project: &Project, entrypoint: &str) -> Result<EntrypointId> {
+    if let Ok(id) = entrypoint.parse() {
+        return Ok(id);
     }
-
-    fn resolve(&mut self, _: Env, output: Self::Output) -> napi::Result<Self::JsValue> {
-        Ok(output)
-    }
+    let (workspace, subpath) = entrypoint
+        .rsplit_once('#')
+        .context("expected an entrypoint ID or workspace#subpath")?;
+    Ok(EntrypointId::new(
+        workspace_id(project, workspace)?,
+        subpath,
+    ))
 }
 
+enum ComponentSelector<'a> {
+    Id(ComponentId),
+    Binding(ModuleId, &'a str),
+}
+
+fn component<'a>(project: &Project, component: &'a str) -> Result<ComponentSelector<'a>> {
+    if let Ok(id) = component.parse() {
+        return Ok(ComponentSelector::Id(id));
+    }
+    let (module, binding) = component
+        .rsplit_once('#')
+        .context("expected a component ID or module#binding")?;
+    Ok(ComponentSelector::Binding(
+        module_id(project, module)?,
+        binding,
+    ))
+}
+
+/// Lists the workspaces in a project, starting with the root workspace.
 #[napi]
-pub fn query_project(root: String, request: Value) -> AsyncTask<QueryTask> {
-    AsyncTask::new(QueryTask { root, request })
+pub fn list_workspaces(root: String, options: Option<PageOptions>) -> AsyncTask<WorkspacePageTask> {
+    let options = options.unwrap_or_default();
+    WorkspacePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_workspaces(paging.pagination())?;
+        Ok(WorkspacePage::new(
+            &paging,
+            list,
+            Vec::new(),
+            Workspace::from,
+        ))
+    })
 }
 
-#[napi(object)]
+/// Finds a workspace by its ID, `package.json` name, or project-relative path.
+#[napi]
+pub fn lookup_workspace(root: String, selector: String) -> AsyncTask<WorkspaceTask> {
+    WorkspaceTask::spawn(root, move |project| {
+        Ok(project.lookup_workspace(&selector)?.into())
+    })
+}
+
+/// Lists the modules that a workspace owns.
+#[napi]
+pub fn list_workspace_modules(
+    root: String,
+    workspace: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<WorkspaceModulePageTask> {
+    let options = options.unwrap_or_default();
+    WorkspaceModulePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project
+            .list_workspace_modules(&workspace_id(project, &workspace)?, paging.pagination())?;
+        Ok(WorkspaceModulePage::new(
+            &paging,
+            list,
+            Vec::new(),
+            WorkspaceModule::from,
+        ))
+    })
+}
+
+/// Lists the components defined in a workspace's modules.
+#[napi]
+pub fn list_workspace_components(
+    root: String,
+    workspace: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ProjectComponentPageTask> {
+    let options = options.unwrap_or_default();
+    ProjectComponentPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project
+            .list_workspace_components(&workspace_id(project, &workspace)?, paging.pagination())?;
+        Ok(ProjectComponentPage::new(
+            &paging,
+            result.page,
+            result.diagnostics,
+            ProjectComponent::from,
+        ))
+    })
+}
+
+/// Lists the dependencies a workspace declares in its `package.json`.
+#[napi]
+pub fn list_workspace_dependencies(
+    root: String,
+    workspace: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<WorkspaceDependencyPageTask> {
+    let options = options.unwrap_or_default();
+    WorkspaceDependencyPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_workspace_dependencies(
+            &workspace_id(project, &workspace)?,
+            paging.pagination(),
+        )?;
+        Ok(WorkspaceDependencyPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            WorkspaceDependency::from,
+        ))
+    })
+}
+
+/// Lists the installed packages a workspace resolves through the lockfile.
+#[napi]
+pub fn list_workspace_packages(
+    root: String,
+    workspace: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<PackagePageTask> {
+    let options = options.unwrap_or_default();
+    PackagePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project
+            .list_workspace_packages(&workspace_id(project, &workspace)?, paging.pagination())?;
+        Ok(PackagePage::new(&paging, list, Vec::new(), Package::from))
+    })
+}
+
+/// Lists the public entrypoints a workspace exposes through its `package.json`.
+#[napi]
+pub fn list_workspace_entrypoints(
+    root: String,
+    workspace: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<WorkspaceEntrypointPageTask> {
+    let options = options.unwrap_or_default();
+    WorkspaceEntrypointPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project
+            .list_workspace_entrypoints(&workspace_id(project, &workspace)?, paging.pagination())?;
+        Ok(WorkspaceEntrypointPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            WorkspaceEntrypoint::from,
+        ))
+    })
+}
+
+/// Lists the exports of a workspace entrypoint, given its ID or `workspace#subpath`.
+#[napi]
+pub fn list_workspace_entrypoint_exports(
+    root: String,
+    entrypoint: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ExportPageTask> {
+    let options = options.unwrap_or_default();
+    ExportPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_workspace_entrypoint_exports(
+            &entrypoint_id(project, &entrypoint)?,
+            paging.pagination(),
+        )?;
+        Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
+    })
+}
+
+/// Reads a module's source, given its ID or project-relative path.
+#[napi]
+pub fn module_source(root: String, module: String) -> AsyncTask<ModuleSourceTask> {
+    ModuleSourceTask::spawn(root, move |project| {
+        Ok(project.module_source(&module_id(project, &module)?)?.into())
+    })
+}
+
+/// Lists a module's imports, given its ID or project-relative path.
+#[napi]
+pub fn list_module_imports(
+    root: String,
+    module: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ImportPageTask> {
+    let options = options.unwrap_or_default();
+    ImportPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_imports(&module_id(project, &module)?, paging.pagination())?;
+        Ok(ImportPage::new(&paging, list, Vec::new(), Import::from))
+    })
+}
+
+/// Lists a module's exports, given its ID or project-relative path.
+#[napi]
+pub fn list_module_exports(
+    root: String,
+    module: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ExportPageTask> {
+    let options = options.unwrap_or_default();
+    ExportPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_exports(&module_id(project, &module)?, paging.pagination())?;
+        Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
+    })
+}
+
+/// Lists the modules a module depends on, at their shortest import distance.
+#[napi]
+pub fn list_module_dependencies(
+    root: String,
+    module: String,
+    options: Option<DependencyOptions>,
+) -> AsyncTask<ModuleDependencyPageTask> {
+    let options = options.unwrap_or_default();
+    ModuleDependencyPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_dependencies(
+            &module_id(project, &module)?,
+            count(options.max_depth, "maxDepth")?,
+            paging.pagination(),
+        )?;
+        Ok(ModuleDependencyPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            ModuleDependency::from,
+        ))
+    })
+}
+
+/// Lists the components a module defines, given its ID or project-relative path.
+#[napi]
+pub fn list_module_components(
+    root: String,
+    module: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ComponentPageTask> {
+    let options = options.unwrap_or_default();
+    ComponentPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let module = module_id(project, &module)?;
+        let path = project.module_source(&module)?.path;
+        let list = project.list_components(&module, paging.pagination())?;
+        Ok(ComponentPage::new(&paging, list, Vec::new(), |component| {
+            Component::new(component, &path)
+        }))
+    })
+}
+
+/// Lists the components defined anywhere in the project.
+#[napi]
+pub fn list_project_components(
+    root: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ProjectComponentPageTask> {
+    let options = options.unwrap_or_default();
+    ProjectComponentPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_project_components(paging.pagination())?;
+        Ok(ProjectComponentPage::new(
+            &paging,
+            result.page,
+            result.diagnostics,
+            ProjectComponent::from,
+        ))
+    })
+}
+
+/// Gets a component's declared props, given its ID or `module#binding`.
+#[napi]
+pub fn component_props(root: String, component: String) -> AsyncTask<ComponentPropsTask> {
+    ComponentPropsTask::spawn(root, move |project| {
+        let props = match self::component(project, &component)? {
+            ComponentSelector::Id(id) => project.props_by_id(&id)?,
+            ComponentSelector::Binding(module, binding) => project.props(&module, binding)?,
+        };
+        Ok(props.into())
+    })
+}
+
+/// Lists the JSX trees a component may return, given its ID or `module#binding`.
+#[napi]
+pub fn component_render(root: String, component: String) -> AsyncTask<RenderNodesTask> {
+    RenderNodesTask::spawn(root, move |project| {
+        let nodes = match self::component(project, &component)? {
+            ComponentSelector::Id(id) => project.render_by_id(&id)?,
+            ComponentSelector::Binding(module, binding) => project.render(&module, binding)?,
+        };
+        Ok(nodes.into_iter().map(RenderNode::from).collect())
+    })
+}
+
+/// Lists the components a component references, directly or transitively, at their
+/// shortest reference distance. Any reference counts, not only a JSX render.
+#[napi]
+pub fn list_component_dependencies(
+    root: String,
+    component: String,
+    options: Option<DependencyOptions>,
+) -> AsyncTask<ComponentDependencyPageTask> {
+    let options = options.unwrap_or_default();
+    ComponentDependencyPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let max_depth = count(options.max_depth, "maxDepth")?;
+        let list = match self::component(project, &component)? {
+            ComponentSelector::Id(id) => {
+                project.list_component_dependencies_by_id(&id, max_depth, paging.pagination())?
+            }
+            ComponentSelector::Binding(module, binding) => project.list_component_dependencies(
+                &module,
+                binding,
+                max_depth,
+                paging.pagination(),
+            )?,
+        };
+        Ok(ComponentDependencyPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            ComponentDependency::from,
+        ))
+    })
+}
+
+/// Ranks components by how many other components render them.
+#[napi]
+pub fn list_component_reuse(
+    root: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ComponentReusePageTask> {
+    let options = options.unwrap_or_default();
+    ComponentReusePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_component_reuse(paging.pagination())?;
+        Ok(ComponentReusePage::new(
+            &paging,
+            result.page,
+            result.diagnostics,
+            ComponentReuse::from,
+        ))
+    })
+}
+
+/// Lists the components that a change to a component may affect, given its
+/// name, ID, or `module#binding`.
+#[napi]
+pub fn list_component_impact(
+    root: String,
+    component: String,
+    options: Option<ComponentImpactOptions>,
+) -> AsyncTask<ComponentImpactPageTask> {
+    let options = options.unwrap_or_default();
+    ComponentImpactPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_component_impact(
+            &component,
+            options.package.as_deref(),
+            options.prop.as_deref(),
+            paging.pagination(),
+        )?;
+        Ok(ComponentImpactPage::new(
+            &paging,
+            result.page,
+            result.diagnostics,
+            ComponentImpact::from,
+        ))
+    })
+}
+
+/// Lists the installed packages in the project's lockfile.
+#[napi]
+pub fn list_packages(root: String, options: Option<PageOptions>) -> AsyncTask<PackagePageTask> {
+    let options = options.unwrap_or_default();
+    PackagePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_packages(paging.pagination())?;
+        Ok(PackagePage::new(&paging, list, Vec::new(), Package::from))
+    })
+}
+
+/// Lists the public entrypoints of an installed package version.
+#[napi]
+pub fn list_package_entrypoints(
+    root: String,
+    name: String,
+    version: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<PackageEntrypointPageTask> {
+    let options = options.unwrap_or_default();
+    PackageEntrypointPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_package_entrypoints(&name, &version, paging.pagination())?;
+        Ok(PackageEntrypointPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            PackageEntrypoint::from,
+        ))
+    })
+}
+
+/// Lists the exports of one entrypoint of an installed package version.
+#[napi]
+pub fn list_package_entrypoint_exports(
+    root: String,
+    name: String,
+    version: String,
+    subpath: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<ExportPageTask> {
+    let options = options.unwrap_or_default();
+    ExportPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_package_entrypoint_exports(
+            &name,
+            &version,
+            &subpath,
+            paging.pagination(),
+        )?;
+        Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
+    })
+}
+
+/// Lists the workspaces, modules, and components that depend on a package version.
+#[napi]
+pub fn list_package_dependents(
+    root: String,
+    name: String,
+    version: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<PackageDependentPageTask> {
+    let options = options.unwrap_or_default();
+    PackageDependentPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_package_dependents(&name, &version, paging.pagination())?;
+        Ok(PackageDependentPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            PackageDependent::from,
+        ))
+    })
+}
+
+/// Lists the modules and components that import one export of a package entrypoint.
+#[napi]
+pub fn list_package_import_dependents(
+    root: String,
+    name: String,
+    version: String,
+    subpath: String,
+    imported: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<PackageDependentPageTask> {
+    let options = options.unwrap_or_default();
+    PackageDependentPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_package_import_dependents(
+            &name,
+            &version,
+            &subpath,
+            &imported,
+            paging.pagination(),
+        )?;
+        Ok(PackageDependentPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            PackageDependent::from,
+        ))
+    })
+}
+
+/// Lists the entrypoints of a package version that the project imports.
+#[napi]
+pub fn list_used_package_entrypoints(
+    root: String,
+    name: String,
+    version: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<UsedPackageEntrypointPageTask> {
+    let options = options.unwrap_or_default();
+    UsedPackageEntrypointPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_used_package_entrypoints(&name, &version, paging.pagination())?;
+        Ok(UsedPackageEntrypointPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            UsedPackageEntrypoint::from,
+        ))
+    })
+}
+
+/// Lists the exports of a package version that the project imports.
+#[napi]
+pub fn list_used_package_exports(
+    root: String,
+    name: String,
+    version: String,
+    options: Option<UsedPackageExportsOptions>,
+) -> AsyncTask<UsedPackageExportPageTask> {
+    let options = options.unwrap_or_default();
+    UsedPackageExportPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_used_package_exports(
+            &name,
+            &version,
+            options.subpath.as_deref(),
+            paging.pagination(),
+        )?;
+        Ok(UsedPackageExportPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            UsedPackageExport::from,
+        ))
+    })
+}
+
+/// Lists the modules and components that use one package export, including
+/// through re-exports.
+#[napi]
+pub fn list_package_export_dependents(
+    root: String,
+    name: String,
+    version: String,
+    subpath: String,
+    imported: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<PackageDependentPageTask> {
+    let options = options.unwrap_or_default();
+    PackageDependentPageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let list = project.list_package_export_dependents(
+            &name,
+            &version,
+            &subpath,
+            &imported,
+            paging.pagination(),
+        )?;
+        Ok(PackageDependentPage::new(
+            &paging,
+            list,
+            Vec::new(),
+            PackageDependent::from,
+        ))
+    })
+}
+
+#[napi(object, object_from_js = false)]
 pub struct NodeParents {
+    /// The workspace that contains the node, if any.
     pub workspace_id: Option<String>,
+    /// The module that defines a component.
     pub module_id: Option<String>,
 }
 
+/// Gets the parent workspace and module IDs of an opaque module, component, or
+/// entrypoint ID without opening the project.
 #[napi]
 pub fn node_parents(id: String) -> NodeParents {
     let module_id = id.parse::<ComponentId>().ok().map(|id| id.module());

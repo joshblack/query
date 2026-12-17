@@ -1,15 +1,33 @@
 {
   "$schema": "https://turborepo.dev/schema.v2.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "build": {
       "description": "Next.js loads .env files during the build, so changes to them miss cache.",
-      "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": [".next/**", "!.next/cache/**", "next-env.d.ts"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env*"
+      ],
+      "outputs": [
+        ".next/**",
+        "!.next/cache/**",
+        "next-env.d.ts"
+      ]
     },
     "type-check": {
       "description": "Our tsconfig is incremental, so tsc writes build info even with --noEmit.",
-      "outputs": ["*.tsbuildinfo"]
+      "outputs": [
+        "*.tsbuildinfo"
+      ]
+    },
+    "test": {
+      "description": "Runs the explorer tests against the built addon and the shared Rust fixtures.",
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/query/tests/fixtures/**"
+      ]
     }
   }
 }
