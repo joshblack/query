@@ -24,6 +24,7 @@ jobs:
         with:
           cache_key: "{{default}}-${{ github.job }}"
       - run: cargo fmt --check
+      - run: npm run lockfile:check
 
   lint:
     runs-on: ubuntu-latest
