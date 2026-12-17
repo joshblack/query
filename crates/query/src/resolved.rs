@@ -186,12 +186,32 @@ fn is_react_types(file: &str) -> bool {
     file.contains("/node_modules/@types/react/") || file.contains("/node_modules/react/")
 }
 
-/// Finds the name of a top-level `const` or function declaration.
+/// Finds the name of a top-level `const` or function declaration. The anonymous default export
+/// (binding `default`) resolves to its expression or unnamed function declaration instead.
 fn binding_name(source: P<Node>, binding: &str) -> Option<P<Node>> {
-    source
-        .as_source_file()
-        .statements()
-        .nodes()
+    let statements = source.as_source_file().statements().nodes();
+    if binding == "default"
+        && let Some(node) = statements
+            .iter()
+            .find_map(|&statement| match statement.kind() {
+                Kind::ExportAssignment => {
+                    let assignment = statement.as_export_assignment();
+                    (!assignment.is_export_equals()).then(|| assignment.expression())
+                }
+                Kind::FunctionDeclaration | Kind::ClassDeclaration
+                    if statement.name().is_none()
+                        && statement.modifier_flags().contains(
+                            tsrs_ast::ModifierFlags::Export | tsrs_ast::ModifierFlags::Default,
+                        ) =>
+                {
+                    Some(statement)
+                }
+                _ => None,
+            })
+    {
+        return Some(node);
+    }
+    statements
         .iter()
         .find_map(|&statement| match statement.kind() {
             Kind::VariableStatement => statement

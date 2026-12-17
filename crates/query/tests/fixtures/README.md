@@ -175,7 +175,8 @@ Line and plain block comments are ignored.
 `resolved` lists props computed by the TypeScript checker (tsrs) as consumers
 of the component see them, or is `null` when there is no `tsconfig.json` in the
 module's directory or its ancestors, the module is not part of that program,
-or no props type can be found. Props come from the component binding's type:
+or no props type can be found. Props come from the component binding's type
+(for `default`, the type of the anonymous default export):
 the parameter of a non-generic call signature (function components and React
 types such as `FC`, `memo`, and `forwardRef`), then `P` from React's
 `defaultProps?: Partial<P>` when a generic overload such as a polymorphic `as`
