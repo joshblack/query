@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, btree_map::Entry};
 
 use anyhow::{Result, ensure};
 use oxc_allocator::Allocator;
@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::{
     ComponentId, ListPage, PackageDependent, Pagination, Project, WorkspaceId,
+    components::namespace_members,
     exports::ExportReader,
     packages::{parent, validate_name},
     resolution::Resolver,
@@ -314,6 +315,20 @@ fn references<'a>(program: &'a Program<'a>, trace: bool) -> Vec<(&'a str, Usage<
             }
         }
     }
+    let has_namespace = program.body.iter().any(|statement| {
+        let Statement::ImportDeclaration(node) = statement else {
+            return false;
+        };
+        node.specifiers
+            .iter()
+            .flatten()
+            .any(|item| import_binding(item).1 == "*")
+    });
+    let namespaces = if trace && has_namespace {
+        namespace_members(program)
+    } else {
+        HashMap::new()
+    };
     let mut rows = Vec::new();
     for statement in &program.body {
         match statement {
@@ -339,6 +354,16 @@ fn references<'a>(program: &'a Program<'a>, trace: bool) -> Vec<(&'a str, Usage<
                                 exports: local_exports.get(local).cloned().unwrap_or_default(),
                             },
                         ));
+                    } else if let Some(members) = namespaces.get(local) {
+                        rows.extend(members.iter().map(|&name| {
+                            (
+                                source,
+                                Usage::Import {
+                                    name,
+                                    exports: Vec::new(),
+                                },
+                            )
+                        }));
                     }
                 }
             }

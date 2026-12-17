@@ -1,0 +1,26 @@
+[
+  {
+    "kind": "workspace",
+    "id": "@."
+  },
+  {
+    "kind": "module",
+    "id": "@barrel.ts"
+  },
+  {
+    "kind": "module",
+    "id": "@consumer.tsx"
+  },
+  {
+    "kind": "module",
+    "id": "@view.tsx"
+  },
+  {
+    "kind": "component",
+    "id": "@consumer.tsx#Consumer"
+  },
+  {
+    "kind": "component",
+    "id": "@view.tsx#View"
+  }
+]

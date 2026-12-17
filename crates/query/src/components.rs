@@ -298,32 +298,33 @@ impl Project {
         imported: &str,
     ) -> Result<Vec<String>> {
         self.with_components(path, |components, program, source| {
-            let imports: HashSet<_> = components
-                .imports(program)
-                .into_iter()
-                .filter_map(|(symbol, reference)| match reference {
-                    ComponentReference::Imported { source, name }
-                        if source == specifier && name == imported =>
-                    {
-                        Some(symbol)
+            let mut imports = HashSet::new();
+            let mut namespaces = HashSet::new();
+            for (symbol, reference) in components.imports(program) {
+                if let ComponentReference::Imported { source, name } = reference
+                    && source == specifier
+                {
+                    if name == imported {
+                        imports.insert(symbol);
+                    } else if name == "*" {
+                        namespaces.insert(symbol);
                     }
-                    _ => None,
-                })
-                .collect();
+                }
+            }
             let mut rows = Vec::new();
-            if !imports.is_empty() {
+            if !imports.is_empty() || !namespaces.is_empty() {
                 let module = self.module_id(path);
                 for component in components.list(source, || module) {
                     let key = components.component_key(Selection::Binding(&component.binding))?;
-                    let mut references = Symbols {
-                        components,
-                        ids: HashSet::new(),
-                        members: HashSet::new(),
-                    };
+                    let mut references = Symbols::new(components.scoping);
                     components.definitions[&key]
                         .value
                         .visit_references(&mut references);
-                    if !references.ids.is_disjoint(&imports) {
+                    if !references.ids.is_disjoint(&imports)
+                        || references.members.iter().any(|(symbol, member)| {
+                            *member == imported && namespaces.contains(symbol)
+                        })
+                    {
                         rows.push(component.binding);
                     }
                 }
@@ -391,6 +392,37 @@ impl Project {
             &source,
         )
     }
+}
+
+/// Lists static members read from each namespace import, such as `Button`
+/// in `<UI.Button />`, keyed by the namespace's local name.
+pub(crate) fn namespace_members<'a>(
+    program: &'a Program<'a>,
+) -> HashMap<&'a str, BTreeSet<&'a str>> {
+    let semantic = SemanticBuilder::new().build(program).semantic;
+    let mut references = Symbols::new(semantic.scoping());
+    references.visit_program(program);
+    let mut members = HashMap::<_, BTreeSet<_>>::new();
+    for statement in &program.body {
+        let Statement::ImportDeclaration(import) = statement else {
+            continue;
+        };
+        for specifier in import.specifiers.iter().flatten() {
+            if let ImportDeclarationSpecifier::ImportNamespaceSpecifier(node) = specifier
+                && !import.import_kind.is_type()
+                && let Some(symbol) = node.local.symbol_id.get()
+            {
+                members.entry(node.local.name.as_str()).or_default().extend(
+                    references
+                        .members
+                        .iter()
+                        .filter(|(target, _)| *target == symbol)
+                        .map(|(_, member)| *member),
+                );
+            }
+        }
+    }
+    members
 }
 
 #[derive(Clone, Copy)]
@@ -727,11 +759,7 @@ impl<'a> Components<'a> {
             .iter()
             .map(|key| {
                 let definition = &self.definitions[key];
-                let mut references = Symbols {
-                    components: self,
-                    ids: HashSet::new(),
-                    members: HashSet::new(),
-                };
+                let mut references = Symbols::new(self.scoping);
                 definition.value.visit_references(&mut references);
                 let mut edges: Vec<_> = references
                     .ids
@@ -955,15 +983,29 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
 }
 
 struct Symbols<'a, 'b> {
-    components: &'b Components<'a>,
+    scoping: &'b Scoping,
     ids: HashSet<SymbolId>,
     /// Static members read from a symbol, such as `Button` in `<UI.Button />`.
     members: HashSet<(SymbolId, &'a str)>,
 }
 
-impl<'a> Symbols<'a, '_> {
+impl<'a, 'b> Symbols<'a, 'b> {
+    fn new(scoping: &'b Scoping) -> Self {
+        Self {
+            scoping,
+            ids: HashSet::new(),
+            members: HashSet::new(),
+        }
+    }
+
+    fn symbol(&self, reference: &IdentifierReference<'_>) -> Option<SymbolId> {
+        self.scoping
+            .get_reference(reference.reference_id.get()?)
+            .symbol_id()
+    }
+
     fn member(&mut self, object: &IdentifierReference<'a>, property: &'a str) {
-        if let Some(symbol) = self.components.symbol(object) {
+        if let Some(symbol) = self.symbol(object) {
             self.members.insert((symbol, property));
         }
     }
@@ -971,7 +1013,7 @@ impl<'a> Symbols<'a, '_> {
 
 impl<'a> Visit<'a> for Symbols<'a, '_> {
     fn visit_identifier_reference(&mut self, reference: &IdentifierReference<'a>) {
-        if let Some(symbol) = self.components.symbol(reference) {
+        if let Some(symbol) = self.symbol(reference) {
             self.ids.insert(symbol);
         }
     }
