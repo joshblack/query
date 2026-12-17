@@ -12,9 +12,10 @@ import { fileURLToPath } from "node:url";
 
 const NPMJS = "https://registry.npmjs.org/";
 const MIRRORS = [
-  /^https:\/\/pkgs\.dev\.azure\.com\/[^/]+\/(?:[^/]+\/)?_packaging\/[^/]+\/npm\/registry\//,
-  /^https:\/\/[^/]+\.pkgs\.visualstudio\.com\/(?:[^/]+\/)?_packaging\/[^/]+\/npm\/registry\//,
-  /^https:\/\/packagefeedproxy\.microsoft\.io\/npm\//,
+  /^http:\/\/registry\.npmjs\.org\//,
+  /^https?:\/\/pkgs\.dev\.azure\.com\/[^/]+\/(?:[^/]+\/)?_packaging\/[^/]+\/npm\/registry\//,
+  /^https?:\/\/[^/]+\.pkgs\.visualstudio\.com\/(?:[^/]+\/)?_packaging\/[^/]+\/npm\/registry\//,
+  /^https?:\/\/packagefeedproxy\.microsoft\.io\/npm\//,
 ];
 
 const check = process.argv.includes("--check");
@@ -26,7 +27,7 @@ const rewritten = [];
 const unknown = [];
 for (const [key, entry] of Object.entries(lockfile.packages ?? {})) {
   const resolved = entry.resolved;
-  if (typeof resolved !== "string" || !resolved.startsWith("https://")) {
+  if (typeof resolved !== "string" || !/^https?:\/\//.test(resolved)) {
     continue;
   }
   if (resolved.startsWith(NPMJS)) {
