@@ -1,6 +1,6 @@
 import "server-only";
 import { statSync } from "node:fs";
-import { io } from "next/cache";
+import { cacheLife } from "next/cache";
 import { notFound } from "next/navigation";
 
 export interface Project {
@@ -67,12 +67,36 @@ function parseProjects(raw: string | undefined): ReadonlyArray<Project> {
   });
 }
 
-let projects: ReadonlyArray<Project> | undefined;
+type Parsed = { ok: true; projects: ReadonlyArray<Project> } | { ok: false; message: string };
+
+/**
+ * Parses `QUERY_PROJECTS` once per server. It is cached, not read per request,
+ * so link prefetches can render the project's data ahead of a click. Errors
+ * are returned as values because thrown messages are hidden across the cache
+ * boundary in production.
+ */
+async function readProjects(): Promise<Parsed> {
+  "use cache";
+  cacheLife("max");
+  try {
+    return {
+      ok: true,
+      projects: parseProjects(process.env.QUERY_PROJECTS),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
 
 export async function listProjects(): Promise<ReadonlyArray<Project>> {
-  await io();
-  projects ??= parseProjects(process.env.QUERY_PROJECTS);
-  return projects;
+  const parsed = await readProjects();
+  if (!parsed.ok) {
+    throw new Error(parsed.message);
+  }
+  return parsed.projects;
 }
 
 export async function findProject(params: ProjectParams | Promise<ProjectParams>) {

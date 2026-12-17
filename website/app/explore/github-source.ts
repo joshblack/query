@@ -1,7 +1,7 @@
 import "server-only";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cache } from "react";
+import { cacheLife } from "next/cache";
 
 const exec = promisify(execFile);
 
@@ -10,8 +10,14 @@ async function git(root: string, ...args: Array<string>) {
   return stdout;
 }
 
-/** Returns the GitHub repository and commit for a checkout, if `origin` is on GitHub. */
-export const projectCheckout = cache(async function projectCheckout(root: string) {
+/**
+ * Returns the GitHub repository and commit for a checkout, if `origin` is on
+ * GitHub. It is cached, not read per request, so link prefetches can render
+ * source links ahead of a click. A pull shows up within a minute.
+ */
+export async function projectCheckout(root: string) {
+  "use cache";
+  cacheLife("minutes");
   try {
     const [remote, revision, prefix] = await Promise.all([
       git(root, "config", "--get", "remote.origin.url"),
@@ -29,7 +35,24 @@ export const projectCheckout = cache(async function projectCheckout(root: string
   } catch {
     return;
   }
-});
+}
+
+/** Lists which of `files` are committed at `sha`. Cached per commit. */
+async function committedFiles(root: string, sha: string, files: ReadonlyArray<string>) {
+  "use cache";
+  cacheLife("max");
+  const entries = await git(
+    root,
+    "ls-tree",
+    "--full-tree",
+    "-z",
+    "--name-only",
+    sha,
+    "--",
+    ...files,
+  );
+  return entries.split("\0");
+}
 
 export async function sourceFiles(root: string, paths: ReadonlyArray<string>) {
   const urls = new Map<string, string>();
@@ -41,19 +64,15 @@ export async function sourceFiles(root: string, paths: ReadonlyArray<string>) {
     return urls;
   }
   try {
-    const entries = await git(
-      project.root,
-      "ls-tree",
-      "--full-tree",
-      "-z",
-      "--name-only",
-      project.sha,
-      "--",
-      ...paths.map((path) => {
-        return project.prefix + path;
-      }),
+    const committed = new Set(
+      await committedFiles(
+        project.root,
+        project.sha,
+        paths.map((path) => {
+          return project.prefix + path;
+        }),
+      ),
     );
-    const committed = new Set(entries.split("\0"));
     for (const path of paths) {
       const file = project.prefix + path;
       if (committed.has(file)) {
