@@ -24,12 +24,12 @@ const metadata = JSON.parse(
   }),
 );
 
-// Release builds for a specific target only need the CLI. `query-bench` is
-// Unix-only, so building the whole workspace would fail on Windows.
-const cargoArgs =
-  values.target === undefined
-    ? ["build", "--workspace", "--release"]
-    : ["build", "--package", "query-cli", "--release", "--target", values.target];
+// Build only the CLI. Other workspace crates are not needed here, and
+// `query-bench` is Unix-only, so it would fail on Windows.
+const cargoArgs = ["build", "--package", "query-cli", "--release"];
+if (values.target !== undefined) {
+  cargoArgs.push("--target", values.target);
+}
 execFileSync("cargo", cargoArgs, {
   cwd,
   stdio: "inherit",

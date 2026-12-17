@@ -27,12 +27,8 @@ function bin(name, path) {
 }
 
 // Local builds use the napi CLI, which also writes `index.d.ts` from the Rust
-// API. We build the rest of the workspace first so the CLI stays fresh too.
+// API. It only builds the addon; @joshblack/query-cli builds the CLI itself.
 if (values.target === undefined) {
-  execFileSync("cargo", ["build", "--workspace", "--exclude", "query-native", "--release"], {
-    cwd,
-    stdio: "inherit",
-  });
   const dts = join(packageDir, "index.d.ts");
   execFileSync(
     process.execPath,
