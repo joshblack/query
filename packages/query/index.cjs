@@ -3,7 +3,6 @@ const { join } = require("node:path");
 
 const supportedPackages = new Set([
   "@joshblack/query-darwin-arm64",
-  "@joshblack/query-darwin-x64",
   "@joshblack/query-linux-arm64-gnu",
   "@joshblack/query-linux-x64-gnu",
   "@joshblack/query-win32-arm64-msvc",

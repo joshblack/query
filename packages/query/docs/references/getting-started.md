@@ -15,14 +15,14 @@ dependency:
 | Platform              | Package                             |
 | :-------------------- | :---------------------------------- |
 | macOS (Apple silicon) | `@joshblack/query-darwin-arm64`     |
-| macOS (Intel)         | `@joshblack/query-darwin-x64`       |
 | Linux arm64 (glibc)   | `@joshblack/query-linux-arm64-gnu`  |
 | Linux x64 (glibc)     | `@joshblack/query-linux-x64-gnu`    |
 | Windows arm64         | `@joshblack/query-win32-arm64-msvc` |
 | Windows x64           | `@joshblack/query-win32-x64-msvc`   |
 
-Other platforms, including Linux with musl, are not supported. Do not install
-a platform package directly; install `@joshblack/query` and let npm pick one.
+Other platforms, including macOS on Intel and Linux with musl, are not
+supported. Do not install a platform package directly; install
+`@joshblack/query` and let npm pick one.
 
 If loading fails, the error names the platform package it expected:
 

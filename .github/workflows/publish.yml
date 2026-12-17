@@ -35,9 +35,6 @@ jobs:
           - runner: macos-latest
             target: aarch64-apple-darwin
             package: darwin-arm64
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            package: darwin-x64
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             package: linux-x64-gnu
@@ -151,7 +148,6 @@ jobs:
           version="$(node -p 'require("./packages/query/package.json").version')"
           declare -A targets=(
             [darwin-arm64]=aarch64-apple-darwin
-            [darwin-x64]=x86_64-apple-darwin
             [linux-x64-gnu]=x86_64-unknown-linux-gnu
             [linux-arm64-gnu]=aarch64-unknown-linux-gnu
             [win32-x64-msvc]=x86_64-pc-windows-msvc
