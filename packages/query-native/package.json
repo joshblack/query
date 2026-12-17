@@ -1,0 +1,11 @@
+{
+  "name": "@query/native",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test"
+  }
+}

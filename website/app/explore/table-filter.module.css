@@ -1,0 +1,42 @@
+.bar {
+  display: flex;
+  position: relative;
+}
+
+.mirror {
+  position: absolute;
+  z-index: 1;
+  inset: auto;
+  width: 0;
+  overflow: hidden;
+  align-content: center;
+  white-space: pre;
+  pointer-events: none;
+  forced-color-adjust: none;
+  color: transparent;
+}
+
+@media (forced-colors: none) {
+  .mirror:global(::highlight(query-filter-group)) {
+    color: transparent;
+    background-color: color-mix(in srgb, var(--fgColor-accent) 16%, transparent);
+  }
+}
+
+.bar .input {
+  flex: 1;
+  min-width: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.bar .submit {
+  margin-inline-start: calc(-1 * var(--borderWidth-thin));
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.bar .input:focus-within,
+.bar .submit:focus-visible {
+  z-index: 1;
+}

@@ -1,0 +1,5 @@
+.brand,
+.brand:hover {
+  color: var(--fgColor-default);
+  text-decoration: none;
+}

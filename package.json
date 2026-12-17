@@ -1,6 +1,10 @@
 {
   "name": "query",
   "private": true,
+  "workspaces": [
+    "website",
+    "packages/*"
+  ],
   "type": "module",
   "scripts": {
     "format": "oxfmt --write 'crates/query/tests/fixtures/**/*.json'",
