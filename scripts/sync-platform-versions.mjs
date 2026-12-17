@@ -32,7 +32,10 @@ for (const platform of platforms) {
   }
   mismatched.push(`${manifest.name}@${manifest.version}`);
   if (!check) {
-    writeFileSync(manifestPath, source.replace(`"version": "${manifest.version}"`, `"version": "${version}"`));
+    writeFileSync(
+      manifestPath,
+      source.replace(`"version": "${manifest.version}"`, `"version": "${version}"`),
+    );
   }
 }
 

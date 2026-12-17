@@ -25,9 +25,9 @@ export function TableFilter({
   const value = typeof filter === "string" ? filter : "";
   return (
     <Form action={pathname} scroll={false} aria-label={`Filter ${label}`}>
-      {Object.entries(rest).map(([field, value]) => {
-        return typeof value === "string" ? (
-          <input key={field} type="hidden" name={field} value={value} />
+      {Object.entries(rest).map(([field, fieldValue]) => {
+        return typeof fieldValue === "string" ? (
+          <input key={field} type="hidden" name={field} value={fieldValue} />
         ) : null;
       })}
       <FilterInput
@@ -117,19 +117,19 @@ function FilterInput({
       return;
     }
 
-    const name = "query-filter-group";
-    const highlight = CSS.highlights.get(name) ?? new Highlight();
+    const highlightName = "query-filter-group";
+    const highlight = CSS.highlights.get(highlightName) ?? new Highlight();
     for (const range of ranges) {
       highlight.add(range);
     }
-    CSS.highlights.set(name, highlight);
+    CSS.highlights.set(highlightName, highlight);
 
     return () => {
       for (const range of ranges) {
         highlight.delete(range);
       }
       if (!highlight.size) {
-        CSS.highlights.delete(name);
+        CSS.highlights.delete(highlightName);
       }
     };
   }, [value]);

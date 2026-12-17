@@ -57,7 +57,7 @@ const platforms = readdirSync(packages)
   .filter((entry) => {
     return entry.startsWith("query-");
   })
-  .sort()
+  .toSorted()
   .map((entry) => {
     const dir = join(packages, entry);
     const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));

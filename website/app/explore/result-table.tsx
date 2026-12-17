@@ -103,10 +103,10 @@ export function ResultPagination({
 }) {
   const router = useRouter();
   const pageCount = Math.ceil(totalRows / pageSize);
-  const hrefBuilder = (page: number) => {
+  const hrefBuilder = (pageNumber: number) => {
     return pageLink(pathname, {
       ...search,
-      [pageKey]: String(page),
+      [pageKey]: String(pageNumber),
     });
   };
   if (page > Math.max(1, pageCount)) {

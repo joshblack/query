@@ -85,9 +85,9 @@ afterAll(() => {
 
 test.runIf(supported)("installs without a local binary and loads the platform package", () => {
   expect(existsSync(path.join(project, "node_modules/@joshblack/query/query.node"))).toBe(false);
-  expect(existsSync(path.join(project, `node_modules/@joshblack/${hostPackage()}/query.node`))).toBe(
-    true,
-  );
+  expect(
+    existsSync(path.join(project, `node_modules/@joshblack/${hostPackage()}/query.node`)),
+  ).toBe(true);
 
   const script = `
     const { queryProject } = require("@joshblack/query");

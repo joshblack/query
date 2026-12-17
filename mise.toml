@@ -20,7 +20,7 @@ run = ["cargo fmt --all", "npm run format"]
 run = ["cargo fmt --all --check", "npm run format:check"]
 
 [tasks.lint]
-run = "cargo clippy --workspace --all-targets -- -D warnings"
+run = ["cargo clippy --workspace --all-targets -- -D warnings", "npm run lint"]
 
 [tasks.test]
 run = "cargo nextest run --workspace --no-fail-fast"

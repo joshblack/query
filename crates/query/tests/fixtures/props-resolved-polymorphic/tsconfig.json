@@ -4,5 +4,8 @@
     "jsx": "preserve",
     "noEmit": true
   },
-  "include": ["*.ts", "*.tsx"]
+  "include": [
+    "*.ts",
+    "*.tsx"
+  ]
 }
