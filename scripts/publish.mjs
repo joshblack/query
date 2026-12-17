@@ -20,14 +20,16 @@
 //
 // Options:
 //   --bindings <dir>  copy binaries from <dir>/bindings-<platform>/
-//   --dry-run         run npm publish with --dry-run
-//   --provenance      run npm publish with --provenance (CI only)
+//   --stage           stage packages for npm approval instead of publishing
+//   --dry-run         preview the publish or staging command
+//   --provenance      attach npm provenance (CI only)
 //
 // Versions that are already on npm are skipped, so a partial publish can be
 // re-run. package.json and LICENSE copies are restored when the script exits.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -46,6 +48,10 @@ const { values: options } = parseArgs({
       type: "string",
     },
     "dry-run": {
+      type: "boolean",
+      default: false,
+    },
+    stage: {
       type: "boolean",
       default: false,
     },
@@ -175,12 +181,32 @@ function isPublished(name, version) {
   );
 }
 
+let stagedVersions;
+let pendingApproval = false;
+
 function publish(dir, name, version) {
   if (isPublished(name, version)) {
     console.log(`Skipping ${name}@${version}, it is already published`);
     return;
   }
-  const args = ["publish", dir, "--access", "public", "--registry", registry];
+  if (options.stage && !options["dry-run"]) {
+    pendingApproval = true;
+    stagedVersions ??= new Set(
+      JSON.parse(
+        execFileSync("npm", ["stage", "list", "--json", "--registry", registry], {
+          encoding: "utf8",
+        }),
+      ).map(({ packageName, version: stagedVersion }) => {
+        return `${packageName}@${stagedVersion}`;
+      }),
+    );
+    if (stagedVersions.has(`${name}@${version}`)) {
+      console.log(`Skipping ${name}@${version}, it is already staged`);
+      return;
+    }
+  }
+  const args = options.stage ? ["stage", "publish"] : ["publish"];
+  args.push(dir, "--access", "public", "--registry", registry);
   if (options.provenance) {
     args.push("--provenance");
   }
@@ -248,4 +274,8 @@ try {
       force: true,
     });
   }
+}
+
+if (options.stage && process.env.GITHUB_OUTPUT) {
+  appendFileSync(process.env.GITHUB_OUTPUT, `pending-approval=${pendingApproval}\n`);
 }

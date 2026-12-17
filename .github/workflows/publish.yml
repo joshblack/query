@@ -3,14 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Run `npm publish` with `--dry-run`
+        description: Preview staging without uploading packages
         type: boolean
         default: true
   # Called by the release workflow once a release pull request is merged.
   workflow_call:
     inputs:
       dry-run:
-        description: Run `npm publish` with `--dry-run`
+        description: Preview staging without uploading packages
         type: boolean
         default: false
 
@@ -118,17 +118,26 @@ jobs:
         with:
           pattern: bindings-*
           path: artifacts
-      - name: Publish
+      - name: Stage npm packages
+        id: stage
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          args=(--bindings artifacts --provenance)
+          args=(--bindings artifacts --stage --provenance)
           if [[ "$DRY_RUN" == "true" ]]; then
             args+=(--dry-run)
           fi
           node scripts/publish.mjs "${args[@]}"
+      - name: Report pending npm approval
+        if: steps.stage.outputs.pending-approval == 'true'
+        run: |
+          {
+            echo 'Approve the versions on npmjs.com under **Staged Packages**.'
+            echo 'Approve the platform packages before `@joshblack/query` and `@joshblack/query-cli`.'
+            echo 'After approval, run the `publish` workflow with dry-run disabled to create the GitHub release.'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Create GitHub release
-        if: env.DRY_RUN != 'true'
+        if: env.DRY_RUN != 'true' && steps.stage.outputs.pending-approval == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
         # @joshblack/query and @joshblack/query-cli are a fixed changesets
