@@ -1,3 +1,4 @@
 /target
 /node_modules
 /.bench
+/packages/query-native/*.node

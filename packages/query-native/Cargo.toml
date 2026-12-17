@@ -1,0 +1,21 @@
+[package]
+name = "query-native"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+anyhow = "1.0.104"
+napi = { version = "3.17.0", features = ["serde-json"] }
+napi-derive = "3"
+query = { path = "../../crates/query" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[build-dependencies]
+napi-build = "2.7.0"
