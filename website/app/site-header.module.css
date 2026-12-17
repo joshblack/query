@@ -1,5 +1,48 @@
-.brand,
-.brand:hover {
+/* Links in the header's context trail, like GitHub's repository header. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-small-size);
+  padding-inline: var(--base-size-6);
+  border-radius: var(--borderRadius-medium);
   color: var(--fgColor-default);
   text-decoration: none;
+}
+
+.brand:hover {
+  background-color: var(--control-transparent-bgColor-hover);
+  text-decoration: none;
+}
+
+.brand:active {
+  background-color: var(--control-transparent-bgColor-active);
+}
+
+.brand:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: calc(-1 * var(--focus-outline-width));
+}
+
+.logo {
+  display: inline-flex;
+  margin-inline-end: var(--base-size-8);
+  border-radius: 50%;
+  color: var(--fgColor-default);
+}
+
+.logo:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--base-size-2);
+}
+
+/* UnderlineNav draws the header's bottom border across the full width, like
+   GitHub's repository header. Its padding lines the tabs up with page-gutter. */
+.nav[class] {
+  padding-inline: var(--base-size-16);
+}
+
+@media (min-width: 48rem) {
+  .nav[class] {
+    padding-inline: var(--base-size-24);
+  }
 }

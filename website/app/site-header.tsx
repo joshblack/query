@@ -4,6 +4,7 @@ import {
   AlertIcon,
   GraphIcon,
   HomeIcon,
+  MarkGithubIcon,
   PackageIcon,
   RepoIcon,
   SearchIcon,
@@ -25,11 +26,9 @@ const projectSections = [
   { label: "Diagnostics", path: "/diagnostics", Icon: AlertIcon },
 ];
 
-const siteSections = [{ label: "Projects", path: "/", Icon: RepoIcon }];
-
 export function SiteHeader() {
   return (
-    <header className="border-0 border-b-thin border-solid border-default bg-muted">
+    <header className="bg-muted">
       <Suspense fallback={<HeaderContent />}>
         <ActiveHeaderContent />
       </Suspense>
@@ -59,44 +58,42 @@ function HeaderContent({ pathname }: { pathname?: string }) {
   const project = projectFrom(pathname);
   return (
     <>
-      <div className="page-gutter flex min-w-0 items-center gap-2 py-3 text-body-medium">
-        <Link href="/" className={`${styles.brand} inline-flex min-h-7 items-center gap-2`}>
-          <span>primer</span>
-          <span className="text-muted">/</span>
-          <span className={project ? undefined : "font-semibold"}>query</span>
+      <div
+        className={`page-gutter flex min-w-0 items-center gap-1 py-3 text-body-medium${
+          // Without tabs, the header draws the bottom border that UnderlineNav otherwise draws.
+          project ? "" : " border-0 border-b-thin border-solid border-muted"
+        }`}
+      >
+        <Link href="/" aria-label="Home" className={styles.logo}>
+          <MarkGithubIcon size={32} aria-hidden="true" />
+        </Link>
+        <Link href="/" className={`${styles.brand} ${project ? "" : "font-semibold"}`}>
+          query
         </Link>
         {project ? (
           <>
             <span className="text-muted">/</span>
-            <Link href={project.base} className={`${styles.brand} truncate font-semibold`}>
-              {project.name}
+            <Link href={project.base} className={`${styles.brand} min-w-0 font-semibold`}>
+              <span className="truncate">{project.name}</span>
             </Link>
           </>
         ) : null}
       </div>
-      <div className="page-gutter">
-        {project ? (
-          <Navigation
-            pathname={pathname}
-            sections={projectSections.map((section) => {
-              return { ...section, path: project.base + section.path };
-            })}
-            current={
-              project.segment === "modules" || project.segment === "entrypoints"
-                ? `${project.base}/workspaces`
-                : project.segment
-                  ? `${project.base}/${project.segment}`
-                  : project.base
-            }
-          />
-        ) : (
-          <Navigation
-            pathname={pathname}
-            sections={siteSections}
-            current={pathname === "/" ? "/" : ""}
-          />
-        )}
-      </div>
+      {project ? (
+        <Navigation
+          pathname={pathname}
+          sections={projectSections.map((section) => {
+            return { ...section, path: project.base + section.path };
+          })}
+          current={
+            project.segment === "modules" || project.segment === "entrypoints"
+              ? `${project.base}/workspaces`
+              : project.segment
+                ? `${project.base}/${project.segment}`
+                : project.base
+          }
+        />
+      ) : null}
     </>
   );
 }
@@ -111,7 +108,7 @@ function Navigation({
   current: string;
 }) {
   return (
-    <UnderlineNav aria-label="Primary" variant="flush" hideIconsBreakpoint="xsmall">
+    <UnderlineNav aria-label="Primary" className={styles.nav} hideIconsBreakpoint="xsmall">
       {sections.map(({ label, path, Icon }) => {
         return (
           <UnderlineNav.Item

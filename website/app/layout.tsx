@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { PageShell } from "./page-shell";
 import { Providers } from "./providers";
 import { SiteHeader } from "./site-header";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Query Explorer",
+  title: "query",
   description: "Inspect the structure of a local JavaScript or TypeScript project.",
 };
 
@@ -22,7 +23,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <body>
         <Providers>
           <SiteHeader />
-          <main className="page-gutter flex min-w-0 flex-col gap-4 py-6 md:py-8">{children}</main>
+          <PageShell>{children}</PageShell>
         </Providers>
       </body>
     </html>
