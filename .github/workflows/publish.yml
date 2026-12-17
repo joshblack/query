@@ -150,6 +150,10 @@ jobs:
             fi
           done
           exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bindings-*
+          path: artifacts
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -177,3 +181,40 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "v$version" \
             --notes "${notes:-Initial release of @joshblack/query and @joshblack/query-cli.}"
+      # Attach the query executables so tools like mise can install them from
+      # the release. Asset names use Rust target triples so installers can
+      # match them to the host platform.
+      - name: Upload executables to GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p 'require("./packages/query/package.json").version')"
+          declare -A targets=(
+            [darwin-arm64]=aarch64-apple-darwin
+            [darwin-x64]=x86_64-apple-darwin
+            [linux-x64-gnu]=x86_64-unknown-linux-gnu
+            [linux-arm64-gnu]=aarch64-unknown-linux-gnu
+            [win32-x64-msvc]=x86_64-pc-windows-msvc
+            [win32-arm64-msvc]=aarch64-pc-windows-msvc
+          )
+          mkdir -p release-assets
+          assets=()
+          for package in "${!targets[@]}"; do
+            dir="artifacts/bindings-$package"
+            name="query-v$version-${targets[$package]}"
+            if [[ "$package" == win32-* ]]; then
+              (cd "$dir" && zip -X -q "../../release-assets/$name.zip" query.exe)
+              assets+=("$name.zip")
+            else
+              # Artifacts don't keep file modes, so restore the exec bit.
+              chmod 755 "$dir/query"
+              tar -C "$dir" -czf "release-assets/$name.tar.gz" query
+              assets+=("$name.tar.gz")
+            fi
+          done
+          cd release-assets
+          sha256sum "${assets[@]}" | sort -k 2 > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "v$version" "${assets[@]}" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

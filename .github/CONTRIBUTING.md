@@ -43,6 +43,9 @@ The `publish` workflow publishes to npm with
 provenance. It uses GitHub's OIDC token, so it doesn't need `NPM_TOKEN` or an
 approval step. The final job checks that every package version is live and that
 its provenance matches the run's commit before it creates the GitHub release.
+It then attaches the `query` executable for each platform to the release as
+`query-v<version>-<target>.tar.gz` (or `.zip` on Windows), along with a
+`SHA256SUMS` file. Re-running the job replaces these assets.
 If a release fails partway through, retry the original run so it keeps the same
 commit.
 

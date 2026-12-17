@@ -27,6 +27,18 @@ Other platforms, including Linux with musl, are not supported yet. If you
 install with `--omit=optional`, the executable is skipped and `query` exits
 with an error.
 
+### Install with mise
+
+Each [GitHub release](https://github.com/joshblack/query/releases) includes
+the `query` executable for the same platforms. Install it with
+[`mise`](https://mise.jdx.dev):
+
+```bash
+mise use --global github:joshblack/query
+```
+
+Each release also includes a `SHA256SUMS` file to verify the downloads.
+
 ## Usage
 
 ```text
