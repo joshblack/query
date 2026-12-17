@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::{
-    ComponentId, ListPage, ModuleId, Pagination, Project, Span,
+    ComponentId, ListPage, ModuleId, Pagination, Project, Span, WorkspaceId,
     dependencies::breadth_first,
     exports::ExportReader,
     props::{Prop, collect_props},
@@ -71,7 +71,25 @@ impl Project {
     /// Lists components across the project's source modules, ordered by path and binding.
     /// Reports syntax errors without dropping results from other modules.
     pub fn list_project_components(&self, pagination: Pagination) -> Result<ProjectComponents> {
-        let paths: Vec<_> = self.module_files(".")?.into_iter().collect();
+        self.components_in_files(self.module_files(".")?, pagination)
+    }
+
+    /// Lists components in the modules a workspace owns, ordered by path and binding.
+    /// Files in nested workspaces belong to those workspaces and are excluded.
+    pub fn list_workspace_components(
+        &self,
+        workspace: &WorkspaceId,
+        pagination: Pagination,
+    ) -> Result<ProjectComponents> {
+        self.components_in_files(self.workspace_module_files(workspace)?, pagination)
+    }
+
+    fn components_in_files(
+        &self,
+        files: BTreeSet<String>,
+        pagination: Pagination,
+    ) -> Result<ProjectComponents> {
+        let paths: Vec<_> = files.into_iter().collect();
         let modules: Vec<_> = paths
             .into_par_iter()
             .map(|path| {

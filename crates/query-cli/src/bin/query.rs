@@ -247,6 +247,8 @@ enum WorkspaceCommand {
     #[command(subcommand)]
     Module(WorkspaceModuleCommand),
     #[command(subcommand)]
+    Component(WorkspaceComponentCommand),
+    #[command(subcommand)]
     Package(WorkspaceList),
 }
 
@@ -292,6 +294,12 @@ struct WorkspacePage {
 #[derive(Subcommand)]
 enum WorkspaceModuleCommand {
     /// List modules owned by the selected workspace
+    List(WorkspacePage),
+}
+
+#[derive(Subcommand)]
+enum WorkspaceComponentCommand {
+    /// List components in modules owned by the selected workspace
     List(WorkspacePage),
 }
 
@@ -599,6 +607,17 @@ fn run(cli: Cli) -> Result<()> {
             })) => page.write(
                 project.list_workspace_modules(&workspace.id(&project)?, page.pagination())?,
             ),
+            WorkspaceCommand::Component(WorkspaceComponentCommand::List(WorkspacePage {
+                workspace,
+                page,
+            })) => {
+                let result = project
+                    .list_workspace_components(&workspace.id(&project)?, page.pagination())?;
+                for diagnostic in result.diagnostics {
+                    eprintln!("warning: {diagnostic}");
+                }
+                page.write(result.page)
+            }
             WorkspaceCommand::Package(WorkspaceList::List(WorkspacePage { workspace, page })) => {
                 page.write(
                     project.list_workspace_packages(&workspace.id(&project)?, page.pagination())?,

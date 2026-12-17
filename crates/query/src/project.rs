@@ -265,18 +265,26 @@ impl Project {
         workspace: &WorkspaceId,
         pagination: Pagination,
     ) -> Result<ListPage<WorkspaceModule>> {
-        let (directory, _) = self.workspace(workspace)?;
-        let files: Vec<_> = self
-            .module_files(directory)?
-            .into_iter()
-            .filter(|file| self.owner(file) == Some(directory))
-            .collect();
+        let files = self.workspace_module_files(workspace)?;
         Ok(
             pagination.collect(files.into_iter().map(|path| WorkspaceModule {
                 id: ModuleId::new(Some(*workspace), &path),
                 path,
             })),
         )
+    }
+
+    /// Source modules owned by a workspace, excluding nested workspaces' files.
+    pub(crate) fn workspace_module_files(
+        &self,
+        workspace: &WorkspaceId,
+    ) -> Result<BTreeSet<String>> {
+        let (directory, _) = self.workspace(workspace)?;
+        Ok(self
+            .module_files(directory)?
+            .into_iter()
+            .filter(|file| self.owner(file) == Some(directory))
+            .collect())
     }
 
     /// The nearest workspace directory that contains `file`.

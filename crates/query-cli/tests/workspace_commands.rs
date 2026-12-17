@@ -100,6 +100,17 @@ fn list_commands_share_pagination() -> Result<()> {
             },
         ),
         (
+            "workspace-components",
+            &["workspace", "component", "list", "ui"],
+            |project, page| {
+                json_page(
+                    project
+                        .list_workspace_components(&WorkspaceId::from_path("packages/ui"), page)?
+                        .page,
+                )
+            },
+        ),
+        (
             "packages-workspace-pnpm",
             &["workspace", "package", "list", "packages/app"],
             |project, page| {

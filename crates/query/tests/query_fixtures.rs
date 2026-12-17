@@ -27,6 +27,7 @@ enum Request {
     ListWorkspaceDependencies(WorkspaceArgs),
     ListWorkspaceEntrypoints(WorkspaceArgs),
     ListWorkspaceModules(WorkspaceArgs),
+    ListWorkspaceComponents(WorkspaceArgs),
     ListWorkspacePackages(WorkspaceArgs),
     ListWorkspaceEntrypointExports(EntrypointArgs),
     ListPackageDependents(PackageArgs),
@@ -146,6 +147,7 @@ impl Request {
             Self::ListWorkspaceDependencies(args)
             | Self::ListWorkspaceEntrypoints(args)
             | Self::ListWorkspaceModules(args)
+            | Self::ListWorkspaceComponents(args)
             | Self::ListWorkspacePackages(args) => validate_workspace(case, &args.workspace),
             Self::ListWorkspaceEntrypointExports(args) => {
                 let (workspace, _) = args
@@ -312,7 +314,10 @@ fn component_render_fixtures() -> Result<()> {
     assert_fixtures("component or render", |request| {
         matches!(
             request,
-            Request::ListComponents(_) | Request::ListProjectComponents(_) | Request::Render(_)
+            Request::ListComponents(_)
+                | Request::ListProjectComponents(_)
+                | Request::ListWorkspaceComponents(_)
+                | Request::Render(_)
         )
     })
 }
@@ -535,6 +540,18 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             serde_json::to_value(
                 project
                     .list_project_components(pagination(args.offset, args.limit))?
+                    .page
+                    .rows,
+            )?,
+            expected("component")?,
+        ),
+        Request::ListWorkspaceComponents(args) => (
+            serde_json::to_value(
+                project
+                    .list_workspace_components(
+                        &ids.workspace(&args.workspace)?,
+                        pagination(args.offset, args.limit),
+                    )?
                     .page
                     .rows,
             )?,

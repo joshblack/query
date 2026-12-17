@@ -1,0 +1,6 @@
+{
+  "query": "list_workspace_components",
+  "args": {
+    "workspace": "@packages/ui"
+  }
+}
