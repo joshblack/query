@@ -234,6 +234,38 @@ fn list_commands_share_pagination() -> Result<()> {
 }
 
 #[test]
+fn component_insights_keep_reuse_counts_and_shortest_degrees() -> Result<()> {
+    let root = fixture("component-splash-zone");
+    let reuse = list(&root, &["component", "reuse", "list"])?;
+    assert_eq!(
+        reuse[0],
+        json!({"binding":"Button","package":"@fixture/ui","consumers":3,"renderSites":4}),
+    );
+    let impact = query(
+        &root,
+        &[
+            "component",
+            "impact",
+            "list",
+            "Button",
+            "--package",
+            "@fixture/ui",
+            "--prop",
+            "size",
+            "--page",
+            "2",
+            "--per-page",
+            "2",
+        ],
+    )?;
+    assert_eq!(impact["totalRows"], 5);
+    assert_eq!(impact["rows"][0]["binding"], "B");
+    assert_eq!(impact["rows"][0]["degree"], 2);
+    assert_eq!(impact["rows"][1]["evidence"], "possible-downstream");
+    Ok(())
+}
+
+#[test]
 fn package_usage_commands_follow_fixture_exports() -> Result<()> {
     let root = fixture("package-export-dependents");
     let package = ["@fixture/ui", "1.2.0"];

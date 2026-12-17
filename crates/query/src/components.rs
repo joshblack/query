@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::Visit;
+use oxc_ast_visit::{Visit, walk};
 use oxc_semantic::{ScopeFlags, Scoping, SemanticBuilder, SymbolId};
 use oxc_span::GetSpan;
 use rayon::prelude::*;
@@ -310,6 +310,34 @@ impl Project {
                 }
             }
             Ok(rows)
+        })
+    }
+
+    pub(crate) fn jsx_usage_at_path(&self, path: &str) -> Result<ModuleJsxUsage> {
+        self.with_components(path, |components, program, source| {
+            let imports = components.imports(program);
+            let mut definitions = BTreeMap::new();
+            for (&key, definition) in &components.definitions {
+                if components.is_component(key) {
+                    let mut visitor = JsxUses {
+                        components,
+                        imports: &imports,
+                        source,
+                        sites: Vec::new(),
+                    };
+                    definition.value.visit_references(&mut visitor);
+                    definitions.insert(definition.binding.to_owned(), visitor.sites);
+                }
+            }
+            let default_binding = components
+                .exports
+                .get("default")
+                .and_then(|key| components.definitions.get(key))
+                .map(|definition| definition.binding.to_owned());
+            Ok(ModuleJsxUsage {
+                definitions,
+                default_binding,
+            })
         })
     }
 
@@ -768,6 +796,103 @@ struct ComponentGraph {
 pub(crate) enum ComponentReference {
     Local(String),
     Imported { source: String, name: String },
+}
+
+pub(crate) struct ModuleJsxUsage {
+    pub definitions: BTreeMap<String, Vec<JsxUse>>,
+    pub default_binding: Option<String>,
+}
+
+pub(crate) struct JsxUse {
+    pub target: ComponentReference,
+    pub label: String,
+    pub props: Vec<String>,
+    pub spread: bool,
+    pub span: Span,
+}
+
+struct JsxUses<'a, 'b> {
+    components: &'b Components<'a>,
+    imports: &'b HashMap<SymbolId, ComponentReference>,
+    source: &'a str,
+    sites: Vec<JsxUse>,
+}
+
+impl<'a> JsxUses<'a, '_> {
+    fn target(&self, name: &JSXElementName<'a>) -> Option<(ComponentReference, String)> {
+        match name {
+            JSXElementName::IdentifierReference(reference) => {
+                let symbol = self.components.symbol(reference)?;
+                let target = if let Some(definition) =
+                    self.components.definitions.get(&Key::Local(symbol))
+                {
+                    ComponentReference::Local(definition.binding.into())
+                } else {
+                    self.imports.get(&symbol)?.clone()
+                };
+                Some((target, reference.name.to_string()))
+            }
+            JSXElementName::MemberExpression(member) => {
+                let JSXMemberExpressionObject::IdentifierReference(reference) = &member.object
+                else {
+                    return None;
+                };
+                let symbol = self.components.symbol(reference)?;
+                let ComponentReference::Imported { source, name } = self.imports.get(&symbol)?
+                else {
+                    return None;
+                };
+                if name != "*" {
+                    return None;
+                }
+                let name = member.property.name.to_string();
+                Some((
+                    ComponentReference::Imported {
+                        source: source.clone(),
+                        name: name.clone(),
+                    },
+                    name,
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl<'a> Visit<'a> for JsxUses<'a, '_> {
+    fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
+        if let Some((target, label)) = self.target(&node.opening_element.name) {
+            let mut props = Vec::new();
+            let mut spread = false;
+            for attribute in &node.opening_element.attributes {
+                match attribute {
+                    JSXAttributeItem::Attribute(attribute) => {
+                        if let JSXAttributeName::Identifier(name) = &attribute.name {
+                            props.push(name.name.to_string());
+                        }
+                    }
+                    JSXAttributeItem::SpreadAttribute(_) => spread = true,
+                }
+            }
+            if node.children.iter().any(|child| match child {
+                JSXChild::Text(text) => !text.value.as_str().trim().is_empty(),
+                JSXChild::ExpressionContainer(container) => {
+                    container.expression.as_expression().is_some()
+                }
+                _ => true,
+            }) {
+                props.push("children".into());
+            }
+            self.sites.push(JsxUse {
+                target,
+                label,
+                props,
+                spread,
+                span: span_at(self.source, node.opening_element.span),
+            });
+        }
+        walk::walk_jsx_element(self, node);
+    }
 }
 
 struct Symbols<'a, 'b> {

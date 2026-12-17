@@ -315,6 +315,22 @@ impl ExportReader<'_> {
             }))
     }
 
+    pub(crate) fn import_usage_origin(
+        &mut self,
+        path: &str,
+        source: &str,
+        name: &str,
+        is_declared_package: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<ValueOrigin>> {
+        self.import_origin(
+            path,
+            source,
+            name,
+            Some(is_declared_package),
+            &mut HashSet::new(),
+        )
+    }
+
     fn import_origin(
         &mut self,
         path: &str,

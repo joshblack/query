@@ -19,6 +19,7 @@ enum Request {
     ListImports(ModuleArgs),
     ListProjectComponents(ProjectArgs),
     ListComponentDependencies(ComponentArgs),
+    ListComponentImpact(ComponentImpactArgs),
     Props(ComponentArgs),
     Render(ComponentArgs),
     ListWorkspaces(ProjectArgs),
@@ -62,6 +63,14 @@ struct ComponentArgs {
     max_depth: Option<usize>,
     offset: Option<usize>,
     limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentImpactArgs {
+    component: String,
+    package: Option<String>,
+    prop: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +125,10 @@ impl Request {
     fn validate(self, case: &Path) -> Result<()> {
         match self {
             Self::ListWorkspaces(_) | Self::ListPackages(_) | Self::ListProjectComponents(_) => {
+                Ok(())
+            }
+            Self::ListComponentImpact(args) => {
+                ensure!(!args.component.is_empty(), "expected a component name");
                 Ok(())
             }
             Self::ListComponents(args)
@@ -321,7 +334,9 @@ fn dependency_fixtures() -> Result<()> {
     assert_fixtures("dependency", |request| {
         matches!(
             request,
-            Request::ListDependencies(_) | Request::ListComponentDependencies(_)
+            Request::ListDependencies(_)
+                | Request::ListComponentDependencies(_)
+                | Request::ListComponentImpact(_)
         )
     })
 }
@@ -385,6 +400,20 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
     let pagination =
         |offset: Option<usize>, limit| Pagination::new(offset.unwrap_or_default(), limit);
     Ok(match request {
+        Request::ListComponentImpact(args) => (
+            serde_json::to_value(
+                project
+                    .list_component_impact(
+                        &args.component,
+                        args.package.as_deref(),
+                        args.prop.as_deref(),
+                        Pagination::default(),
+                    )?
+                    .page
+                    .rows,
+            )?,
+            expected("component")?,
+        ),
         Request::ListDependencies(args) => (
             serde_json::to_value(
                 project

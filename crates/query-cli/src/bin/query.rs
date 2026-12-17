@@ -175,6 +175,10 @@ enum ComponentCommand {
     List(Page),
     #[command(subcommand)]
     Dependency(ComponentDependencyCommand),
+    #[command(subcommand)]
+    Reuse(ComponentReuseCommand),
+    #[command(subcommand)]
+    Impact(ComponentImpactCommand),
     /// List possible JSX trees returned by a component
     Render {
         /// Component ID, or a module ID or path followed by # and a binding name
@@ -187,6 +191,29 @@ enum ComponentCommand {
     Props {
         /// Component ID, or a module ID or path followed by # and a binding name
         component: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ComponentReuseCommand {
+    /// Rank components by the number of project components that render them
+    List(Page),
+}
+
+#[derive(Subcommand)]
+enum ComponentImpactCommand {
+    /// List direct and downstream JSX consumers of a component or prop
+    List {
+        /// Component name, ID, or project-relative module#binding
+        component: String,
+        /// Limit matching to this package or public import specifier
+        #[arg(long)]
+        package: Option<String>,
+        /// Limit the first hop to callers passing this prop or spreading props
+        #[arg(long)]
+        prop: Option<String>,
+        #[command(flatten)]
+        page: Page,
     },
 }
 
@@ -356,6 +383,30 @@ fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Component(ComponentCommand::List(page)) => {
             let result = project.list_project_components(page.pagination())?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            page.write(result.page)
+        }
+        Command::Component(ComponentCommand::Reuse(ComponentReuseCommand::List(page))) => {
+            let result = project.list_component_reuse(page.pagination())?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            page.write(result.page)
+        }
+        Command::Component(ComponentCommand::Impact(ComponentImpactCommand::List {
+            component,
+            package,
+            prop,
+            page,
+        })) => {
+            let result = project.list_component_impact(
+                &component,
+                package.as_deref(),
+                prop.as_deref(),
+                page.pagination(),
+            )?;
             for diagnostic in result.diagnostics {
                 eprintln!("warning: {diagnostic}");
             }
