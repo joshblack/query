@@ -1,0 +1,32 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@a.ts"
+    },
+    "arguments": [],
+    "target": null
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "label",
+      "type": null,
+      "optional": null,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 3,
+          "column": 21
+        },
+        "end": {
+          "line": 3,
+          "column": 26
+        }
+      }
+    }
+  ],
+  "resolved": null
+}

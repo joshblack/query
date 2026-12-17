@@ -237,7 +237,7 @@ enum Declared {
 struct Props<'a> {
     project: &'a Project,
     resolver: Resolver<'a>,
-    active: HashSet<(String, String)>,
+    active: HashSet<(String, String, bool)>,
     type_parameters: Vec<HashSet<String>>,
     /// Builds type trees without collecting props while positive.
     recording: usize,
@@ -359,7 +359,7 @@ impl Props<'_> {
         name: &str,
         exported_only: bool,
     ) -> Result<Declared> {
-        let key = (module.path.to_owned(), name.to_owned());
+        let key = (module.path.to_owned(), name.to_owned(), exported_only);
         if !self.active.insert(key.clone()) {
             return Ok(Declared::Missing {
                 path: module.path.to_owned(),
@@ -379,6 +379,27 @@ impl Props<'_> {
         for statement in &module.program.body {
             let declaration = match statement {
                 Statement::ExportDeclaration(export) => Some(&export.declaration),
+                Statement::ExportNamedDeclaration(export) if exported_only => {
+                    if let Some(specifier) = export
+                        .specifiers
+                        .iter()
+                        .find(|specifier| specifier.exported.name() == name)
+                    {
+                        return self.named(module, specifier.local.name().as_str(), false);
+                    }
+                    None
+                }
+                Statement::ExportFromDeclaration(export) if exported_only => {
+                    if let Some(specifier) = export
+                        .specifiers
+                        .iter()
+                        .find(|specifier| specifier.exported.name() == name)
+                        && let Some(source) = export.source.value.as_str()
+                    {
+                        return self.import(module.path, source, specifier.local.name().as_str());
+                    }
+                    None
+                }
                 Statement::ImportDeclaration(import) if !exported_only => {
                     for specifier in import.specifiers.iter().flatten() {
                         let (local, imported, _) = import_binding(specifier);

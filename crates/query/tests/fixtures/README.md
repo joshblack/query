@@ -126,7 +126,9 @@ declaration order, with type text, optionality, default expression, `jsdoc`,
 and span. Inline object types, aliases, and interfaces supply
 declared props, including props the component does not read. Intersections
 contribute members in order, and interfaces list inherited members first,
-including members from imported interfaces. React wrappers can supply a props
+including members from imported interfaces. Imports follow export lists
+(`export type { Props }`) and named re-exports, including aliases; a re-export
+cycle leaves the type's `target` as `null`. React wrappers can supply a props
 type argument. Destructuring supplies defaults and names when there is no type.
 Aliases in destructuring do not change public names, and rest bindings do
 not add props. A missing type or default is `null`. Optionality is `null`
