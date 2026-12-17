@@ -38,23 +38,29 @@ main packages and aren't npm workspaces.
 
 ## Releasing
 
-The `publish` workflow stages packages on npm with provenance. It uses
-`NPM_TOKEN` with write access to the packages; the token does not need to
-bypass 2FA.
+The `publish` workflow publishes to npm with
+[trusted publishing](https://docs.npmjs.com/trusted-publishers/) and
+provenance. It uses GitHub's OIDC token, so it doesn't need `NPM_TOKEN` or an
+approval step. The final job checks that every package version is live and that
+its provenance matches the run's commit before it creates the GitHub release.
+If a release fails partway through, retry the original run so it keeps the same
+commit.
 
-The run pauses at the `npm-release` environment. On npmjs.com, open **Staged
-Packages** and approve the platform packages first, then `@joshblack/query`
-and `@joshblack/query-cli`. npm prompts for 2FA during approval, not in CI.
-Then select **Review deployments** in the same Actions run and approve
-`npm-release`. The final job verifies that all package versions are live on npm
-and that their provenance matches the run's commit before creating the GitHub
-release. If finalization fails, retry the original run rather than starting
-a new one from `main`.
+Each of the 14 packages needs a trusted publisher on npm for both workflows.
+npm checks the calling workflow, so Changesets releases match `release.yml`
+and manual runs match `publish.yml`. To set them up, log in with `npm login`
+and run the loop below. npm asks for 2FA for each package.
 
-The `npm-release` environment must have a required reviewer. Leave **Prevent
-self-review** off if the person who starts the workflow also approves it.
+```sh
+for dir in packages/query packages/query-cli packages/query-*-*; do
+  name="$(node -p "require('./$dir/package.json').name")"
+  for file in release.yml publish.yml; do
+    npm trust github "$name" --repo joshblack/query --file "$file" --allow-publish --yes
+  done
+done
+```
 
-To stage a version already on `main`:
+To publish a version already on `main`:
 
 ```sh
 gh workflow run publish --ref main -f dry-run=false

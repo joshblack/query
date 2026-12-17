@@ -88,4 +88,3 @@ jobs:
     uses: ./.github/workflows/publish.yml
     with:
       dry-run: false
-    secrets: inherit

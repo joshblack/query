@@ -3,14 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       dry-run:
-        description: Preview staging without uploading packages
+        description: Preview publishing without uploading packages
         type: boolean
         default: true
   # Called by the release workflow once a release pull request is merged.
   workflow_call:
     inputs:
       dry-run:
-        description: Preview staging without uploading packages
+        description: Preview publishing without uploading packages
         type: boolean
         default: false
 
@@ -98,7 +98,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  stage:
+  publish:
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -118,30 +118,18 @@ jobs:
         with:
           pattern: bindings-*
           path: artifacts
-      - name: Stage npm packages
-        id: stage
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish npm packages with OIDC
         run: |
-          args=(--bindings artifacts --stage --provenance)
+          args=(--bindings artifacts --provenance)
           if [[ "$DRY_RUN" == "true" ]]; then
             args+=(--dry-run)
           fi
           node scripts/publish.mjs "${args[@]}"
-      - name: Report pending npm approval
-        if: steps.stage.outputs.pending-approval == 'true'
-        run: |
-          {
-            echo 'Approve the versions on npmjs.com under **Staged Packages**.'
-            echo 'Approve the platform packages before `@joshblack/query` and `@joshblack/query-cli`.'
-            echo 'After approval, use **Review deployments** in this run to approve `npm-release`.'
-          } >> "$GITHUB_STEP_SUMMARY"
 
   finalize:
-    needs: stage
+    needs: publish
     if: ${{ !inputs.dry-run }}
     runs-on: ubuntu-latest
-    environment: npm-release
     permissions:
       contents: write
     steps:
