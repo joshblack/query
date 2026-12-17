@@ -7,6 +7,8 @@
   ],
   "type": "module",
   "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "type-check": "npm run type-check --workspaces --if-present",
     "format": "oxfmt --write 'crates/query/tests/fixtures/**/*.json'",
     "format:check": "oxfmt --check 'crates/query/tests/fixtures/**/*.json'",
     "lockfile:check": "node scripts/lockfile-registry.mjs --check",
