@@ -1,8 +1,8 @@
 # @joshblack/query-cli
 
 Query JavaScript and TypeScript projects from the command line: workspaces,
-modules, imports and exports, components and props, and how packages are
-used.
+modules, imports and exports, components and props, CSS Modules, and how
+packages are used.
 
 ## Getting started
 
@@ -48,6 +48,7 @@ Query a JavaScript or TypeScript project
 Usage: query [OPTIONS] <COMMAND>
 
 Commands:
+  style      Trace CSS Modules selectors through JSX
   component  List JSX components or query their props and render trees
   module     Query imports, exports, or components of a JavaScript or TypeScript module
   package    Query external packages, their entrypoints and exports, and where the project uses them
@@ -128,6 +129,29 @@ query workspace list --page 2 --per-page 2
 
 `totalRows` is the number of rows across all pages. Use it to decide if there
 are more pages. A page past the end has no rows.
+
+### Trace a CSS Modules selector
+
+Before changing a CSS rule, use `query style impact` to find which components
+use a class from the selector and which components render them:
+
+```bash
+query --root path/to/project style impact src/Button.module.css '.root:hover' \
+  --property background-color
+```
+
+Pass a `.module.css` path relative to the project root and quote the selector
+as written in the stylesheet. If a rule lists several selectors, pass one.
+Omit `--property` to consider all declarations in matching rules.
+
+The JSON result includes `rules` with source locations and `rows` with
+affected components. Degree `0` means the component uses a matching class
+directly. Higher degrees count render hops. A possible override links
+declarations that can set the same property on the same element. It does not
+tell you which declaration wins in the browser.
+
+Use `--page 1 --per-page 10` to page through components. Each page keeps the
+matching `rules` and the full `totalRows` count. Warnings print to stderr.
 
 ### Executable path
 
