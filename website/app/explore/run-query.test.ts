@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import type * as Native from "@joshblack/query";
 import { expect, test } from "vitest";
-import { runQuery, type QueryRequest } from "./run-query";
+import { childWorkspaces, runQuery, type QueryRequest } from "./run-query";
 
 const native = createRequire(import.meta.url)("@joshblack/query") as typeof Native;
 
@@ -172,4 +172,77 @@ test.each([
     }),
   ).toStrictEqual(names);
   expect(data.props[0].jsdoc).toBeTruthy();
+});
+
+function workspace(workspacePath: string) {
+  return {
+    id: `w_${workspacePath}`,
+    path: workspacePath,
+  };
+}
+
+test("lists only the workspaces nested directly in a workspace", () => {
+  const root = workspace(".");
+  const packages = workspace("packages");
+  const react = workspace("packages/react");
+  const docs = workspace("docs");
+  const workspaces = [root, packages, react, docs, workspace("packages-extra")];
+  const paths = (parent: typeof root) => {
+    return childWorkspaces(parent, workspaces).map((child) => {
+      return child.path;
+    });
+  };
+  expect(paths(root)).toEqual(["packages", "docs", "packages-extra"]);
+  expect(paths(packages)).toEqual(["packages/react"]);
+  expect(paths(react)).toEqual([]);
+});
+
+test("sorts every row before paging", async () => {
+  const request: QueryRequest = {
+    query: "module-imports",
+    target: "input.ts",
+    page: 1,
+    pageSize: 2,
+  };
+  const all = await query("import-resolution", {
+    query: "module-imports",
+    target: "input.ts",
+  });
+  const last = all.rows
+    .map((row) => {
+      return row.specifier as string;
+    })
+    .toSorted()
+    .at(-1);
+  const data = await query("import-resolution", {
+    ...request,
+    sort: {
+      column: "specifier",
+      direction: "desc",
+    },
+  });
+  expect(data.totalRows).toBe(all.totalRows);
+  expect(data.rows[0].specifier).toBe(last);
+});
+
+test("lists components that nothing renders in component reuse with zero counts", async () => {
+  const data = await query("component-splash-zone", {
+    query: "component-reuse",
+  });
+  const components = await native.listProjectComponents(fixture("component-splash-zone"));
+  const ids = new Set(
+    data.rows.map((row) => {
+      return row.id;
+    }),
+  );
+  for (const { id } of components.rows) {
+    expect(ids).toContain(id);
+  }
+  const unrendered = data.rows.filter((row) => {
+    return row.consumers === 0;
+  });
+  expect(unrendered.length).toBeGreaterThan(0);
+  for (const row of unrendered) {
+    expect(row.renderSites).toBe(0);
+  }
 });

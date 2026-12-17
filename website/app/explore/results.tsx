@@ -17,14 +17,15 @@ import {
   workspaceViews,
   type View,
 } from "../edges";
-import { moduleLink, nodeLink, nodePath, splashZoneLink, type Search } from "../nodes";
+import { moduleLink, nodeLink, nodePath, pageLink, splashZoneLink, type Search } from "../nodes";
 import { sourceFiles } from "./github-source";
 import { nodeParents, projectWorkspaceIds } from "./native";
 import { propRow, resolvedRow, type Row } from "./columns";
 import { definitionFor } from "./queries";
 import type { QueryRequest } from "./run-query";
 import type { Project } from "../project-config";
-import { ResultPagination, ResultTable } from "./result-table";
+import { EmptyState } from "./empty-state";
+import { ResultPagination, ResultTable, type TableSorting } from "./result-table";
 
 interface Page {
   rows: Array<Row>;
@@ -114,7 +115,12 @@ function rowEdges(
     const edges = id.startsWith("m_")
       ? viewsFor(moduleViews.slice(1))
       : id.startsWith("c_")
-        ? viewsFor(componentViews.slice(1))
+        ? viewsFor(
+            componentViews.slice(1).filter(({ key }) => {
+              // The used-by count links to this view instead.
+              return key !== "used-by";
+            }),
+          )
         : viewsFor(entrypointViews);
     const parentModule = parents.moduleId ?? moduleId;
     if (
@@ -147,6 +153,38 @@ function rowEdges(
   return {};
 }
 
+const usedByView = componentViews.find(({ key }) => {
+  return key === "used-by";
+})!;
+
+/**
+ * Picks the column that names a row, such as a component's binding or a
+ * module's path, falling back to the field its link was on.
+ */
+function primaryField(
+  id: unknown,
+  cells: Readonly<Record<string, string>>,
+  linked: string | undefined,
+): string | undefined {
+  const candidates =
+    typeof id !== "string"
+      ? []
+      : id.startsWith("w_")
+        ? ["name", "path"]
+        : id.startsWith("m_")
+          ? ["path"]
+          : id.startsWith("c_")
+            ? ["binding"]
+            : id.startsWith("e_")
+              ? ["subpath"]
+              : [];
+  return (
+    candidates.find((field) => {
+      return cells[field] !== undefined;
+    }) ?? linked
+  );
+}
+
 type Span = {
   start: { line: number; column: number };
   end: { line: number; column: number };
@@ -158,31 +196,35 @@ async function Table({
   request,
   labelledBy,
   footer,
+  sorting,
+  empty,
 }: {
   project: Project;
   rows: ReadonlyArray<Row>;
   request: QueryRequest;
   labelledBy: string;
   footer?: ReactNode;
+  sorting?: TableSorting;
+  empty?: ReactNode;
 }) {
   const analysisColumns: Readonly<Record<string, string>> | undefined =
     request.query === "component-reuse"
       ? {
-          id: "ID",
           binding: "Component",
           package: "Package",
           module: "Module",
-          consumers: "Reusing components",
+          consumers: "Used by",
           renderSites: "JSX sites",
+          id: "ID",
         }
       : request.query === "component-impact"
         ? {
-            id: "ID",
             binding: "Component",
             module: "Module",
             degree: "Degree",
             evidence: "Evidence",
             span: "Used at",
+            id: "ID",
           }
         : undefined;
   const paths = new Set(
@@ -204,6 +246,9 @@ async function Table({
     const links: Record<string, string> = {};
     if (node) {
       links[node.field] = node.href;
+    }
+    if (node && typeof row.usedBy === "number" && typeof id === "string" && id.startsWith("c_")) {
+      links.usedBy = viewLink(node.href, usedByView);
     }
     const cells = Object.fromEntries(
       Object.entries({ id, ...fields })
@@ -244,29 +289,62 @@ async function Table({
         links.span = `${url}#L${start.line}${lastLine > start.line ? `-L${lastLine}` : ""}`;
       }
     }
+    const primary = primaryField(id, cells, node?.field);
+    if (node && primary && primary !== node.field) {
+      links[primary] = node.href;
+      delete links[node.field];
+    }
     return {
       id: typeof id === "string" ? id : index,
       cells,
       links,
       edges: rowEdges(project.base, request, row, workspaceIds, node?.href),
+      primary,
     };
   });
-  const headings = analysisColumns
-    ? Object.keys(analysisColumns)
-    : Array.from(
-        new Set(
-          tableRows.flatMap(({ cells }) => {
-            return Object.keys(cells);
-          }),
+  // Rows of one kind lead with the column that names them, and their IDs go last.
+  const primaries = new Set(
+    tableRows.map(({ primary }) => {
+      return primary;
+    }),
+  );
+  const [shared] = primaries.size === 1 ? primaries : [];
+  const rowHeader = shared && shared !== "id" ? shared : undefined;
+  const columnsFor = (keys: ReadonlyArray<string>) => {
+    if (!rowHeader) {
+      return keys;
+    }
+    return [
+      rowHeader,
+      ...keys.filter((key) => {
+        return key !== rowHeader && key !== "id";
+      }),
+      ...(keys.includes("id") ? ["id"] : []),
+    ];
+  };
+  const headings = columnsFor(
+    analysisColumns
+      ? Object.keys(analysisColumns)
+      : Array.from(
+          new Set(
+            tableRows.flatMap(({ cells }) => {
+              return Object.keys(cells);
+            }),
+          ),
         ),
-      );
+  );
   return (
     <ResultTable
       headings={headings}
+      rowHeader={rowHeader}
       labelledBy={labelledBy}
-      rows={tableRows}
+      rows={tableRows.map(({ primary: _primary, ...row }) => {
+        return row;
+      })}
       footer={footer}
-      columnLabels={analysisColumns}
+      columnLabels={analysisColumns ?? columnLabels}
+      sorting={sorting}
+      empty={empty}
     />
   );
 }
@@ -395,10 +473,12 @@ function ResolvedProps({
   project,
   request,
   resolved,
+  empty,
 }: {
   project: Project;
   request: QueryRequest;
   resolved: NonNullable<ComponentProps["resolved"]>;
+  empty: ReactNode;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -414,10 +494,16 @@ function ResolvedProps({
         request={request}
         rows={resolved.props.map(resolvedRow)}
         labelledBy="results-resolved-props"
+        empty={empty}
       />
     </div>
   );
 }
+
+const columnLabels: Readonly<Record<string, string>> = {
+  usedBy: "Used by",
+  span: "Span",
+};
 
 const impactEvidence: Readonly<Record<string, string>> = {
   "direct-render": "Direct JSX render",
@@ -462,6 +548,8 @@ export async function Results({
   pathname,
   search,
   pageKey,
+  sortKey,
+  filterKey,
   title,
   filterControl,
 }: {
@@ -472,11 +560,27 @@ export async function Results({
   pathname: string;
   search: Search;
   pageKey: string;
+  sortKey: string;
+  filterKey: string;
   title?: string;
   filterControl?: ReactNode;
 }) {
   const label = title ?? definitionFor(request.query)?.label ?? "Results";
   const headingId = `results-${request.query}`;
+  const emptyFor = (noun: string) => {
+    if (request.filter) {
+      const { [filterKey]: _filter, [pageKey]: _page, ...rest } = search;
+      return (
+        <EmptyState
+          title={`No matching ${noun}`}
+          description="Try a different filter, or clear it to see everything."
+          clearHref={pageLink(pathname, rest)}
+        />
+      );
+    }
+    return <EmptyState title={`No ${noun}`} />;
+  };
+  const empty = emptyFor(title?.toLowerCase() ?? "results");
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <h2 id={headingId} className="m-0 text-title-medium">
@@ -497,6 +601,14 @@ export async function Results({
           request={request}
           rows={data.rows}
           labelledBy={headingId}
+          empty={empty}
+          sorting={{
+            pathname,
+            search,
+            pageKey,
+            sortKey,
+            current: request.sort,
+          }}
           footer={
             <ResultPagination
               label={label}
@@ -519,12 +631,14 @@ export async function Results({
             request={request}
             rows={(data as ComponentProps).props.map(propRow)}
             labelledBy={headingId}
+            empty={empty}
           />
           {(data as ComponentProps).resolved ? (
             <ResolvedProps
               project={project}
               request={request}
               resolved={(data as ComponentProps).resolved!}
+              empty={emptyFor("resolved props")}
             />
           ) : null}
         </>
@@ -532,7 +646,10 @@ export async function Results({
         (data as Array<RenderNode>).length ? (
           <Forest nodes={data as Array<RenderNode>} />
         ) : (
-          <p className="m-0">No JSX trees.</p>
+          <EmptyState
+            title="No JSX trees"
+            description="This component does not return JSX that we can show."
+          />
         )
       ) : (
         <Table
@@ -540,6 +657,7 @@ export async function Results({
           request={request}
           rows={Array.isArray(data) ? data : [data as Row]}
           labelledBy={headingId}
+          empty={empty}
         />
       )}
     </div>

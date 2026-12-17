@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { matchesFilter, parseFilter } from "./filter";
+import { insertField, matchesFilter, parseFilter, suggestFields } from "./filter";
 
 function matches(filter: string, row: object) {
   return matchesFilter(parseFilter(filter), row);
@@ -66,4 +66,51 @@ test("rejects an unclosed quote or an empty column value", () => {
   expect(() => {
     return parseFilter("name:");
   }).toThrow("Enter a value after name:.");
+});
+
+const fields = [
+  {
+    qualifier: "import-kind",
+    label: "Import kind",
+  },
+  {
+    qualifier: "module",
+    label: "Module",
+  },
+  {
+    qualifier: "binding",
+    label: "Component",
+  },
+];
+
+function qualifiers(input: string, caret = input.length) {
+  return suggestFields(input, caret, fields)?.fields.map(({ qualifier }) => {
+    return qualifier;
+  });
+}
+
+test("suggests every field for an empty term", () => {
+  expect(qualifiers("")).toEqual(["import-kind", "module", "binding"]);
+  expect(qualifiers("module:x ")).toEqual(["import-kind", "module", "binding"]);
+});
+
+test("suggests fields by qualifier or label prefix", () => {
+  expect(qualifiers("importk")).toEqual(["import-kind"]);
+  expect(qualifiers("comp")).toEqual(["binding"]);
+  expect(qualifiers("button")).toBeUndefined();
+});
+
+test("stops suggesting once the term has a column or is quoted", () => {
+  expect(qualifiers("module:")).toBeUndefined();
+  expect(qualifiers('name:"a ')).toBeUndefined();
+  expect(qualifiers('name:"a \\" b" ')).toEqual(["import-kind", "module", "binding"]);
+});
+
+test("replaces the whole term at the caret with the chosen field", () => {
+  const input = "button mod.tsx";
+  const suggestions = suggestFields(input, 10, fields)!;
+  expect(insertField(input, suggestions, fields[1])).toEqual({
+    value: "button module:",
+    caret: 14,
+  });
 });
