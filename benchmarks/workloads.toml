@@ -54,7 +54,7 @@ name = "primer-react/component-render"
 project = "primer-react"
 steps = [
   ["module", "component", "list", "packages/react/src/Heading/Heading.tsx"],
-  ["component", "render", "packages/react/src/Heading/Heading.tsx#Heading"],
+  ["component", "render", "packages/react/src/Spinner/Spinner.tsx#Spinner"],
 ]
 
 [[workload]]
@@ -87,3 +87,11 @@ args = ["component", "render", "packages/react/src/Spinner/Spinner.tsx#Spinner"]
 name = "primer-react/project-component-list-paged"
 project = "primer-react"
 args = ["component", "list", "--page", "2", "--per-page", "25"]
+
+# Resolve props with the TypeScript checker, which builds the program for the
+# nearest tsconfig (`packages/react/tsconfig.json`). Spinner's props resolve
+# even though the input has no installed packages.
+[[workload]]
+name = "primer-react/component-props"
+project = "primer-react"
+args = ["component", "props", "packages/react/src/Spinner/Spinner.tsx#Spinner"]
