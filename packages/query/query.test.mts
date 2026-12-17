@@ -15,6 +15,7 @@ const {
   listModuleImports,
   listPackageExportDependents,
   listProjectComponents,
+  listStyleImpact,
   listUsedPackageEntrypoints,
   listUsedPackageExports,
   listWorkspaceComponents,
@@ -68,6 +69,40 @@ test("ranks JSX reuse and pages the splash zone", async () => {
   expect(impact.pageSize).toBe(1);
   expect(impact.rows).toHaveLength(1);
   expect(impact.diagnostics).toStrictEqual([]);
+});
+
+test("pages CSS selector impact without dropping the selector source", async () => {
+  const root = fixture("css-module-splash-zone");
+  const { rows, rules, totalRows, diagnostics } = await listStyleImpact(
+    root,
+    "Button.module.css",
+    ".root:hover",
+    {
+      property: "background-color",
+      page: 3,
+      pageSize: 1,
+    },
+  );
+  expect(totalRows).toBe(4);
+  expect(diagnostics).toStrictEqual([]);
+  expect(rules[0]).toMatchObject({
+    path: "Button.module.css",
+    selector: ".root:hover",
+  });
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    binding: "Toolbar",
+    degree: 1,
+    overrides: [
+      { competingDeclaration: { value: "navy" } },
+      { competingDeclaration: { value: "blue" } },
+    ],
+  });
+  const missing = await listStyleImpact(root, "Button.module.css", ".root:hover", {
+    property: "color",
+  });
+  expect(missing.rules).toStrictEqual([]);
+  expect(missing.rows).toStrictEqual([]);
 });
 
 test("links a used package export to its transitive component consumers", async () => {

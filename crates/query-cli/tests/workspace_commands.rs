@@ -50,6 +50,81 @@ fn json_page<T: Serialize>(page: ListPage<T>) -> Result<(Value, usize)> {
 }
 
 #[test]
+fn style_impact_reports_forwarded_overrides_but_not_wrapper_classes() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let response = query(
+        &root,
+        &[
+            "style",
+            "impact",
+            "Button.module.css",
+            ".root:hover",
+            "--property",
+            "background-color",
+        ],
+    )?;
+    assert_eq!(response["rules"][0]["span"]["start"]["line"], 6);
+    let rows = response["rows"]
+        .as_array()
+        .context("missing style impact rows")?;
+    let components: Vec<_> = rows
+        .iter()
+        .map(|row| (row["binding"].as_str(), row["degree"].as_u64()))
+        .collect();
+    assert_eq!(
+        components,
+        [
+            (Some("Button"), Some(0)),
+            (Some("PlainToolbar"), Some(1)),
+            (Some("Toolbar"), Some(1)),
+            (Some("Screen"), Some(2)),
+        ]
+    );
+    assert_eq!(rows[0]["uses"][0]["kind"], "element");
+    assert_eq!(rows[0]["uses"][0]["classes"], json!(["root"]));
+    assert_eq!(rows[1]["overrides"], serde_json::json!([]));
+    let candidates = rows[2]["overrides"]
+        .as_array()
+        .context("missing override candidates")?;
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0]["element"]["path"], "Button.tsx");
+    assert_eq!(candidates[0]["forwardedAt"]["path"], "Toolbar.tsx");
+    assert_eq!(candidates[0]["forwardedAt"]["span"]["start"]["line"], 5);
+    assert_eq!(candidates[0]["competingDeclaration"]["value"], "navy");
+    assert_eq!(candidates[1]["competingDeclaration"]["value"], "blue");
+    assert_eq!(
+        candidates[1]["competingRule"]["conditions"],
+        serde_json::json!(["@media (min-width: 48rem)"])
+    );
+    assert_eq!(rows[3]["via"]["path"], "Screen.tsx");
+    Ok(())
+}
+
+#[test]
+fn style_impact_distinguishes_passing_a_class_from_applying_it() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let response = query(
+        &root,
+        &["style", "impact", "Toolbar.module.css", ".override:hover"],
+    )?;
+    let rows = response["rows"]
+        .as_array()
+        .context("missing style impact rows")?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["binding"], "PlainToolbar");
+    assert_eq!(rows[0]["uses"][0]["kind"], "element");
+    assert_eq!(rows[0]["overrides"], serde_json::json!([]));
+    assert_eq!(rows[1]["binding"], "Toolbar");
+    assert_eq!(rows[1]["uses"][0]["kind"], "component-prop");
+    assert_eq!(
+        rows[1]["overrides"][0]["competingRule"]["path"],
+        "Button.module.css"
+    );
+    assert_eq!(rows[2]["binding"], "Screen");
+    Ok(())
+}
+
+#[test]
 fn list_commands_share_pagination() -> Result<()> {
     type Query = fn(&Project, Pagination) -> Result<(Value, usize)>;
     let cases: &[(&str, &[&str], Query)] = &[

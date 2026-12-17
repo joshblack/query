@@ -46,3 +46,53 @@ export function SplashForm({
     </Form>
   );
 }
+
+export function StyleSplashForm({
+  action,
+  stylesheet,
+  selector,
+  property,
+}: {
+  action: string;
+  stylesheet: string;
+  selector: string;
+  property: string;
+}) {
+  return (
+    <Form action={action} scroll={false} aria-label="CSS selector splash zone query">
+      <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1.5fr)_minmax(0,1fr)_auto] md:items-end">
+        <FormControl required>
+          <FormControl.Label>Stylesheet</FormControl.Label>
+          <TextInput
+            block
+            key={stylesheet}
+            name="stylesheet"
+            defaultValue={stylesheet}
+            placeholder="src/Button.module.css"
+          />
+        </FormControl>
+        <FormControl required>
+          <FormControl.Label>CSS selector</FormControl.Label>
+          <TextInput
+            block
+            key={selector}
+            name="selector"
+            defaultValue={selector}
+            placeholder=".root:hover"
+          />
+        </FormControl>
+        <FormControl>
+          <FormControl.Label>Property (optional)</FormControl.Label>
+          <TextInput
+            block
+            key={property}
+            name="property"
+            defaultValue={property}
+            placeholder="background-color"
+          />
+        </FormControl>
+        <Button type="submit">Find selector impact</Button>
+      </div>
+    </Form>
+  );
+}
