@@ -22,7 +22,6 @@
 //   --bindings <dir>    copy binaries from <dir>/bindings-<platform>/
 //   --dry-run           preview the publish command
 //   --provenance        attach npm provenance (CI only)
-//   --verify-published  check that all versions are live and match this Actions run's commit
 //
 // Versions that are already on npm are skipped, so a partial publish can be
 // re-run. package.json and LICENSE copies are restored when the script exits.
@@ -51,10 +50,6 @@ const { values: options } = parseArgs({
       default: false,
     },
     provenance: {
-      type: "boolean",
-      default: false,
-    },
-    "verify-published": {
       type: "boolean",
       default: false,
     },
@@ -126,26 +121,6 @@ const releasePackages = [
   }),
   ...groups,
 ];
-
-if (options["verify-published"]) {
-  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
-  if (!GITHUB_SERVER_URL || !GITHUB_REPOSITORY || !GITHUB_SHA) {
-    throw new Error("--verify-published requires the GitHub Actions repository and commit.");
-  }
-  const repository = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`;
-  const problems = await Promise.all(
-    releasePackages.map(({ manifest }) => {
-      return checkPublishedSource(manifest, repository, GITHUB_SHA);
-    }),
-  );
-  const failures = problems.filter(Boolean);
-  if (failures.length > 0) {
-    console.error(`Cannot finalize the GitHub release:\n  ${failures.join("\n  ")}`);
-    console.error("Resume or retry the original publish run instead of starting a new run.");
-    process.exit(1);
-  }
-  process.exit(0);
-}
 
 async function registryJson(path) {
   const url = new URL(registry);
@@ -250,8 +225,27 @@ function isPublished(name, version) {
   );
 }
 
-function publish(dir, name, version) {
+async function publish(dir, { name, version }) {
   if (isPublished(name, version)) {
+    // A skipped package has no publish result from this run to trust.
+    if (options.provenance && !options["dry-run"]) {
+      const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
+      if (!GITHUB_SERVER_URL || !GITHUB_REPOSITORY || !GITHUB_SHA) {
+        throw new Error(
+          "Checking an existing npm version requires the GitHub Actions repository and commit.",
+        );
+      }
+      const problem = await checkPublishedSource(
+        { name, version },
+        `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`,
+        GITHUB_SHA,
+      );
+      if (problem) {
+        throw new Error(
+          `${problem}\nResume or retry the original publish run instead of starting a new run.`,
+        );
+      }
+    }
     console.log(`Skipping ${name}@${version}, it is already published`);
     return;
   }
@@ -307,7 +301,8 @@ try {
   }
 
   for (const { dir, manifest } of releasePackages) {
-    publish(dir, manifest.name, manifest.version);
+    // eslint-disable-next-line no-await-in-loop -- Publish platform packages before their dependents.
+    await publish(dir, manifest);
   }
 } finally {
   for (const group of groups) {
