@@ -19,15 +19,18 @@
 //   node scripts/publish.mjs --bindings artifacts --dry-run
 //
 // Options:
-//   --bindings <dir>  copy binaries from <dir>/bindings-<platform>/
-//   --dry-run         run npm publish with --dry-run
-//   --provenance      run npm publish with --provenance (CI only)
+//   --bindings <dir>    copy binaries from <dir>/bindings-<platform>/
+//   --stage             stage packages for npm approval instead of publishing
+//   --dry-run           preview the publish or staging command
+//   --provenance        attach npm provenance (CI only)
+//   --verify-published  check that all versions are live and match this Actions run's commit
 //
 // Versions that are already on npm are skipped, so a partial publish can be
 // re-run. package.json and LICENSE copies are restored when the script exits.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -49,7 +52,15 @@ const { values: options } = parseArgs({
       type: "boolean",
       default: false,
     },
+    stage: {
+      type: "boolean",
+      default: false,
+    },
     provenance: {
+      type: "boolean",
+      default: false,
+    },
+    "verify-published": {
       type: "boolean",
       default: false,
     },
@@ -115,6 +126,73 @@ const groups = [
   };
 });
 
+const releasePackages = [
+  ...groups.flatMap(({ platforms }) => {
+    return platforms;
+  }),
+  ...groups,
+];
+
+if (options["verify-published"]) {
+  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
+  if (!GITHUB_SERVER_URL || !GITHUB_REPOSITORY || !GITHUB_SHA) {
+    throw new Error("--verify-published requires the GitHub Actions repository and commit.");
+  }
+  const repository = `${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}`;
+  const problems = await Promise.all(
+    releasePackages.map(({ manifest }) => {
+      return checkPublishedSource(manifest, repository, GITHUB_SHA);
+    }),
+  );
+  const failures = problems.filter(Boolean);
+  if (failures.length > 0) {
+    console.error(`Cannot finalize the GitHub release:\n  ${failures.join("\n  ")}`);
+    console.error("Resume or retry the original publish run instead of starting a new run.");
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+async function registryJson(path) {
+  const url = new URL(registry);
+  url.pathname = path;
+  const response = await fetch(url, {
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status === 404) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`npm returned HTTP ${response.status} for ${url}`);
+  }
+  return response.json();
+}
+
+async function checkPublishedSource({ name, version }, repository, commit) {
+  const spec = `${name}@${version}`;
+  const published = await registryJson(
+    `/${encodeURIComponent(name)}/${encodeURIComponent(version)}`,
+  );
+  if (published?.name !== name || published.version !== version) {
+    return `${spec} is not yet live on npm.`;
+  }
+  const url = published.dist?.attestations?.url;
+  const result = url ? await registryJson(new URL(url).pathname) : null;
+  const matches = result?.attestations?.some(({ predicateType, bundle }) => {
+    if (predicateType !== "https://slsa.dev/provenance/v1" || !bundle?.dsseEnvelope?.payload) {
+      return false;
+    }
+    const statement = JSON.parse(
+      Buffer.from(bundle.dsseEnvelope.payload, "base64").toString("utf8"),
+    );
+    return statement.predicate?.buildDefinition?.resolvedDependencies?.some(({ uri, digest }) => {
+      return uri?.startsWith(`git+${repository}@`) && digest?.gitCommit === commit;
+    });
+  });
+  return matches ? null : `${spec} has no npm provenance for ${repository}@${commit}.`;
+}
+
 const errors = [];
 for (const group of groups) {
   if (group.platforms.length === 0) {
@@ -155,6 +233,8 @@ function isPublished(name, version) {
       "version",
       "--registry",
       registry,
+      "--prefer-online",
+      "--json",
       "--fetch-retries",
       "0",
       "--fetch-timeout",
@@ -165,22 +245,43 @@ function isPublished(name, version) {
     },
   );
   if (result.status === 0) {
-    return true;
+    const published = JSON.parse(result.stdout.trim() || "null");
+    return Array.isArray(published) ? published.includes(version) : published === version;
   }
-  if (result.stderr.includes("E404")) {
+  if (result.stderr?.includes("E404")) {
     return false;
   }
   throw new Error(
-    `Could not check whether ${name}@${version} is published on ${registry}:\n${result.stderr}`,
+    `Could not check whether ${name}@${version} is published on ${registry}:\n${result.error ?? result.stderr}`,
   );
 }
+
+let stagedVersions;
+let pendingApproval = false;
 
 function publish(dir, name, version) {
   if (isPublished(name, version)) {
     console.log(`Skipping ${name}@${version}, it is already published`);
     return;
   }
-  const args = ["publish", dir, "--access", "public", "--registry", registry];
+  if (options.stage && !options["dry-run"]) {
+    pendingApproval = true;
+    stagedVersions ??= new Set(
+      JSON.parse(
+        execFileSync("npm", ["stage", "list", "--json", "--registry", registry], {
+          encoding: "utf8",
+        }),
+      ).map(({ packageName, version: stagedVersion }) => {
+        return `${packageName}@${stagedVersion}`;
+      }),
+    );
+    if (stagedVersions.has(`${name}@${version}`)) {
+      console.log(`Skipping ${name}@${version}, it is already staged`);
+      return;
+    }
+  }
+  const args = options.stage ? ["stage", "publish"] : ["publish"];
+  args.push(dir, "--access", "public", "--registry", registry);
   if (options.provenance) {
     args.push("--provenance");
   }
@@ -231,13 +332,8 @@ try {
     );
   }
 
-  for (const group of groups) {
-    for (const { dir, manifest } of group.platforms) {
-      publish(dir, manifest.name, manifest.version);
-    }
-  }
-  for (const group of groups) {
-    publish(group.dir, group.manifest.name, group.manifest.version);
+  for (const { dir, manifest } of releasePackages) {
+    publish(dir, manifest.name, manifest.version);
   }
 } finally {
   for (const group of groups) {
@@ -248,4 +344,8 @@ try {
       force: true,
     });
   }
+}
+
+if (options.stage && process.env.GITHUB_OUTPUT) {
+  appendFileSync(process.env.GITHUB_OUTPUT, `pending-approval=${pendingApproval}\n`);
 }

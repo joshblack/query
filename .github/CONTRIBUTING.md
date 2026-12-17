@@ -36,6 +36,30 @@ scripts/              Release and lockfile scripts
 package as an optional dependency. Platform packages are published with the
 main packages and aren't npm workspaces.
 
+## Releasing
+
+The `publish` workflow stages packages on npm with provenance. It uses
+`NPM_TOKEN` with write access to the packages; the token does not need to
+bypass 2FA.
+
+The run pauses at the `npm-release` environment. On npmjs.com, open **Staged
+Packages** and approve the platform packages first, then `@joshblack/query`
+and `@joshblack/query-cli`. npm prompts for 2FA during approval, not in CI.
+Then select **Review deployments** in the same Actions run and approve
+`npm-release`. The final job verifies that all package versions are live on npm
+and that their provenance matches the run's commit before creating the GitHub
+release. If finalization fails, retry the original run rather than starting
+a new one from `main`.
+
+The `npm-release` environment must have a required reviewer. Leave **Prevent
+self-review** off if the person who starts the workflow also approves it.
+
+To stage a version already on `main`:
+
+```sh
+gh workflow run publish --ref main -f dry-run=false
+```
+
 ## Tasks
 
 | Task                       | Command                                        |
