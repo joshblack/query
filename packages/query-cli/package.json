@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query-cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Query JavaScript and TypeScript projects from the command line",
   "license": "MIT",
   "repository": {
