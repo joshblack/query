@@ -6,15 +6,19 @@ on:
         description: Run `npm publish` with `--dry-run`
         type: boolean
         default: true
-  push:
-    tags:
-      - "v*"
+  # Called by the release workflow once a release pull request is merged.
+  workflow_call:
+    inputs:
+      dry-run:
+        description: Run `npm publish` with `--dry-run`
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: publish-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -104,10 +108,10 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       id-token: write
     env:
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+      DRY_RUN: ${{ inputs.dry-run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,10 +133,6 @@ jobs:
       - name: Verify packages
         run: |
           version="$(node -p 'require("./packages/query/package.json").version')"
-          if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match @joshblack/query version $version"
-            exit 1
-          fi
           for dir in packages/query-*/; do
             if [[ ! -f "$dir/query.node" ]]; then
               echo "::error::Missing $dir/query.node"
@@ -183,3 +183,18 @@ jobs:
             npm publish "./$dir" "${args[@]}"
           done
           npm publish ./packages/query "${args[@]}"
+      - name: Create GitHub release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p 'require("./packages/query/package.json").version')"
+          notes=""
+          if [[ -f packages/query/CHANGELOG.md ]]; then
+            notes="$(awk -v heading="## $version" '$0 == heading { found = 1; next } found && /^## / { exit } found { print }' packages/query/CHANGELOG.md)"
+          fi
+          gh release create "v$version" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "v$version" \
+            --notes "${notes:-Initial release of @joshblack/query.}"
