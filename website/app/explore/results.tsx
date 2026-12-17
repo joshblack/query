@@ -72,6 +72,8 @@ interface ComponentProps {
   resolved: { tsconfig: string; props: Array<ResolvedProp> } | null;
 }
 
+// Keep in sync with `resolved_columns` in packages/query-native/src/lib.rs so
+// filters match these columns.
 function resolvedRow({ origin, ...prop }: ResolvedProp): Row {
   if (origin && "module" in origin) {
     return {
@@ -418,6 +420,8 @@ function typeText(type: PropsType): string {
   }
 }
 
+// Keep in sync with `prop_columns` in packages/query-native/src/lib.rs so filters
+// match these columns.
 function propRow({ jsdoc, ...row }: Row): Row {
   const doc = jsdoc as JsDoc | null;
   const tags = doc?.tags
@@ -432,6 +436,8 @@ function propRow({ jsdoc, ...row }: Row): Row {
     docDefault: doc?.default ?? undefined,
     description: doc?.description ?? undefined,
     deprecated: doc?.deprecated ? (doc.deprecated.message ?? "Deprecated") : undefined,
+    examples: doc?.examples.length ? doc.examples.join("\n\n") : undefined,
+    see: doc?.see.length ? doc.see.join("\n") : undefined,
     tags: tags?.length ? tags.join(" ") : undefined,
   };
 }
