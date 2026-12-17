@@ -116,7 +116,7 @@ impl Project {
     ) -> Result<StyleAnalysis> {
         let path = normalize(".", path).context("expected a project-relative stylesheet path")?;
         ensure!(path.ends_with(".module.css"), "expected a .module.css path");
-        let selector = selector.trim();
+        let selector = selector.trim_matches(css_whitespace);
         ensure!(!selector.is_empty(), "expected a CSS selector");
         let property = property.map(|name| property_name(name.trim()));
         ensure!(
@@ -480,6 +480,10 @@ fn read_rules(
     }
 }
 
+fn css_whitespace(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c')
+}
+
 fn read_selector(
     input: &mut Parser<'_, '_>,
     path: &str,
@@ -490,7 +494,7 @@ fn read_selector(
     let start = input.position();
     let mut classes = BTreeSet::new();
     let compound = read_selector_classes(input, true, &mut classes);
-    let text = input.slice_from(start).trim();
+    let text = input.slice_from(start).trim_end_matches(css_whitespace);
     let span = source.span(start.byte_index(), start.byte_index() + text.len());
     Rule {
         source: CssRule {
@@ -556,10 +560,9 @@ fn read_selector_classes(
                     compound = false;
                 }
                 compound &= part == Part::Pseudo(false)
-                    && !matches!(
-                        name.as_ref(),
-                        "before" | "after" | "first-line" | "first-letter"
-                    );
+                    && !["before", "after", "first-line", "first-letter"]
+                        .iter()
+                        .any(|pseudo| name.eq_ignore_ascii_case(pseudo));
                 Part::Tail
             }
             Token::Function(name)
@@ -773,6 +776,41 @@ mod tests {
             BTreeSet::from(["child".into(), "parent".into()])
         );
         assert!(!rules[3].compound);
+    }
+
+    #[test]
+    fn selectors_preserve_non_ascii_whitespace_as_identifier_text() {
+        let source = "\u{a0}.猫 \t{ color: red }";
+        let mut input = ParserInput::new(source);
+        let mut rules = Vec::new();
+        read_rules(
+            &mut Parser::new(&mut input),
+            "Styles.module.css",
+            &SourceIndex::new(source),
+            &[],
+            &mut rules,
+        );
+        assert_eq!(rules[0].source.selector, "\u{a0}.猫");
+        assert_eq!(rules[0].source.span.start.column, 1);
+        assert_eq!(rules[0].source.span.end.column, 4);
+    }
+
+    #[test]
+    fn legacy_pseudo_elements_do_not_match_the_host_element() {
+        let source = ".root:BEFORE, .root:After, .root:First-Line, .root:First-Letter, .root:hover { color: red }";
+        let mut input = ParserInput::new(source);
+        let mut rules = Vec::new();
+        read_rules(
+            &mut Parser::new(&mut input),
+            "Styles.module.css",
+            &SourceIndex::new(source),
+            &[],
+            &mut rules,
+        );
+        assert_eq!(
+            rules.iter().map(|rule| rule.compound).collect::<Vec<_>>(),
+            [false, false, false, false, true]
+        );
     }
 
     #[test]

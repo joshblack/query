@@ -171,6 +171,19 @@ fn style_impact_skips_jsx_discarded_by_sequences_and_dom_handlers() -> Result<()
 }
 
 #[test]
+fn style_impact_keeps_class_uses_before_spreads_that_cannot_overwrite_them() -> Result<()> {
+    let root = fixture("css-module-splash-zone");
+    let rows = list(
+        &root,
+        &["style", "impact", "Review.module.css", ".spreadClass"],
+    )?;
+    let rows = rows.as_array().context("missing style impact rows")?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["binding"], "SafeSpread");
+    Ok(())
+}
+
+#[test]
 fn style_impact_resolves_explicit_local_scope_and_custom_property_blocks() -> Result<()> {
     let root = fixture("css-module-splash-zone");
     let rows = list(

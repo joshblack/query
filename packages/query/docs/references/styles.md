@@ -62,6 +62,8 @@ Comments and `!important` do not make otherwise identical values compete.
   project component, using a destructured prop or `props.className`. A prop
   that the component reassigns does not count as forwarding.
 
-Dynamic keys, spread-only props, `composes`, CSS nesting, alias imports,
-and third-party implementations do not supply override evidence. Check
+An explicit `className` before a spread counts only if the spread comes
+from an object literal with no computed keys, nested spreads, or `className`
+property. Dynamic keys, spread-only props, `composes`, CSS nesting, alias
+imports, and third-party implementations do not supply override evidence. Check
 `diagnostics` for modules or competing stylesheets that Query skipped.

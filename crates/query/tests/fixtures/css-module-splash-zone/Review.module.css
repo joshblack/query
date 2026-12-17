@@ -4,6 +4,7 @@
 .differentColor { color: blue !important /* keep original spelling */; }
 .discarded { color: red; }
 .kept { color: blue; }
+.spreadClass { color: red; }
 
 :global .external :local .scoped { color: red; }
 :local(.scoped) { --theme: { color: red }; }

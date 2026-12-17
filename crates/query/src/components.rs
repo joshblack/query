@@ -1209,8 +1209,20 @@ impl<'a> Visit<'a> for StyleUses<'a, '_> {
     fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
         let opening = &node.opening_element;
         for item in opening.attributes.iter().rev() {
-            let JSXAttributeItem::Attribute(attribute) = item else {
-                break;
+            let attribute = match item {
+                JSXAttributeItem::Attribute(attribute) => attribute,
+                JSXAttributeItem::SpreadAttribute(spread) => {
+                    if let Expression::ObjectExpression(object) =
+                        spread.argument.get_inner_expression()
+                        && object.properties.iter().all(|property| {
+                            matches!(property, ObjectPropertyKind::ObjectProperty(property)
+                                if !property.computed && property.key.static_name().is_some_and(|name| name != "className"))
+                        })
+                    {
+                        continue;
+                    }
+                    break;
+                }
             };
             if !matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "className")
             {

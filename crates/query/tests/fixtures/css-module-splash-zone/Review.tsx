@@ -44,3 +44,18 @@ export function DiscardedEventHandler() {
 export function ScopedClass() {
   return <div className={`${styles.scoped} ${styles.otherTheme}`} />;
 }
+
+export function SafeSpread() {
+  return <button className={styles.spreadClass} {...{ disabled: true }} />;
+}
+
+export function OverwritingSpread(props: Props) {
+  return (
+    <>
+      <button className={styles.spreadClass} {...props} />
+      <button className={styles.spreadClass} {...{ className: "" }} />
+      <button className={styles.spreadClass} {...{ ["className"]: "" }} />
+      <button className={styles.spreadClass} {...{ ...props }} />
+    </>
+  );
+}
