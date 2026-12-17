@@ -12,6 +12,15 @@ Use the repository pull request template when creating a pull request. Keep any 
 
 Add a changeset when a change affects consumers of the published `@joshblack/query` package. See the [changesets skill](.agents/skills/changesets/SKILL.md).
 
+## Docs
+
+Keep the docs in sync with the code in the same change. When a change affects the public API or behavior of a published package, update the docs that describe it:
+
+- `@joshblack/query`: the matching reference in `packages/query/docs/references/`, the task table in `packages/query/docs/AGENTS.md` when you add or remove a topic, and the usage in `packages/query/README.md`
+- Package READMEs, and the packages section of the root `README.md` when you add, rename, or remove a package
+
+Check that the examples you touch still run against our fixtures and that relative links still resolve.
+
 ## Performance
 
 Run `mise run perf:check` before finishing a change to project discovery, parsing, resolution, or query execution. Report the baseline, the workloads, and the time and peak RSS deltas. If the check cannot run, report the result as not measured, not as passed. As the last step before committing such a change, run `mise run perf:record` and commit the appended `benchmarks/results.jsonl` rows with it. See the [benchmark skill](.agents/skills/benchmark/references/regression-check.md).
