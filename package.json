@@ -16,7 +16,8 @@
     "lockfile:check": "node scripts/lockfile-registry.mjs --check",
     "lockfile:fix": "node scripts/lockfile-registry.mjs",
     "changeset": "changeset",
-    "version-packages": "changeset version && node scripts/sync-platform-versions.mjs && npm install --package-lock-only --ignore-scripts --no-audit --no-fund && npm run lockfile:fix"
+    "version-packages": "changeset version && node scripts/sync-platform-versions.mjs && npm install --package-lock-only --ignore-scripts --no-audit --no-fund && npm run lockfile:fix",
+    "publish-packages": "node scripts/publish.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",

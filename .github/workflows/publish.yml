@@ -114,65 +114,15 @@ jobs:
         with:
           pattern: bindings-*
           path: artifacts
-      - name: Move bindings into platform packages
-        run: |
-          for dir in artifacts/bindings-*; do
-            package="${dir#artifacts/bindings-}"
-            mv "$dir/query.node" "packages/query-$package/query.node"
-          done
-      - name: Verify packages
-        run: |
-          version="$(node -p 'require("./packages/query/package.json").version')"
-          for dir in packages/query-*/; do
-            if [[ ! -f "$dir/query.node" ]]; then
-              echo "::error::Missing $dir/query.node"
-              exit 1
-            fi
-            package_version="$(node -p "require('./$dir/package.json').version")"
-            if [[ "$package_version" != "$version" ]]; then
-              echo "::error::$dir has version $package_version, expected $version"
-              exit 1
-            fi
-          done
-      - name: Copy license into packages
-        run: |
-          cp LICENSE packages/query/LICENSE
-          for dir in packages/query-*/; do
-            cp LICENSE "$dir/LICENSE"
-          done
-      # The platform packages are added as optional dependencies at publish
-      # time. Keeping them out of packages/query/package.json means local and
-      # CI installs do not depend on these packages being published.
-      - name: Add optional dependencies
-        run: |
-          node -e '
-          const fs = require("node:fs");
-          const path = require("node:path");
-          const manifestPath = "packages/query/package.json";
-          const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-          manifest.optionalDependencies = {};
-          const platforms = fs.readdirSync("packages").filter((entry) => {
-            return entry.startsWith("query-");
-          });
-          for (const entry of platforms.sort()) {
-            const platform = JSON.parse(fs.readFileSync(path.join("packages", entry, "package.json"), "utf8"));
-            manifest.optionalDependencies[platform.name] = platform.version;
-          }
-          fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-          '
-          cat packages/query/package.json
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          args=(--access public --provenance)
+          args=(--bindings artifacts --provenance)
           if [[ "$DRY_RUN" == "true" ]]; then
             args+=(--dry-run)
           fi
-          for dir in packages/query-*/; do
-            npm publish "./$dir" "${args[@]}"
-          done
-          npm publish ./packages/query "${args[@]}"
+          node scripts/publish.mjs "${args[@]}"
       - name: Create GitHub release
         if: env.DRY_RUN != 'true'
         env:

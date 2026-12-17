@@ -61,3 +61,15 @@ Prefer:
 Avoid:
 
 > Refactor the import resolver and update the napi bindings.
+
+## Publish manually
+
+Releases normally publish from CI with provenance. To publish from your
+machine instead, download the bindings from a `publish` workflow run (a
+dry run works) and run the publish script. Local publishes skip provenance.
+
+```sh
+gh run download <run-id> --pattern 'bindings-*' --dir artifacts
+npm run publish-packages -- --bindings artifacts --dry-run
+npm run publish-packages -- --bindings artifacts
+```
