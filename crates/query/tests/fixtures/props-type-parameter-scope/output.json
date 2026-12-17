@@ -1,0 +1,88 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [
+      {
+        "kind": "unknown",
+        "text": "string"
+      }
+    ],
+    "target": {
+      "kind": "intersection",
+      "types": [
+        {
+          "kind": "reference",
+          "name": "Base",
+          "origin": {
+            "module": "@input.tsx"
+          },
+          "arguments": [],
+          "target": {
+            "kind": "reference",
+            "name": "Shared",
+            "origin": {
+              "module": "@input.tsx"
+            },
+            "arguments": [],
+            "target": {
+              "kind": "object",
+              "extends": [],
+              "props": [
+                "id"
+              ]
+            }
+          }
+        },
+        {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "value"
+          ]
+        }
+      ]
+    }
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "id",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 17
+        },
+        "end": {
+          "line": 1,
+          "column": 27
+        }
+      }
+    },
+    {
+      "name": "value",
+      "type": "Shared",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 31
+        },
+        "end": {
+          "line": 5,
+          "column": 44
+        }
+      }
+    }
+  ],
+  "resolved": null
+}

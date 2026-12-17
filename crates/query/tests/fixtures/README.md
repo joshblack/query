@@ -149,9 +149,10 @@ type member when present, or the destructuring entry otherwise.
 - `reference`: a named type with `name`, `origin`, `arguments`, and `target`.
   `origin` is `{ "module" }` for project declarations, `{ "package", "export" }`
   for imports that resolve outside the project (including `node_modules`), or
-  `null` for globals and type parameters. `target` is the expanded project
-  declaration, or `null` when it is external or missing. Type arguments are
-  recorded but do not add props.
+  `null` for globals and type parameters. A type parameter only shadows names
+  inside its own declaration, not in the aliases it expands. `target` is the
+  expanded project declaration, or `null` when it is external or missing. Type
+  arguments are recorded but do not add props.
 - `intersection` and `union`: `types` in source order. Union members do not add
   props.
 - `object`: `props` lists names the object or interface declares itself, and

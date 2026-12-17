@@ -334,10 +334,11 @@ impl Props<'_> {
         match name {
             TSTypeName::IdentifierReference(reference) => {
                 let name = reference.name.as_str();
+                // Type parameters are scoped to the declaration being expanded.
                 if self
                     .type_parameters
-                    .iter()
-                    .any(|parameters| parameters.contains(name))
+                    .last()
+                    .is_some_and(|parameters| parameters.contains(name))
                 {
                     return Ok(Declared::Unresolved);
                 }
