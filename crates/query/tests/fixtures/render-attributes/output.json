@@ -1,0 +1,47 @@
+[
+  {
+    "kind": "fragment",
+    "children": [
+      {
+        "kind": "element",
+        "tag": "label",
+        "attributes": [
+          {
+            "name": "htmlFor",
+            "value": "name"
+          }
+        ],
+        "children": [
+          {
+            "kind": "expression",
+            "value": "label"
+          },
+          {
+            "kind": "element",
+            "tag": "input",
+            "attributes": [
+              {
+                "name": "disabled",
+                "value": true
+              },
+              {
+                "name": "id",
+                "value": "name"
+              },
+              {
+                "name": "value",
+                "value": {
+                  "expression": "label"
+                }
+              },
+              {
+                "spread": "rest"
+              }
+            ],
+            "children": []
+          }
+        ]
+      }
+    ]
+  }
+]

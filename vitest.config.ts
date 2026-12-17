@@ -8,6 +8,7 @@ export default defineConfig({
       "!packages/query-linux-*",
       "!packages/query-win32-*",
       "!packages/query-cli-*",
+      "website",
     ],
   },
 });

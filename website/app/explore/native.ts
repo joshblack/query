@@ -3,20 +3,14 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { io } from "next/cache";
 import { cache } from "react";
-import type {
-  nodeParents as NodeParents,
-  queryProject as QueryProject,
-  QueryRequest,
-} from "@joshblack/query";
+import type * as Native from "@joshblack/query";
 import type { Project } from "../project-config";
+import { runQuery, type QueryRequest, type QueryResult } from "./run-query";
 
 const requireNative = createRequire(join(process.cwd(), "package.json"));
 
 function native() {
-  return requireNative("@joshblack/query") as {
-    queryProject: typeof QueryProject;
-    nodeParents: typeof NodeParents;
-  };
+  return requireNative("@joshblack/query") as typeof Native;
 }
 
 export function nodeParents(id: string) {
@@ -25,10 +19,7 @@ export function nodeParents(id: string) {
 
 export const projectWorkspaceIds = cache(async (root: string): Promise<ReadonlySet<string>> => {
   await io();
-  const { data } = await native().queryProject(root, {
-    query: "workspaces",
-  });
-  const rows = (data as { rows: ReadonlyArray<{ id: string }> }).rows;
+  const { rows } = await native().listWorkspaces(root);
   return new Set(
     rows.map(({ id }) => {
       return id;
@@ -36,10 +27,20 @@ export const projectWorkspaceIds = cache(async (root: string): Promise<ReadonlyS
   );
 });
 
+export async function lookupWorkspace(project: Project, selector: string) {
+  await io();
+  return native().lookupWorkspace(project.root, selector);
+}
+
+export async function listProjectComponents(project: Project, options?: Native.PageOptions) {
+  await io();
+  return native().listProjectComponents(project.root, options);
+}
+
 export async function queryLocalProject(
   project: Project,
   request: QueryRequest,
-): ReturnType<typeof QueryProject> {
+): Promise<QueryResult> {
   await io();
-  return native().queryProject(project.root, request);
+  return runQuery(native(), project.root, request);
 }

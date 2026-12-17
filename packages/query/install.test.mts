@@ -90,9 +90,9 @@ test.runIf(supported)("installs without a local binary and loads the platform pa
   ).toBe(true);
 
   const script = `
-    const { queryProject } = require("@joshblack/query");
-    queryProject(${JSON.stringify(fixture)}, { query: "workspaces" }).then((result) => {
-      console.log(JSON.stringify(result.data.rows.length));
+    const { listWorkspaces } = require("@joshblack/query");
+    listWorkspaces(${JSON.stringify(fixture)}).then((result) => {
+      console.log(JSON.stringify(result.rows.length));
     });
   `;
   expect(Number(run("node", ["-e", script], project))).toBeGreaterThan(0);
@@ -100,8 +100,8 @@ test.runIf(supported)("installs without a local binary and loads the platform pa
 
 test.runIf(supported)("exposes named exports to ESM consumers", () => {
   const script = `
-    import { nodeParents, queryProject } from "@joshblack/query";
-    console.log(typeof queryProject, typeof nodeParents);
+    import { listWorkspaces, nodeParents } from "@joshblack/query";
+    console.log(typeof listWorkspaces, typeof nodeParents);
   `;
   expect(run("node", ["--input-type=module", "-e", script], project).trim()).toBe(
     "function function",

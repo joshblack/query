@@ -641,8 +641,6 @@ dependencies = [
  "napi-sys",
  "nohash-hasher",
  "rustc-hash",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1091,8 +1089,6 @@ dependencies = [
  "napi-build",
  "napi-derive",
  "query",
- "serde",
- "serde_json",
 ]
 
 [[package]]

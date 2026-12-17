@@ -1,4 +1,10 @@
-import type { QueryRequest } from "@joshblack/query";
+import type {
+  ComponentProps,
+  NamedAttribute,
+  PropsType,
+  RenderNode,
+  SpreadAttribute,
+} from "@joshblack/query";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { codeToHtml } from "shiki";
@@ -14,11 +20,11 @@ import {
 import { moduleLink, nodeLink, nodePath, splashZoneLink, type Search } from "../nodes";
 import { sourceFiles } from "./github-source";
 import { nodeParents, projectWorkspaceIds } from "./native";
+import { propRow, resolvedRow, type Row } from "./columns";
 import { definitionFor } from "./queries";
+import type { QueryRequest } from "./run-query";
 import type { Project } from "../project-config";
 import { ResultPagination, ResultTable } from "./result-table";
-
-type Row = Record<string, unknown>;
 
 interface Page {
   rows: Array<Row>;
@@ -27,73 +33,11 @@ interface Page {
   pageSize: number;
 }
 
-type Attribute =
-  | { name: string; value: boolean | string | { expression: string } }
-  | { spread: string };
-
-type RenderNode =
-  | { kind: "element"; tag: string; attributes: Array<Attribute>; children: Array<RenderNode> }
-  | { kind: "fragment"; children: Array<RenderNode> }
-  | { kind: "text" | "expression"; value: string };
-
-type TypeOrigin = { module: string } | { package: string; export: string };
-
-type PropsType =
-  | {
-      kind: "reference";
-      name: string;
-      origin: TypeOrigin | null;
-      arguments: Array<PropsType>;
-      target: PropsType | null;
-    }
-  | { kind: "intersection" | "union"; types: Array<PropsType> }
-  | { kind: "object"; extends: Array<PropsType>; props: Array<string> }
-  | { kind: "literal" | "unknown"; text: string };
-
-interface JsDoc {
-  description: string | null;
-  deprecated: { message: string | null } | null;
-  default: string | null;
-  examples: Array<string>;
-  see: Array<string>;
-  tags: Array<{ tag: string; text: string | null }>;
-}
-
-interface ResolvedProp {
-  name: string;
-  type: string;
-  optional: boolean;
-  origin: { module: string; path: string } | { package: string } | null;
-}
-
-interface ComponentProps {
-  type: PropsType | null;
-  cast: PropsType | null;
-  props: Array<Row>;
-  resolved: { tsconfig: string; props: Array<ResolvedProp> } | null;
-}
-
-// Keep in sync with `resolved_columns` in packages/query-native/src/lib.rs so
-// filters match these columns.
-function resolvedRow({ origin, ...prop }: ResolvedProp): Row {
-  if (origin && "module" in origin) {
-    return {
-      ...prop,
-      moduleId: origin.module,
-      modulePath: origin.path,
-    };
-  }
-  return {
-    ...prop,
-    package: origin?.package ?? "TypeScript",
-  };
-}
-
 function isPage(data: unknown): data is Page {
   return typeof data === "object" && data !== null && "rows" in data;
 }
 
-function attributeText(attribute: Attribute): string {
+function attributeText(attribute: NamedAttribute | SpreadAttribute): string {
   if ("spread" in attribute) {
     return ` {...${attribute.spread}}`;
   }
@@ -419,28 +363,6 @@ function typeText(type: PropsType): string {
     case "unknown":
       return type.text;
   }
-}
-
-// Keep in sync with `prop_columns` in packages/query-native/src/lib.rs so filters
-// match these columns.
-function propRow({ jsdoc, ...row }: Row): Row {
-  const doc = jsdoc as JsDoc | null;
-  const tags = doc?.tags
-    .filter(({ tag }) => {
-      return !["deprecated", "default", "defaultValue", "example", "see"].includes(tag);
-    })
-    .map(({ tag }) => {
-      return `@${tag}`;
-    });
-  return {
-    ...row,
-    docDefault: doc?.default ?? undefined,
-    description: doc?.description ?? undefined,
-    deprecated: doc?.deprecated ? (doc.deprecated.message ?? "Deprecated") : undefined,
-    examples: doc?.examples.length ? doc.examples.join("\n\n") : undefined,
-    see: doc?.see.length ? doc.see.join("\n") : undefined,
-    tags: tags?.length ? tags.join(" ") : undefined,
-  };
 }
 
 function PropsSummary({ base, data }: { base: string; data: ComponentProps }) {

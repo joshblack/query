@@ -1,0 +1,877 @@
+use napi::{
+    bindgen_prelude::{Either, Either3, ToNapiValue, TypeName},
+    sys,
+};
+use napi_derive::napi;
+
+/// A value that is `null` in JavaScript when it is missing, since enum
+/// variants drop `None` fields.
+pub struct Nullable<T>(Option<T>);
+
+impl<T> TypeName for Nullable<T> {
+    fn type_name() -> &'static str {
+        "Nullable"
+    }
+
+    fn value_type() -> napi::ValueType {
+        napi::ValueType::Unknown
+    }
+}
+
+impl<T: ToNapiValue> ToNapiValue for Nullable<T> {
+    unsafe fn to_napi_value(env: sys::napi_env, value: Self) -> napi::Result<sys::napi_value> {
+        // SAFETY: napi calls this with a valid `env`, which we forward unchanged.
+        unsafe { Option::<T>::to_napi_value(env, value.0) }
+    }
+}
+
+/// Lets a recursive type hold itself, since napi cannot convert a `Box`.
+pub struct Boxed<T>(Box<T>);
+
+impl<T: ToNapiValue> ToNapiValue for Boxed<T> {
+    unsafe fn to_napi_value(env: sys::napi_env, value: Self) -> napi::Result<sys::napi_value> {
+        // SAFETY: napi calls this with a valid `env`, which we forward unchanged.
+        unsafe { T::to_napi_value(env, *value.0) }
+    }
+}
+
+fn int(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+/// Selects one page of a list. Omit `page` to return every row.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct PageOptions {
+    /// The 1-based page to return.
+    pub page: Option<f64>,
+    /// The number of rows per page. Defaults to 10 and requires `page`.
+    pub page_size: Option<f64>,
+}
+
+/// Limits a dependency walk and selects one page of its rows.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct DependencyOptions {
+    /// The most reference hops to follow. Omit to walk every dependency.
+    pub max_depth: Option<f64>,
+    /// The 1-based page to return.
+    pub page: Option<f64>,
+    /// The number of rows per page. Defaults to 10 and requires `page`.
+    pub page_size: Option<f64>,
+}
+
+/// Narrows a component impact analysis and selects one page of its rows.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct ComponentImpactOptions {
+    /// The package that exports the component, such as `@primer/react`.
+    pub package: Option<String>,
+    /// Only count render sites that pass this prop.
+    pub prop: Option<String>,
+    /// The 1-based page to return.
+    pub page: Option<f64>,
+    /// The number of rows per page. Defaults to 10 and requires `page`.
+    pub page_size: Option<f64>,
+}
+
+/// Narrows used package exports to one subpath and selects one page of its rows.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct UsedPackageExportsOptions {
+    /// The public subpath, such as `.` or `./button`.
+    pub subpath: Option<String>,
+    /// The 1-based page to return.
+    pub page: Option<f64>,
+    /// The number of rows per page. Defaults to 10 and requires `page`.
+    pub page_size: Option<f64>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct Position {
+    /// 1-based line.
+    pub line: u32,
+    /// 1-based column.
+    pub column: u32,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct Span {
+    pub start: Position,
+    pub end: Position,
+}
+
+impl From<query::Span> for Span {
+    fn from(span: query::Span) -> Self {
+        let position = |position: query::Position| Position {
+            line: int(position.line),
+            column: int(position.column),
+        };
+        Self {
+            start: position(span.start),
+            end: position(span.end),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct Workspace {
+    /// Opaque workspace ID, such as `w_...`.
+    pub id: String,
+    /// Project-relative path of the workspace directory.
+    pub path: String,
+    /// The `name` from the workspace's `package.json`, if any.
+    pub name: Option<String>,
+}
+
+impl From<query::Workspace> for Workspace {
+    fn from(workspace: query::Workspace) -> Self {
+        Self {
+            id: workspace.id.to_string(),
+            path: workspace.path,
+            name: workspace.name,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct WorkspaceModule {
+    /// Opaque module ID, such as `m_...`.
+    pub id: String,
+    /// Project-relative path of the module.
+    pub path: String,
+}
+
+impl From<query::WorkspaceModule> for WorkspaceModule {
+    fn from(module: query::WorkspaceModule) -> Self {
+        Self {
+            id: module.id.to_string(),
+            path: module.path,
+        }
+    }
+}
+
+#[napi(string_enum = "camelCase")]
+pub enum DependencyKind {
+    Dependencies,
+    DevDependencies,
+    OptionalDependencies,
+    PeerDependencies,
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct WorkspaceDependency {
+    pub name: String,
+    /// The `package.json` field that declares the dependency.
+    pub kind: DependencyKind,
+    pub specifier: String,
+    /// The workspace that provides the dependency, or `null` for an external package.
+    pub workspace_id: Option<String>,
+}
+
+impl From<query::WorkspaceDependency> for WorkspaceDependency {
+    fn from(dependency: query::WorkspaceDependency) -> Self {
+        Self {
+            name: dependency.name,
+            kind: match dependency.kind {
+                "devDependencies" => DependencyKind::DevDependencies,
+                "optionalDependencies" => DependencyKind::OptionalDependencies,
+                "peerDependencies" => DependencyKind::PeerDependencies,
+                _ => DependencyKind::Dependencies,
+            },
+            specifier: dependency.specifier,
+            workspace_id: dependency.workspace_id.map(|id| id.to_string()),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct Package {
+    pub name: String,
+    pub version: String,
+}
+
+impl From<query::Package> for Package {
+    fn from(package: query::Package) -> Self {
+        Self {
+            name: package.name,
+            version: package.version,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct WorkspaceEntrypoint {
+    /// Opaque entrypoint ID, such as `e_...`.
+    pub id: String,
+    /// The public subpath, such as `.` or `./button`.
+    pub subpath: String,
+    pub module_id: String,
+    /// Project-relative path of the entrypoint module.
+    pub module_path: String,
+}
+
+impl From<query::WorkspaceEntrypoint> for WorkspaceEntrypoint {
+    fn from(entrypoint: query::WorkspaceEntrypoint) -> Self {
+        Self {
+            id: entrypoint.id.to_string(),
+            subpath: entrypoint.subpath,
+            module_id: entrypoint.module_id.to_string(),
+            module_path: entrypoint.path,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PackageEntrypoint {
+    /// The public subpath, such as `.` or `./button`.
+    pub subpath: String,
+    pub module_id: String,
+    /// Project-relative path of the entrypoint module.
+    pub module_path: String,
+}
+
+impl From<query::PackageEntrypoint> for PackageEntrypoint {
+    fn from(entrypoint: query::PackageEntrypoint) -> Self {
+        Self {
+            subpath: entrypoint.subpath,
+            module_id: entrypoint.module_id.to_string(),
+            module_path: entrypoint.path,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ModuleSource {
+    /// Project-relative path of the module.
+    pub path: String,
+    pub source: String,
+}
+
+impl From<query::ModuleSource> for ModuleSource {
+    fn from(module: query::ModuleSource) -> Self {
+        Self {
+            path: module.path,
+            source: module.source,
+        }
+    }
+}
+
+#[napi(string_enum = "lowercase")]
+pub enum ImportKind {
+    Type,
+    Value,
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct Import {
+    /// The module specifier as written, such as `./button.js`.
+    pub specifier: String,
+    /// The resolved module ID, or `null` when the import does not resolve to a module.
+    pub source: Option<String>,
+    /// The imported name, `default`, or `*` for a namespace import.
+    pub imported: String,
+    pub import_kind: ImportKind,
+    pub span: Span,
+    /// Project-relative path of the resolved module, when it resolves to one.
+    pub module_path: Option<String>,
+    /// Project-relative path of the file that contains `span`.
+    pub span_path: String,
+}
+
+impl From<query::Import> for Import {
+    fn from(import: query::Import) -> Self {
+        Self {
+            specifier: import.specifier,
+            source: import.source.map(|id| id.to_string()),
+            imported: import.imported,
+            import_kind: match import.import_kind {
+                query::ImportKind::Type => ImportKind::Type,
+                query::ImportKind::Value => ImportKind::Value,
+            },
+            span: import.span.into(),
+            module_path: import.source_path,
+            span_path: import.path,
+        }
+    }
+}
+
+#[napi(string_enum = "lowercase")]
+pub enum ExportKind {
+    Type,
+    Value,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct Export {
+    pub binding: String,
+    pub export_kind: ExportKind,
+    pub span: Span,
+    /// Project-relative path of the file that contains `span`.
+    pub span_path: String,
+}
+
+impl From<query::Export> for Export {
+    fn from(export: query::Export) -> Self {
+        Self {
+            binding: export.binding,
+            export_kind: match export.export_kind {
+                query::ExportKind::Type => ExportKind::Type,
+                query::ExportKind::Value => ExportKind::Value,
+            },
+            span: export.span.into(),
+            span_path: export.path,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ModuleDependency {
+    pub id: String,
+    /// The number of import hops from the starting module.
+    pub degree: u32,
+    /// Project-relative path of the dependency.
+    pub module_path: String,
+}
+
+impl From<query::ModuleDependency> for ModuleDependency {
+    fn from(dependency: query::ModuleDependency) -> Self {
+        Self {
+            id: dependency.id.to_string(),
+            degree: int(dependency.degree),
+            module_path: dependency.path,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct Component {
+    /// Opaque component ID, such as `c_...`.
+    pub id: String,
+    pub binding: String,
+    pub span: Span,
+    /// Project-relative path of the module that defines the component.
+    pub module_path: String,
+    /// Project-relative path of the file that contains `span`.
+    pub span_path: String,
+}
+
+impl Component {
+    pub fn new(component: query::Component, path: &str) -> Self {
+        Self {
+            id: component.id.to_string(),
+            binding: component.binding,
+            span: component.span.into(),
+            module_path: path.into(),
+            span_path: path.into(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ProjectComponent {
+    /// Opaque component ID, such as `c_...`.
+    pub id: String,
+    pub module_id: String,
+    /// Project-relative path of the module that defines the component.
+    pub path: String,
+    pub binding: String,
+    pub span: Span,
+    /// Project-relative path of the file that contains `span`.
+    pub span_path: String,
+}
+
+impl From<query::ProjectComponent> for ProjectComponent {
+    fn from(component: query::ProjectComponent) -> Self {
+        Self {
+            id: component.id.to_string(),
+            module_id: component.module_id.to_string(),
+            span_path: component.path.clone(),
+            path: component.path,
+            binding: component.binding,
+            span: component.span.into(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ComponentDependency {
+    pub id: String,
+    pub binding: String,
+    pub module_id: String,
+    /// The number of component-reference hops from the starting component.
+    pub degree: u32,
+    /// Project-relative path of the module that defines the dependency.
+    pub module_path: String,
+}
+
+impl From<query::ComponentDependency> for ComponentDependency {
+    fn from(dependency: query::ComponentDependency) -> Self {
+        Self {
+            id: dependency.id.to_string(),
+            binding: dependency.binding,
+            module_id: dependency.module_id.to_string(),
+            degree: int(dependency.degree),
+            module_path: dependency.path,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ComponentReuse {
+    pub binding: String,
+    /// The component ID, for a component defined in the project.
+    pub id: Option<String>,
+    /// The defining module ID, for a component defined in the project.
+    pub module_id: Option<String>,
+    /// The defining module path, for a component defined in the project.
+    pub path: Option<String>,
+    /// The package that exports the component, for a package component.
+    pub package: Option<String>,
+    /// The number of components that render this component.
+    pub consumers: u32,
+    /// The number of JSX elements that render this component.
+    pub render_sites: u32,
+}
+
+impl From<query::ComponentReuse> for ComponentReuse {
+    fn from(reuse: query::ComponentReuse) -> Self {
+        Self {
+            binding: reuse.binding,
+            id: reuse.id.map(|id| id.to_string()),
+            module_id: reuse.module_id.map(|id| id.to_string()),
+            path: reuse.path,
+            package: reuse.package,
+            consumers: int(reuse.consumers),
+            render_sites: int(reuse.render_sites),
+        }
+    }
+}
+
+#[napi(string_enum = "kebab-case")]
+pub enum ImpactEvidence {
+    DirectRender,
+    ExplicitProp,
+    PossibleSpread,
+    Downstream,
+    PossibleDownstream,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ComponentImpact {
+    pub id: String,
+    pub module_id: String,
+    /// Project-relative path of the module that defines the component.
+    pub path: String,
+    pub binding: String,
+    /// The number of render hops from the target component.
+    pub degree: u32,
+    pub evidence: ImpactEvidence,
+    /// The JSX site that links this component to the target.
+    pub span: Span,
+    /// Project-relative path of the file that contains `span`.
+    pub span_path: String,
+}
+
+impl From<query::ComponentImpact> for ComponentImpact {
+    fn from(impact: query::ComponentImpact) -> Self {
+        Self {
+            id: impact.id.to_string(),
+            module_id: impact.module_id.to_string(),
+            span_path: impact.path.clone(),
+            path: impact.path,
+            binding: impact.binding,
+            degree: int(impact.degree),
+            evidence: match impact.evidence {
+                query::ImpactEvidence::DirectRender => ImpactEvidence::DirectRender,
+                query::ImpactEvidence::ExplicitProp => ImpactEvidence::ExplicitProp,
+                query::ImpactEvidence::PossibleSpread => ImpactEvidence::PossibleSpread,
+                query::ImpactEvidence::Downstream => ImpactEvidence::Downstream,
+                query::ImpactEvidence::PossibleDownstream => ImpactEvidence::PossibleDownstream,
+            },
+            span: impact.span.into(),
+        }
+    }
+}
+
+/// A workspace, module, or component that depends on a package.
+#[napi(
+    discriminant = "kind",
+    discriminant_case = "lowercase",
+    object_from_js = false
+)]
+pub enum PackageDependent {
+    Workspace {
+        id: String,
+    },
+    Module {
+        id: String,
+        #[napi(js_name = "modulePath")]
+        module_path: String,
+    },
+    Component {
+        id: String,
+        #[napi(js_name = "modulePath")]
+        module_path: String,
+    },
+}
+
+impl From<query::PackageDependent> for PackageDependent {
+    fn from(dependent: query::PackageDependent) -> Self {
+        match dependent {
+            query::PackageDependent::Workspace { id } => Self::Workspace { id: id.to_string() },
+            query::PackageDependent::Module { id, path } => Self::Module {
+                id: id.to_string(),
+                module_path: path,
+            },
+            query::PackageDependent::Component { id, path } => Self::Component {
+                id: id.to_string(),
+                module_path: path,
+            },
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct UsedPackageEntrypoint {
+    pub subpath: String,
+}
+
+impl From<query::UsedPackageEntrypoint> for UsedPackageEntrypoint {
+    fn from(entrypoint: query::UsedPackageEntrypoint) -> Self {
+        Self {
+            subpath: entrypoint.subpath,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct UsedPackageExport {
+    pub subpath: String,
+    pub binding: String,
+}
+
+impl From<query::UsedPackageExport> for UsedPackageExport {
+    fn from(export: query::UsedPackageExport) -> Self {
+        Self {
+            subpath: export.subpath,
+            binding: export.binding,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ModuleTypeOrigin {
+    pub module: String,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PackageTypeOrigin {
+    pub package: String,
+    pub export: String,
+}
+
+/// The module or package export that declares a referenced type.
+pub type TypeOrigin = Either<ModuleTypeOrigin, PackageTypeOrigin>;
+
+fn type_origin(origin: query::TypeOrigin) -> TypeOrigin {
+    match origin {
+        query::TypeOrigin::Module { module } => Either::A(ModuleTypeOrigin {
+            module: module.to_string(),
+        }),
+        query::TypeOrigin::Package { package, export } => {
+            Either::B(PackageTypeOrigin { package, export })
+        }
+    }
+}
+
+/// The structure of a props type annotation.
+#[napi(
+    discriminant = "kind",
+    discriminant_case = "lowercase",
+    object_from_js = false
+)]
+pub enum PropsType {
+    Reference {
+        name: String,
+        #[napi(ts_type = "ModuleTypeOrigin | PackageTypeOrigin | null")]
+        origin: Nullable<TypeOrigin>,
+        arguments: Vec<PropsType>,
+        #[napi(ts_type = "PropsType | null")]
+        target: Nullable<Boxed<PropsType>>,
+    },
+    Intersection {
+        types: Vec<PropsType>,
+    },
+    Union {
+        types: Vec<PropsType>,
+    },
+    Object {
+        extends: Vec<PropsType>,
+        props: Vec<String>,
+    },
+    Literal {
+        text: String,
+    },
+    Unknown {
+        text: String,
+    },
+}
+
+impl From<query::PropsType> for PropsType {
+    fn from(props_type: query::PropsType) -> Self {
+        let all = |types: Vec<query::PropsType>| types.into_iter().map(Self::from).collect();
+        match props_type {
+            query::PropsType::Reference {
+                name,
+                origin,
+                arguments,
+                target,
+            } => Self::Reference {
+                name,
+                origin: Nullable(origin.map(type_origin)),
+                arguments: all(arguments),
+                target: Nullable(target.map(|target| Boxed(Box::new((*target).into())))),
+            },
+            query::PropsType::Intersection { types } => Self::Intersection { types: all(types) },
+            query::PropsType::Union { types } => Self::Union { types: all(types) },
+            query::PropsType::Object { extends, props } => Self::Object {
+                extends: all(extends),
+                props,
+            },
+            query::PropsType::Literal { text } => Self::Literal { text },
+            query::PropsType::Unknown { text } => Self::Unknown { text },
+        }
+    }
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct Deprecated {
+    pub message: Option<String>,
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct JsDocTag {
+    /// The tag name without `@`.
+    pub tag: String,
+    pub text: Option<String>,
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct JsDoc {
+    pub description: Option<String>,
+    pub deprecated: Option<Deprecated>,
+    /// The `@default` or `@defaultValue` tag.
+    pub default: Option<String>,
+    pub examples: Vec<String>,
+    pub see: Vec<String>,
+    /// Every tag, including the ones above.
+    pub tags: Vec<JsDocTag>,
+}
+
+impl From<query::JsDoc> for JsDoc {
+    fn from(doc: query::JsDoc) -> Self {
+        Self {
+            description: doc.description,
+            deprecated: doc.deprecated.map(|deprecated| Deprecated {
+                message: deprecated.message,
+            }),
+            default: doc.default,
+            examples: doc.examples,
+            see: doc.see,
+            tags: doc
+                .tags
+                .into_iter()
+                .map(|tag| JsDocTag {
+                    tag: tag.tag,
+                    text: tag.text,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct Prop {
+    pub name: String,
+    /// The declared type as written.
+    #[napi(js_name = "type")]
+    pub type_text: Option<String>,
+    pub optional: Option<bool>,
+    /// The default value from destructuring, as written.
+    pub default: Option<String>,
+    pub jsdoc: Option<JsDoc>,
+    pub span: Span,
+    /// Project-relative path of the file that declares the prop.
+    pub span_path: String,
+}
+
+impl From<query::Prop> for Prop {
+    fn from(prop: query::Prop) -> Self {
+        Self {
+            name: prop.name,
+            type_text: prop.type_text,
+            optional: prop.optional,
+            default: prop.default,
+            jsdoc: prop.jsdoc.map(JsDoc::from),
+            span: prop.span.into(),
+            span_path: prop.path,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ModulePropOrigin {
+    pub module: String,
+    /// Project-relative path of the module.
+    pub path: String,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PackagePropOrigin {
+    pub package: String,
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct ResolvedProp {
+    pub name: String,
+    #[napi(js_name = "type")]
+    pub type_text: String,
+    pub optional: bool,
+    /// Where the prop is declared, or `null` for a TypeScript built-in.
+    pub origin: Option<Either<ModulePropOrigin, PackagePropOrigin>>,
+}
+
+impl From<query::ResolvedProp> for ResolvedProp {
+    fn from(prop: query::ResolvedProp) -> Self {
+        Self {
+            name: prop.name,
+            type_text: prop.type_text,
+            optional: prop.optional,
+            origin: prop.origin.map(|origin| match origin {
+                query::PropOrigin::Module { module, path } => Either::A(ModulePropOrigin {
+                    module: module.to_string(),
+                    path,
+                }),
+                query::PropOrigin::Package { package } => Either::B(PackagePropOrigin { package }),
+            }),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ResolvedProps {
+    /// The project-relative `tsconfig.json` the checker used.
+    pub tsconfig: String,
+    pub props: Vec<ResolvedProp>,
+}
+
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct ComponentProps {
+    /// The props type annotation, if the component declares one.
+    #[napi(js_name = "type")]
+    pub props_type: Option<PropsType>,
+    /// The type of a cast on the component, such as `as PolymorphicComponent<...>`.
+    pub cast: Option<PropsType>,
+    pub props: Vec<Prop>,
+    /// Props from the TypeScript checker, when the project has a `tsconfig.json`.
+    pub resolved: Option<ResolvedProps>,
+}
+
+impl From<query::ComponentProps> for ComponentProps {
+    fn from(props: query::ComponentProps) -> Self {
+        Self {
+            props_type: props.props_type.map(PropsType::from),
+            cast: props.cast.map(PropsType::from),
+            props: props.props.into_iter().map(Prop::from).collect(),
+            resolved: props.resolved.map(|resolved| ResolvedProps {
+                tsconfig: resolved.tsconfig,
+                props: resolved.props.into_iter().map(ResolvedProp::from).collect(),
+            }),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct NamedAttribute {
+    pub name: String,
+    /// `true` for a bare attribute, a string literal, or the source of an expression.
+    pub value: Either3<bool, String, ExpressionValue>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ExpressionValue {
+    pub expression: String,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct SpreadAttribute {
+    /// The source of the spread expression.
+    pub spread: String,
+}
+
+/// A node in a JSX tree that a component may return.
+#[napi(
+    discriminant = "kind",
+    discriminant_case = "lowercase",
+    object_from_js = false
+)]
+pub enum RenderNode {
+    Element {
+        tag: String,
+        attributes: Vec<Either<NamedAttribute, SpreadAttribute>>,
+        children: Vec<RenderNode>,
+    },
+    Fragment {
+        children: Vec<RenderNode>,
+    },
+    Text {
+        value: String,
+    },
+    Expression {
+        value: String,
+    },
+}
+
+impl From<query::RenderNode> for RenderNode {
+    fn from(node: query::RenderNode) -> Self {
+        let all = |nodes: Vec<query::RenderNode>| nodes.into_iter().map(Self::from).collect();
+        match node {
+            query::RenderNode::Element {
+                tag,
+                attributes,
+                children,
+            } => Self::Element {
+                tag,
+                attributes: attributes
+                    .into_iter()
+                    .map(|attribute| match attribute {
+                        query::RenderAttribute::Named { name, value } => {
+                            Either::A(NamedAttribute {
+                                name,
+                                value: match value {
+                                    query::RenderAttributeValue::Boolean(value) => {
+                                        Either3::A(value)
+                                    }
+                                    query::RenderAttributeValue::String(value) => Either3::B(value),
+                                    query::RenderAttributeValue::Expression { expression } => {
+                                        Either3::C(ExpressionValue { expression })
+                                    }
+                                },
+                            })
+                        }
+                        query::RenderAttribute::Spread { spread } => {
+                            Either::B(SpreadAttribute { spread })
+                        }
+                    })
+                    .collect(),
+                children: all(children),
+            },
+            query::RenderNode::Fragment { children } => Self::Fragment {
+                children: all(children),
+            },
+            query::RenderNode::Text { value } => Self::Text { value },
+            query::RenderNode::Expression { value } => Self::Expression { value },
+        }
+    }
+}
