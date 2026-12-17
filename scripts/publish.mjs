@@ -301,6 +301,7 @@ try {
   }
 
   for (const { dir, manifest } of releasePackages) {
+    // eslint-disable-next-line no-await-in-loop -- Publish platform packages before their dependents.
     await publish(dir, manifest);
   }
 } finally {
