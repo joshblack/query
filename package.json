@@ -2,15 +2,21 @@
   "name": "query",
   "private": true,
   "workspaces": [
-    "website",
-    "packages/*"
+    "packages/*",
+    "website"
   ],
   "type": "module",
   "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "vitest run",
+    "type-check": "npm run type-check --workspaces --if-present",
     "format": "oxfmt --write 'crates/query/tests/fixtures/**/*.json'",
-    "format:check": "oxfmt --check 'crates/query/tests/fixtures/**/*.json'"
+    "format:check": "oxfmt --check 'crates/query/tests/fixtures/**/*.json'",
+    "lockfile:check": "node scripts/lockfile-registry.mjs --check",
+    "lockfile:fix": "node scripts/lockfile-registry.mjs"
   },
   "devDependencies": {
-    "oxfmt": "^0.82.0"
+    "oxfmt": "^0.82.0",
+    "vitest": "^5.1.2"
   }
 }
