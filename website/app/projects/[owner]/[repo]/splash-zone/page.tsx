@@ -33,7 +33,10 @@ async function SplashQuery({ params, searchParams }: SplashZoneProps) {
   const packageName = selection(search.package);
   const prop = selection(search.prop);
   const stylesheet = selection(search.stylesheet);
-  const selector = selection(search.selector);
+  const selector =
+    typeof search.selector === "string"
+      ? search.selector.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "")
+      : "";
   const property = selection(search.property);
   const action = `${project.base}/splash-zone`;
 
