@@ -131,7 +131,9 @@ including members from imported interfaces. Imports follow export lists
 cycle leaves the type's `target` as `null`. React wrappers can supply a props
 type argument. Destructuring supplies defaults and names when there is no type.
 Aliases in destructuring do not change public names, and rest bindings do
-not add props. A missing type or default is `null`. Optionality is `null`
+not add props. Method signatures such as `onClick(): void` are props with the
+equivalent function type (`() => void`), and a missing return type is `any`.
+A missing type or default is `null`. Optionality is `null`
 if there is no declaration or default to establish it. Spans point to the
 type member when present, or the destructuring entry otherwise.
 

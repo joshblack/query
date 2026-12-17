@@ -543,10 +543,18 @@ impl Props<'_> {
     fn members(&mut self, module: &Module<'_, '_>, members: &[TSSignature<'_>]) -> Vec<String> {
         let mut names = Vec::new();
         for member in members {
-            let TSSignature::TSPropertySignature(property) = member else {
-                continue;
+            let (key, optional, span) = match member {
+                TSSignature::TSPropertySignature(property) => {
+                    (&property.key, property.optional, property.span)
+                }
+                TSSignature::TSMethodSignature(method)
+                    if method.kind == TSMethodSignatureKind::Method =>
+                {
+                    (&method.key, method.optional, method.span)
+                }
+                _ => continue,
             };
-            let Some(name) = property.key.static_name() else {
+            let Some(name) = key.static_name() else {
                 continue;
             };
             let Some(name) = name.as_str() else {
@@ -556,16 +564,21 @@ impl Props<'_> {
             if self.recording > 0 {
                 continue;
             }
-            let row = Prop {
-                name: name.to_string(),
-                type_text: property
+            let type_text = match member {
+                TSSignature::TSPropertySignature(property) => property
                     .type_annotation
                     .as_ref()
                     .map(|ty| source_text(module.source, &ty.type_annotation)),
-                optional: Some(property.optional),
+                TSSignature::TSMethodSignature(method) => Some(method_type(module.source, method)),
+                _ => None,
+            };
+            let row = Prop {
+                name: name.to_string(),
+                type_text,
+                optional: Some(optional),
                 default: None,
-                jsdoc: jsdoc(module, property.span.start),
-                span: span_at(module.source, property.span),
+                jsdoc: jsdoc(module, span.start),
+                span: span_at(module.source, span),
                 path: module.path.to_owned(),
             };
             if let Some(existing) = self.rows.iter_mut().find(|prop| prop.name == name) {
@@ -576,6 +589,21 @@ impl Props<'_> {
         }
         names
     }
+}
+
+/// Writes a method signature as the equivalent function type, such as
+/// `<T>(value: T) => void`. A missing return type is `any`.
+fn method_type(source: &str, method: &TSMethodSignature<'_>) -> String {
+    let start = method
+        .type_parameters
+        .as_ref()
+        .map_or(method.params.span.start, |parameters| parameters.span.start);
+    let parameters = &source[start as usize..method.params.span.end as usize];
+    let returns = method.return_type.as_ref().map_or_else(
+        || "any".to_owned(),
+        |ty| source_text(source, &ty.type_annotation),
+    );
+    format!("{parameters} => {returns}")
 }
 
 fn namespace_import<'a>(program: &'a Program<'_>, name: &str) -> Option<&'a str> {
