@@ -1,9 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use napi::{Env, Task, bindgen_prelude::AsyncTask};
 use napi_derive::napi;
-use query::{
-    ComponentId, EntrypointId, ListPage, ModuleId, PackageDependent, Pagination, Project, Prop,
-};
+use query::{ComponentId, EntrypointId, ListPage, ModuleId, PackageDependent, Pagination, Project};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -149,15 +147,19 @@ impl Page {
         self.response(ListPage { rows, total_rows })
     }
 
-    fn props(&self, props: &[Prop]) -> Result<Value> {
+    fn props(&self, props: &query::ComponentProps) -> Result<Value> {
         let mut rows = Vec::new();
-        for prop in props {
+        for prop in &props.props {
             let row = located(prop, None, Some(&prop.path))?;
             if self.filter.matches(&row) {
                 rows.push(row);
             }
         }
-        Ok(Value::Array(rows))
+        Ok(serde_json::json!({
+            "type": props.props_type,
+            "cast": props.cast,
+            "props": rows,
+        }))
     }
 }
 

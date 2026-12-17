@@ -1,34 +1,55 @@
-[
-  {
-    "name": "label",
-    "type": "string",
-    "optional": true,
-    "default": "'Save'",
-    "span": {
-      "start": {
-        "line": 4,
-        "column": 3
-      },
-      "end": {
-        "line": 4,
-        "column": 17
-      }
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "label",
+        "disabled"
+      ]
     }
   },
-  {
-    "name": "disabled",
-    "type": "boolean",
-    "optional": false,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 5,
-        "column": 3
-      },
-      "end": {
-        "line": 5,
-        "column": 20
+  "cast": null,
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": true,
+      "default": "'Save'",
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 4,
+          "column": 3
+        },
+        "end": {
+          "line": 4,
+          "column": 17
+        }
+      }
+    },
+    {
+      "name": "disabled",
+      "type": "boolean",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 3
+        },
+        "end": {
+          "line": 5,
+          "column": 20
+        }
       }
     }
-  }
-]
+  ]
+}

@@ -1,34 +1,47 @@
-[
-  {
-    "name": "label",
-    "type": "string",
-    "optional": false,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 2,
-        "column": 3
-      },
-      "end": {
-        "line": 2,
-        "column": 16
-      }
-    }
+{
+  "type": {
+    "kind": "object",
+    "extends": [],
+    "props": [
+      "label",
+      "disabled"
+    ]
   },
-  {
-    "name": "disabled",
-    "type": "boolean",
-    "optional": true,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 3,
-        "column": 3
-      },
-      "end": {
-        "line": 3,
-        "column": 21
+  "cast": null,
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 2,
+          "column": 3
+        },
+        "end": {
+          "line": 2,
+          "column": 16
+        }
+      }
+    },
+    {
+      "name": "disabled",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 3,
+          "column": 3
+        },
+        "end": {
+          "line": 3,
+          "column": 21
+        }
       }
     }
-  }
-]
+  ]
+}

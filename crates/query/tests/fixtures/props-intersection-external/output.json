@@ -1,0 +1,109 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "intersection",
+      "types": [
+        {
+          "kind": "reference",
+          "name": "React.ComponentPropsWithoutRef",
+          "origin": {
+            "package": "react",
+            "export": "ComponentPropsWithoutRef"
+          },
+          "arguments": [
+            {
+              "kind": "literal",
+              "text": "'button'"
+            }
+          ],
+          "target": null
+        },
+        {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "variant"
+          ]
+        },
+        {
+          "kind": "reference",
+          "name": "LinkProps",
+          "origin": {
+            "module": "@input.tsx"
+          },
+          "arguments": [],
+          "target": {
+            "kind": "intersection",
+            "types": [
+              {
+                "kind": "reference",
+                "name": "ComponentPropsWithoutRef",
+                "origin": {
+                  "package": "react",
+                  "export": "ComponentPropsWithoutRef"
+                },
+                "arguments": [
+                  {
+                    "kind": "literal",
+                    "text": "'a'"
+                  }
+                ],
+                "target": null
+              },
+              {
+                "kind": "object",
+                "extends": [],
+                "props": [
+                  "href"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "cast": null,
+  "props": [
+    {
+      "name": "variant",
+      "type": "'primary' | 'danger'",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 9,
+          "column": 3
+        },
+        "end": {
+          "line": 9,
+          "column": 33
+        }
+      }
+    },
+    {
+      "name": "href",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 3
+        },
+        "end": {
+          "line": 5,
+          "column": 15
+        }
+      }
+    }
+  ]
+}

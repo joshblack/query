@@ -1,50 +1,107 @@
-[
-  {
-    "name": "label",
-    "type": "string",
-    "optional": false,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 2,
-        "column": 3
-      },
-      "end": {
-        "line": 2,
-        "column": 16
-      }
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "intersection",
+      "types": [
+        {
+          "kind": "reference",
+          "name": "LocalProps",
+          "origin": {
+            "module": "@input.tsx"
+          },
+          "arguments": [],
+          "target": {
+            "kind": "object",
+            "extends": [
+              {
+                "kind": "reference",
+                "name": "BaseProps",
+                "origin": {
+                  "module": "@base.ts"
+                },
+                "arguments": [],
+                "target": {
+                  "kind": "object",
+                  "extends": [],
+                  "props": [
+                    "label"
+                  ]
+                }
+              }
+            ],
+            "props": [
+              "disabled"
+            ]
+          }
+        },
+        {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "count"
+          ]
+        }
+      ]
     }
   },
-  {
-    "name": "disabled",
-    "type": "boolean",
-    "optional": true,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 4,
-        "column": 3
-      },
-      "end": {
-        "line": 4,
-        "column": 21
+  "cast": null,
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 2,
+          "column": 3
+        },
+        "end": {
+          "line": 2,
+          "column": 16
+        }
+      }
+    },
+    {
+      "name": "disabled",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 4,
+          "column": 3
+        },
+        "end": {
+          "line": 4,
+          "column": 21
+        }
+      }
+    },
+    {
+      "name": "count",
+      "type": "number",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 8,
+          "column": 3
+        },
+        "end": {
+          "line": 8,
+          "column": 16
+        }
       }
     }
-  },
-  {
-    "name": "count",
-    "type": "number",
-    "optional": false,
-    "default": null,
-    "span": {
-      "start": {
-        "line": 8,
-        "column": 3
-      },
-      "end": {
-        "line": 8,
-        "column": 16
-      }
-    }
-  }
-]
+  ]
+}

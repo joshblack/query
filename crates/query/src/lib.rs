@@ -27,6 +27,6 @@ pub use pagination::{ListPage, Pagination};
 pub use project::{
     ModuleSource, Package, Project, Workspace, WorkspaceDependency, WorkspaceModule,
 };
-pub use props::Prop;
+pub use props::{ComponentProps, Deprecated, JsDoc, JsDocTag, Prop, PropsType, TypeOrigin};
 pub use render::{RenderAttribute, RenderAttributeValue, RenderNode};
 pub use syntax::{Position, Span};

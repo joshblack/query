@@ -120,9 +120,10 @@ source order. Child expressions without JSX branches and attribute expressions
 keep their source text instead of being evaluated. Attributes are ordered,
 including spreads.
 
-`props` fixtures use the same `args.component` selector. Output lists public
-prop names in declaration order, with type text, optionality, default
-expression, and span. Inline object types, aliases, and interfaces supply
+`props` fixtures use the same `args.component` selector. Output is an object
+with `type`, `cast`, and `props`. `props` lists public prop names in
+declaration order, with type text, optionality, default expression, `jsdoc`,
+and span. Inline object types, aliases, and interfaces supply
 declared props, including props the component does not read. Intersections
 contribute members in order, and interfaces list inherited members first,
 including members from imported interfaces. React wrappers can supply a props
@@ -131,6 +132,33 @@ Aliases in destructuring do not change public names, and rest bindings do
 not add props. A missing type or default is `null`. Optionality is `null`
 if there is no declaration or default to establish it. Spans point to the
 type member when present, or the destructuring entry otherwise.
+
+`type` is the props type as written, or `null` without one. Nodes have a
+`kind`:
+
+- `reference`: a named type with `name`, `origin`, `arguments`, and `target`.
+  `origin` is `{ "module" }` for project declarations, `{ "package", "export" }`
+  for imports that resolve outside the project (including `node_modules`), or
+  `null` for globals and type parameters. `target` is the expanded project
+  declaration, or `null` when it is external or missing. Type arguments are
+  recorded but do not add props.
+- `intersection` and `union`: `types` in source order. Union members do not add
+  props.
+- `object`: `props` lists names the object or interface declares itself, and
+  `extends` lists inherited interfaces.
+- `literal` and `unknown`: source `text`.
+
+`cast` is the outermost `as` type on the component, or `null`. When it is a
+React component type from `react` (`FC`, `FunctionComponent`, `VFC`,
+`ComponentType`, `ForwardRefExoticComponent`, or `MemoExoticComponent`), its
+first type argument supplies props. Other casts are only recorded, and props
+come from the function or wrapper type argument.
+
+`jsdoc` is `null` without a `/** */` comment on the member. Otherwise it has a
+`description`, `deprecated` (`{ "message" }`), `default` from `@default` or
+`@defaultValue`, `examples`, `see`, and `tags` with every block tag in source
+order. Missing text is `null`. Inline tags such as `{@link}` stay as written.
+Line and plain block comments are ignored.
 
 `list_component_dependencies` uses `args.component` and the same `maxDepth`,
 `offset`, and `limit` options as `list_dependencies`. Each row includes the

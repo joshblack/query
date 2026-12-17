@@ -1,0 +1,83 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "disabled"
+      ]
+    }
+  },
+  "cast": {
+    "kind": "reference",
+    "name": "PolymorphicForwardRefComponent",
+    "origin": {
+      "module": "@polymorphic.ts"
+    },
+    "arguments": [
+      {
+        "kind": "literal",
+        "text": "'button'"
+      },
+      {
+        "kind": "reference",
+        "name": "Props",
+        "origin": {
+          "module": "@input.tsx"
+        },
+        "arguments": [],
+        "target": {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "disabled"
+          ]
+        }
+      }
+    ],
+    "target": {
+      "kind": "intersection",
+      "types": [
+        {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "as"
+          ]
+        },
+        {
+          "kind": "reference",
+          "name": "P",
+          "origin": null,
+          "arguments": [],
+          "target": null
+        }
+      ]
+    }
+  },
+  "props": [
+    {
+      "name": "disabled",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 5,
+          "column": 3
+        },
+        "end": {
+          "line": 5,
+          "column": 21
+        }
+      }
+    }
+  ]
+}

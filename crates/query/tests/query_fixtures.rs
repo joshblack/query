@@ -248,10 +248,11 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
 fn validate_fixture(case: &Path) -> Result<()> {
     let case = case.canonicalize()?;
     let request: Request = read_json(&case.join("query.json"))?;
+    let props = matches!(request, Request::Props(_));
     request.validate(&case)?;
 
     let output: Value = read_json(&case.join("output.json"))?;
-    if output.is_array() {
+    if output.is_array() || props && output.get("props").is_some() {
         return Ok(());
     }
     let error = output
@@ -737,6 +738,10 @@ impl Placeholders {
     /// `id` holds an ID of kind `id_kind`; `workspaceId` and `moduleId` fields
     /// always hold their named kinds. An import's `source` holds a module ID.
     fn translate(&self, output: &mut Value, id_kind: &str) {
+        if id_kind == "props" {
+            self.translate_origins(output);
+            return;
+        }
         let Some(rows) = output.as_array_mut() else {
             return;
         };
@@ -785,6 +790,31 @@ fn package_directory(path: &str) -> Option<String> {
         2
     };
     (parts.len() > index + length).then(|| parts[..index + length].join("/"))
+}
+
+impl Placeholders {
+    fn translate_origins(&self, value: &mut Value) {
+        match value {
+            Value::Object(object) => {
+                if let Some(module) = object
+                    .get_mut("origin")
+                    .and_then(|origin| origin.get_mut("module"))
+                    && let Some(id) = module
+                        .as_str()
+                        .and_then(|placeholder| self.module(placeholder).ok())
+                {
+                    *module = Value::String(id.to_string());
+                }
+                object
+                    .values_mut()
+                    .for_each(|value| self.translate_origins(value));
+            }
+            Value::Array(values) => values
+                .iter_mut()
+                .for_each(|value| self.translate_origins(value)),
+            _ => {}
+        }
+    }
 }
 
 fn ensure_fragments(fragments: &Value, message: &str) -> Result<()> {

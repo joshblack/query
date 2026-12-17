@@ -1,0 +1,62 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "CastProps",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "disabled"
+      ]
+    }
+  },
+  "cast": {
+    "kind": "reference",
+    "name": "React.ComponentType",
+    "origin": {
+      "package": "react",
+      "export": "ComponentType"
+    },
+    "arguments": [
+      {
+        "kind": "reference",
+        "name": "CastProps",
+        "origin": {
+          "module": "@input.tsx"
+        },
+        "arguments": [],
+        "target": {
+          "kind": "object",
+          "extends": [],
+          "props": [
+            "disabled"
+          ]
+        }
+      }
+    ],
+    "target": null
+  },
+  "props": [
+    {
+      "name": "disabled",
+      "type": "boolean",
+      "optional": true,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 8,
+          "column": 3
+        },
+        "end": {
+          "line": 8,
+          "column": 21
+        }
+      }
+    }
+  ]
+}

@@ -79,7 +79,9 @@ test("links a component list to props by opaque ID", async () => {
   assert.match(components.rows[0].id, /^c_/);
   const { data: projectComponents } = await queryProject(root, { query: "components" });
   assert.equal(nodeParents(components.rows[0].id).moduleId, projectComponents.rows[0].moduleId);
-  const { data: props } = await queryProject(root, {
+  const {
+    data: { props },
+  } = await queryProject(root, {
     query: "component-props",
     target: components.rows[0].id,
   });
@@ -164,7 +166,9 @@ test("lists sorted imports across page boundaries", async () => {
 });
 
 test("reports the file that declares an imported prop", async () => {
-  const { data: props } = await queryProject(fixture("props-composed"), {
+  const {
+    data: { props },
+  } = await queryProject(fixture("props-composed"), {
     query: "component-props",
     target: "input.tsx#T",
   });
@@ -203,8 +207,9 @@ test("filters props by column or by free text", async () => {
     target: "input.tsx#T",
     filter: "type:boolean disabled",
   });
+  assert.equal(data.type.kind, "reference");
   assert.deepEqual(
-    data.map((row) => {
+    data.props.map((row) => {
       return row.name;
     }),
     ["disabled"],

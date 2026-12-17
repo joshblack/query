@@ -13,7 +13,7 @@ use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span, WorkspaceId,
     dependencies::breadth_first,
     exports::ExportReader,
-    props::{Prop, collect_props},
+    props::{ComponentProps, Signature, collect_props},
     render::{RenderNode, append_trees, visit_jsx},
     resolution::Resolver,
     syntax::{InvalidModule, import_binding, is_type, parse, span_at},
@@ -243,16 +243,20 @@ impl Project {
     }
 
     /// Gets the declared props and destructuring defaults of a component.
-    pub fn props(&self, module: &ModuleId, binding: &str) -> Result<Vec<Prop>> {
+    pub fn props(&self, module: &ModuleId, binding: &str) -> Result<ComponentProps> {
         self.props_selected(module, Selection::Binding(binding))
     }
 
     /// Gets the declared props and defaults for an opaque component ID.
-    pub fn props_by_id(&self, id: &ComponentId) -> Result<Vec<Prop>> {
+    pub fn props_by_id(&self, id: &ComponentId) -> Result<ComponentProps> {
         self.props_selected(&id.module(), Selection::Id(*id))
     }
 
-    fn props_selected(&self, module: &ModuleId, selection: Selection<'_>) -> Result<Vec<Prop>> {
+    fn props_selected(
+        &self,
+        module: &ModuleId,
+        selection: Selection<'_>,
+    ) -> Result<ComponentProps> {
         let path = self.module_path(module)?;
         self.with_components(&path, |components, program, source| {
             let key = components.component_key(selection)?;
@@ -277,7 +281,21 @@ impl Project {
                 Some(Implementation::Arrow(function)) => function.params.items.first(),
                 _ => None,
             };
-            collect_props(self, &path, program, source, parameter, wrapper_type)
+            let cast = match components.definitions[&key].value {
+                Value::Expression(expression) => outermost_cast(expression),
+                Value::Function(_) => None,
+            };
+            collect_props(
+                self,
+                &path,
+                program,
+                source,
+                Signature {
+                    parameter,
+                    wrapper_type,
+                    cast,
+                },
+            )
         })
     }
 
@@ -455,6 +473,20 @@ enum Implementation<'a> {
     Function(&'a Function<'a>),
     Arrow(&'a ArrowFunctionExpression<'a>),
     Lazy,
+}
+
+fn outermost_cast<'a>(mut expression: &'a Expression<'a>) -> Option<&'a TSType<'a>> {
+    loop {
+        match expression {
+            Expression::TSAsExpression(cast) => return Some(&cast.type_annotation),
+            Expression::ParenthesizedExpression(parenthesized) => {
+                expression = &parenthesized.expression;
+            }
+            Expression::TSSatisfiesExpression(satisfies) => expression = &satisfies.expression,
+            Expression::TSNonNullExpression(non_null) => expression = &non_null.expression,
+            _ => return None,
+        }
+    }
 }
 
 fn wrapper(name: &str) -> Option<Wrapper> {
