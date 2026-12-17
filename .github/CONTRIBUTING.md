@@ -45,9 +45,12 @@ approval step. After the publish job succeeds, the final job creates the GitHub
 release without checking every version's availability or provenance. On a
 non-dry-run publish, versions already on npm (such as on a retry) are skipped
 only after their provenance is verified against the run's repository and commit.
-The final job then attaches the `query` executable for each platform to the
-release as `query-v<version>-<target>.tar.gz` (or `.zip` on Windows), along with a
-`SHA256SUMS` file. Re-running the job replaces these assets.
+Releases are immutable once published, so the final job creates a draft
+release, attaches the `query` executable for each platform as
+`query-v<version>-<target>.tar.gz` (or `.zip` on Windows) along with a
+`SHA256SUMS` file, and then publishes it. Re-running the job resumes an
+existing draft and replaces its assets. It skips a release that is already
+published, so a rerun can't change a published release's assets.
 If a release fails partway through, retry the original run so it keeps the same
 commit.
 
