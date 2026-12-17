@@ -62,20 +62,30 @@ export default function ProjectOverview({
 
 async function RootWorkspace({ project: projectInput }: { project: Promise<Project> }) {
   const project = await projectInput;
-  try {
-    const { data } = await queryLocalProject(project, { query: "workspace", target: "." });
-    const root = data as { id: string; path: string; name?: string };
-    return (
-      <p className="m-0 text-muted">
-        Root workspace:{" "}
-        <Link href={nodePath(project.base, "workspaces", root.id)}>{root.name ?? root.path}</Link>
-      </p>
-    );
-  } catch (problem) {
+  const result = await queryLocalProject(project, { query: "workspace", target: "." }).then(
+    ({ data }) => {
+      return {
+        root: data as { id: string; path: string; name?: string },
+      };
+    },
+    (problem: unknown) => {
+      return {
+        problem: problem instanceof Error ? problem.message : "Could not load the root workspace.",
+      };
+    },
+  );
+  if ("problem" in result) {
     return (
       <p role="alert" className="m-0 text-danger">
-        {problem instanceof Error ? problem.message : "Could not load the root workspace."}
+        {result.problem}
       </p>
     );
   }
+  const { root } = result;
+  return (
+    <p className="m-0 text-muted">
+      Root workspace:{" "}
+      <Link href={nodePath(project.base, "workspaces", root.id)}>{root.name ?? root.path}</Link>
+    </p>
+  );
 }

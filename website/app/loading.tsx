@@ -5,10 +5,10 @@ import { Table } from "@primer/react/experimental";
 
 export default function Loading() {
   return (
-    <div role="status" className="flex items-center gap-2 text-muted">
+    <output className="flex items-center gap-2 text-muted">
       <Spinner size="small" aria-hidden="true" />
       Loading details...
-    </div>
+    </output>
   );
 }
 
@@ -24,17 +24,15 @@ export function TableLoading({
   const status = label ?? `Loading ${title?.toLowerCase() ?? "results"}`;
   if (!columns) {
     return (
-      <span role="status">
+      <output>
         <Spinner size="small" aria-label={status} />
-      </span>
+      </output>
     );
   }
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {title ? <h2 className="m-0 text-title-medium">{title}</h2> : null}
-      <span role="status" className="sr-only">
-        {status}
-      </span>
+      <output className="sr-only">{status}</output>
       <SkeletonBox aria-hidden="true" height="var(--base-size-32)" width="100%" />
       <Table.Skeleton
         aria-hidden="true"

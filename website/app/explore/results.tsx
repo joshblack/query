@@ -172,13 +172,13 @@ function rowEdges(
       : id.startsWith("c_")
         ? viewsFor(componentViews.slice(1))
         : viewsFor(entrypointViews);
-    const module = parents.moduleId ?? moduleId;
+    const parentModule = parents.moduleId ?? moduleId;
     if (
-      typeof module === "string" &&
+      typeof parentModule === "string" &&
       typeof row.modulePath !== "string" &&
       typeof row.path !== "string"
     ) {
-      edges.Module = moduleLink(base, module);
+      edges.Module = moduleLink(base, parentModule);
     }
     if (parents.workspaceId && workspaceIds.has(parents.workspaceId)) {
       edges.Workspace = nodePath(base, "workspaces", parents.workspaceId);
@@ -310,11 +310,11 @@ async function Table({
   const headings = analysisColumns
     ? Object.keys(analysisColumns)
     : Array.from(
-        new Set([
-          ...tableRows.flatMap(({ cells }) => {
+        new Set(
+          tableRows.flatMap(({ cells }) => {
             return Object.keys(cells);
           }),
-        ]),
+        ),
       );
   return (
     <ResultTable
