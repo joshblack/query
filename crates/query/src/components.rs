@@ -318,6 +318,7 @@ impl Project {
                     let mut references = Symbols {
                         components,
                         ids: HashSet::new(),
+                        members: HashSet::new(),
                     };
                     components.definitions[&key]
                         .value
@@ -729,9 +730,10 @@ impl<'a> Components<'a> {
                 let mut references = Symbols {
                     components: self,
                     ids: HashSet::new(),
+                    members: HashSet::new(),
                 };
                 definition.value.visit_references(&mut references);
-                let edges = references
+                let mut edges: Vec<_> = references
                     .ids
                     .into_iter()
                     .filter_map(|symbol| {
@@ -741,10 +743,27 @@ impl<'a> Components<'a> {
                                 self.definitions[&key].binding.into(),
                             ))
                         } else {
-                            imports.get(&symbol).cloned()
+                            imports
+                                .get(&symbol)
+                                .filter(|reference| !reference.is_namespace())
+                                .cloned()
                         }
                     })
                     .collect();
+                edges.extend(
+                    references
+                        .members
+                        .into_iter()
+                        .filter_map(|(symbol, member)| match imports.get(&symbol)? {
+                            ComponentReference::Imported { source, name } if name == "*" => {
+                                Some(ComponentReference::Imported {
+                                    source: source.clone(),
+                                    name: member.into(),
+                                })
+                            }
+                            _ => None,
+                        }),
+                );
                 (definition.binding.to_owned(), edges)
             })
             .collect();
@@ -830,6 +849,12 @@ struct ComponentGraph {
 pub(crate) enum ComponentReference {
     Local(String),
     Imported { source: String, name: String },
+}
+
+impl ComponentReference {
+    fn is_namespace(&self) -> bool {
+        matches!(self, Self::Imported { name, .. } if name == "*")
+    }
 }
 
 pub(crate) struct ModuleJsxUsage {
@@ -932,6 +957,16 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
 struct Symbols<'a, 'b> {
     components: &'b Components<'a>,
     ids: HashSet<SymbolId>,
+    /// Static members read from a symbol, such as `Button` in `<UI.Button />`.
+    members: HashSet<(SymbolId, &'a str)>,
+}
+
+impl<'a> Symbols<'a, '_> {
+    fn member(&mut self, object: &IdentifierReference<'a>, property: &'a str) {
+        if let Some(symbol) = self.components.symbol(object) {
+            self.members.insert((symbol, property));
+        }
+    }
 }
 
 impl<'a> Visit<'a> for Symbols<'a, '_> {
@@ -939,6 +974,20 @@ impl<'a> Visit<'a> for Symbols<'a, '_> {
         if let Some(symbol) = self.components.symbol(reference) {
             self.ids.insert(symbol);
         }
+    }
+
+    fn visit_jsx_member_expression(&mut self, member: &JSXMemberExpression<'a>) {
+        if let JSXMemberExpressionObject::IdentifierReference(object) = &member.object {
+            self.member(object, member.property.name.as_str());
+        }
+        walk::walk_jsx_member_expression(self, member);
+    }
+
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        if let Expression::Identifier(object) = &member.object {
+            self.member(object, member.property.name.as_str());
+        }
+        walk::walk_static_member_expression(self, member);
     }
 }
 

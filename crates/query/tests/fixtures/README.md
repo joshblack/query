@@ -137,6 +137,7 @@ type member when present, or the destructuring entry otherwise.
 component `id`, its local `binding`, its `moduleId`, and its shortest `degree`
 from the starting component. IDs use `@path#binding` in fixtures. Named and
 default imports refer to the component's definition, not the import alias.
+A namespace member, such as `<UI.Button />`, refers to the selected export.
 Only components appear in the results, each once, and the starting component
 is excluded. Results sort by degree, then module path and binding, before
 pagination.
