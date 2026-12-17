@@ -25,6 +25,7 @@ jobs:
           cache_key: "{{default}}-${{ github.job }}"
       - run: cargo fmt --check
       - run: npm run lockfile:check
+      - run: node scripts/sync-platform-versions.mjs --check
 
   lint:
     runs-on: ubuntu-latest

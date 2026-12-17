@@ -9,7 +9,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
-    "@joshblack/query": "0.1.0",
+    "@joshblack/query": "*",
     "@primer/octicons-react": "^19.43.1",
     "@primer/primitives": "^11.10.1",
     "@primer/react": "^38.48.0",
