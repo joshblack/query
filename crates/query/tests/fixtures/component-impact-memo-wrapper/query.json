@@ -1,0 +1,6 @@
+{
+  "query": "list_component_impact",
+  "args": {
+    "component": "Button"
+  }
+}

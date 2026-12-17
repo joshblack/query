@@ -1,0 +1,56 @@
+[
+  {
+    "id": "@wrapped.tsx#Impl",
+    "moduleId": "@wrapped.tsx",
+    "path": "wrapped.tsx",
+    "binding": "Impl",
+    "degree": 1,
+    "evidence": "direct-render",
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 10
+      },
+      "end": {
+        "line": 5,
+        "column": 20
+      }
+    }
+  },
+  {
+    "id": "@wrapped.tsx#Wrapped",
+    "moduleId": "@wrapped.tsx",
+    "path": "wrapped.tsx",
+    "binding": "Wrapped",
+    "degree": 1,
+    "evidence": "direct-render",
+    "span": {
+      "start": {
+        "line": 5,
+        "column": 10
+      },
+      "end": {
+        "line": 5,
+        "column": 20
+      }
+    }
+  },
+  {
+    "id": "@app.tsx#App",
+    "moduleId": "@app.tsx",
+    "path": "app.tsx",
+    "binding": "App",
+    "degree": 2,
+    "evidence": "downstream",
+    "span": {
+      "start": {
+        "line": 4,
+        "column": 10
+      },
+      "end": {
+        "line": 4,
+        "column": 21
+      }
+    }
+  }
+]

@@ -344,6 +344,22 @@ impl Project {
                         sites: Vec::new(),
                     };
                     definition.value.visit_references(&mut visitor);
+                    // A wrapper such as `memo(Impl)` renders the JSX in `Impl`.
+                    match components.implementation(key, |_, _| {}) {
+                        Some(Implementation::Function(function))
+                            if !definition.span.contains_inclusive(function.span) =>
+                        {
+                            if let Some(body) = &function.body {
+                                visitor.visit_function_body(body);
+                            }
+                        }
+                        Some(Implementation::Arrow(function))
+                            if !definition.span.contains_inclusive(function.span) =>
+                        {
+                            visitor.visit_arrow_function_expression(function);
+                        }
+                        _ => {}
+                    }
                     definitions.insert(definition.binding.to_owned(), visitor.sites);
                 }
             }
