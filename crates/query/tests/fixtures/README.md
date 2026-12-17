@@ -160,9 +160,10 @@ type member when present, or the destructuring entry otherwise.
 
 `cast` is the outermost `as` type on the component, or `null`. When it is a
 React component type from `react` (`FC`, `FunctionComponent`, `VFC`,
-`ComponentType`, `ForwardRefExoticComponent`, or `MemoExoticComponent`), its
-first type argument supplies props. Other casts are only recorded, and props
-come from the function or wrapper type argument.
+`ComponentType`, or `ForwardRefExoticComponent`), its first type argument
+supplies props. Other casts, including `MemoExoticComponent` (whose argument is
+a component type), are only recorded, and props come from the function or
+wrapper type argument.
 
 `jsdoc` is `null` without a `/** */` comment on the member. Otherwise it has a
 `description`, `deprecated` (`{ "message" }`), `default` from `@default` or

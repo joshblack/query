@@ -109,13 +109,12 @@ pub struct JsDocTag {
 }
 
 /// React component types whose first type argument is the props type.
-const COMPONENT_TYPES: [&str; 6] = [
+const COMPONENT_TYPES: [&str; 5] = [
     "FC",
     "FunctionComponent",
     "VFC",
     "ComponentType",
     "ForwardRefExoticComponent",
-    "MemoExoticComponent",
 ];
 
 pub(crate) struct Signature<'a, 'ast> {

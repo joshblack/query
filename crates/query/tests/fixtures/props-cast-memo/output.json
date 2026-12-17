@@ -1,0 +1,52 @@
+{
+  "type": {
+    "kind": "reference",
+    "name": "Props",
+    "origin": {
+      "module": "@input.tsx"
+    },
+    "arguments": [],
+    "target": {
+      "kind": "object",
+      "extends": [],
+      "props": [
+        "label"
+      ]
+    }
+  },
+  "cast": {
+    "kind": "reference",
+    "name": "MemoExoticComponent",
+    "origin": {
+      "package": "react",
+      "export": "MemoExoticComponent"
+    },
+    "arguments": [
+      {
+        "kind": "unknown",
+        "text": "typeof Inner"
+      }
+    ],
+    "target": null
+  },
+  "props": [
+    {
+      "name": "label",
+      "type": "string",
+      "optional": false,
+      "default": null,
+      "jsdoc": null,
+      "span": {
+        "start": {
+          "line": 4,
+          "column": 3
+        },
+        "end": {
+          "line": 4,
+          "column": 16
+        }
+      }
+    }
+  ],
+  "resolved": null
+}
