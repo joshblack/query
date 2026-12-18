@@ -1,0 +1,14 @@
+[
+  {
+    "id": "@packages/issues/menu.tsx#IssuesMenu",
+    "binding": "IssuesMenu",
+    "moduleId": "@packages/issues/menu.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@packages/issues/routes.tsx#Toolbar",
+    "binding": "Toolbar",
+    "moduleId": "@packages/issues/routes.tsx",
+    "degree": 1
+  }
+]

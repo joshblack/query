@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "@fixture/other": "*",
+    "@primer/react": "*"
+  }
+}

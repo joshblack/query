@@ -1,0 +1,6 @@
+{
+  "query": "list_component_dependencies",
+  "args": {
+    "component": "@app.tsx#App"
+  }
+}
