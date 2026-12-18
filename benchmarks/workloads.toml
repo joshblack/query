@@ -332,3 +332,24 @@ steps = [
   ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs", "--page", "1", "--per-page", "25"],
   ["module", "source", "packages/mui-icons-material/lib/Abc.mjs"],
 ]
+
+# Contrast a JSX-dense design system with a larger application monorepo.
+[[project]]
+name = "fluent-ui"
+github = "microsoft/fluentui"
+rev = "24d5de1820cf21c3336cdea945c8142571ad95ba"
+
+[[project]]
+name = "kibana"
+github = "elastic/kibana"
+rev = "dbd971c8f84a5d2eb12604e622d722d2f07135c3"
+
+[[workload]]
+name = "fluent-ui/component-reuse"
+project = "fluent-ui"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "kibana/component-reuse"
+project = "kibana"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
