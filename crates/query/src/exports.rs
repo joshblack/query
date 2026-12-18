@@ -18,7 +18,7 @@ use crate::{
     packages::parent,
     project::ModuleReader,
     resolution::Resolver,
-    syntax::{SourceIndex, import_binding, is_type, parse},
+    syntax::{InvalidModule, SourceIndex, import_binding, is_type, parse},
 };
 
 #[derive(Debug, Serialize)]
@@ -57,13 +57,14 @@ enum Binding {
     Namespace { source: String, kind: ExportKind },
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum ExportOrigin {
     Binding(String, String),
     Namespace(String),
     Unresolved(String, String, String),
 }
 
+#[derive(Clone)]
 enum ExportResolution {
     Missing,
     Found(ExportOrigin),
@@ -77,7 +78,13 @@ struct Module {
     /// Sources of `export * from`, and whether each is `export type *`. They
     /// resolve named lookups but are not listed as the module's own exports.
     stars: Vec<(String, bool)>,
+    /// The binding that `export default` creates: the declaration's name for
+    /// a named function or class, otherwise a binding of its own.
+    default_binding: Option<String>,
 }
+
+/// The binding name ES modules give `export default <expression>`.
+const DEFAULT_BINDING: &str = "*default*";
 
 impl Module {
     fn add_declaration(&mut self, declaration: &Declaration<'_>, exported: bool) {
@@ -202,6 +209,8 @@ impl Module {
                             .entry(name.into())
                             .or_insert(Binding::Declared(kind));
                     }
+                    module.default_binding =
+                        Some(local.map_or(DEFAULT_BINDING, |(name, _)| name).to_owned());
                     let binding = match &node.declaration {
                         ExportDefaultDeclarationKind::Identifier(identifier) => {
                             Binding::Local(identifier.name.to_string())
@@ -317,6 +326,10 @@ pub(crate) struct ExportReader<'a> {
     modules: HashMap<String, Rc<Module>>,
     origin_paths: HashMap<String, HashMap<String, Option<String>>>,
     ignored_modules: Option<&'a BTreeSet<String>>,
+    /// Completed export resolutions that no cycle cutoff influenced.
+    export_origins: HashMap<(String, String), ExportResolution>,
+    /// How many lookups have ended at a cycle so far.
+    cycle_cutoffs: usize,
 }
 
 /// Where import resolution stops instead of following an import to its defining module.
@@ -354,6 +367,8 @@ impl ExportReader<'_> {
             modules: HashMap::new(),
             origin_paths: HashMap::new(),
             ignored_modules: None,
+            export_origins: HashMap::new(),
+            cycle_cutoffs: 0,
         }
     }
 
@@ -367,6 +382,8 @@ impl ExportReader<'_> {
             modules: HashMap::new(),
             origin_paths: HashMap::new(),
             ignored_modules: Some(ignored_modules),
+            export_origins: HashMap::new(),
+            cycle_cutoffs: 0,
         }
     }
 
@@ -379,8 +396,15 @@ impl ExportReader<'_> {
             && self.export_kind(path, name, &mut HashSet::new())? == ExportKind::Value)
     }
 
+    /// Whether `path` exports `name`. A name that is confirmed ambiguous is
+    /// not exported. An explicit export whose source cannot be inspected
+    /// still counts.
     pub(crate) fn has_export(&mut self, path: &str, name: &str) -> Result<bool> {
-        Ok(self.has_explicit_export(path, name)? || self.has_unambiguous_export(path, name)?)
+        Ok(match self.export_origin(path, name, &mut HashSet::new())? {
+            ExportResolution::Found(_) => true,
+            ExportResolution::Ambiguous => false,
+            ExportResolution::Missing => self.has_explicit_export(path, name)?,
+        })
     }
 
     pub(crate) fn has_unambiguous_export(&mut self, path: &str, name: &str) -> Result<bool> {
@@ -397,12 +421,40 @@ impl ExportReader<'_> {
         active: &mut HashSet<(String, String)>,
     ) -> Result<ExportResolution> {
         let key = (path.to_owned(), name.to_owned());
+        if let Some(resolution) = self.export_origins.get(&key) {
+            return Ok(resolution.clone());
+        }
         if !active.insert(key.clone()) {
+            self.cycle_cutoffs += 1;
             return Ok(ExportResolution::Missing);
         }
+        let cutoffs = self.cycle_cutoffs;
         let result = self.own_export_origin(path, name, active);
         active.remove(&key);
+        // A result shaped by a cycle cutoff depends on the lookup in
+        // progress, so only cache results that saw none.
+        if let Ok(resolution) = &result
+            && self.cycle_cutoffs == cutoffs
+        {
+            self.export_origins.insert(key, resolution.clone());
+        }
         result
+    }
+
+    /// Parses a module for export resolution. Modules that the caller
+    /// skipped, or that fail to parse, provide no exports.
+    fn inspectable_module(&mut self, path: &str) -> Result<Option<Rc<Module>>> {
+        if self
+            .ignored_modules
+            .is_some_and(|ignored| ignored.contains(path))
+        {
+            return Ok(None);
+        }
+        match self.module(path) {
+            Ok(module) => Ok(Some(module)),
+            Err(error) if error.is::<InvalidModule>() => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     fn own_export_origin(
@@ -411,22 +463,37 @@ impl ExportReader<'_> {
         name: &str,
         active: &mut HashSet<(String, String)>,
     ) -> Result<ExportResolution> {
-        let module = self.module(path)?;
+        let Some(module) = self.inspectable_module(path)? else {
+            return Ok(ExportResolution::Missing);
+        };
+        if name == "default"
+            && let Some(binding) = &module.default_binding
+        {
+            return Ok(ExportResolution::Found(ExportOrigin::Binding(
+                path.into(),
+                binding.clone(),
+            )));
+        }
         if let Some((binding, _)) = module.named.get(name) {
             let mut binding = binding;
             let mut name = name;
+            let mut local = false;
             loop {
                 match binding {
                     Binding::TypeOnly(inner) => binding = inner,
-                    Binding::Local(local) => {
-                        name = local;
-                        if let Some(local) = module.locals.get(local) {
-                            binding = local;
+                    Binding::Local(target) => {
+                        name = target;
+                        local = true;
+                        if let Some(target) = module.locals.get(target) {
+                            binding = target;
                         } else {
                             break;
                         }
                     }
                     Binding::Declared(_) => break,
+                    // `import * as ns` creates a binding in this module, so
+                    // each module that exports one exports a distinct binding.
+                    Binding::Namespace { .. } if local => break,
                     Binding::Namespace { source, .. } => {
                         return Ok(ExportResolution::Found(
                             match self.resolver.resolve(path, source)? {

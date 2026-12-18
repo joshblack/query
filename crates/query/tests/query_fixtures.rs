@@ -573,6 +573,281 @@ fn local_export_trace_handles_names_cycles_and_namespace_barrels() -> Result<()>
     Ok(())
 }
 
+fn export_trace_project(files: &[(&str, &str)]) -> Result<tempfile::TempDir> {
+    let root = tempfile::tempdir()?;
+    for (path, source) in files {
+        fs::write(root.path().join(path), source)?;
+    }
+    Ok(root)
+}
+
+fn module_export_dependents(
+    project: &query::Project,
+    module: &str,
+    imported: &str,
+) -> Result<Vec<String>> {
+    Ok(project
+        .list_module_export_dependents(
+            &project.module_id_for_path(module)?,
+            imported,
+            Pagination::default(),
+        )?
+        .page
+        .rows
+        .into_iter()
+        .map(|row| row.path)
+        .collect())
+}
+
+#[test]
+fn local_export_trace_uses_es_module_binding_identity() -> Result<()> {
+    let root = export_trace_project(&[
+        ("source.ts", "export const format = () => '';"),
+        ("other.ts", "export const format = 1;"),
+        (
+            "ambiguous.ts",
+            "export * from './source'; export * from './other';",
+        ),
+        ("reexport.ts", "export { format } from './ambiguous';"),
+        (
+            "namespace-a.ts",
+            "import * as ns from './source'; export { ns };",
+        ),
+        (
+            "namespace-b.ts",
+            "import * as ns from './source'; export { ns };",
+        ),
+        (
+            "namespaces.ts",
+            "export * from './namespace-a'; export * from './namespace-b';",
+        ),
+        (
+            "namespaces-user.ts",
+            "import { ns } from './namespaces'; ns.format();",
+        ),
+        (
+            "default-declaration.ts",
+            "export default function run() {} export { run };",
+        ),
+        (
+            "default-left.ts",
+            "export { default as run } from './default-declaration';",
+        ),
+        (
+            "default-right.ts",
+            "export { run } from './default-declaration';",
+        ),
+        (
+            "default-diamond.ts",
+            "export * from './default-left'; export * from './default-right';",
+        ),
+        (
+            "default-user.ts",
+            "import { run } from './default-diamond'; run();",
+        ),
+        (
+            "default-expression.ts",
+            "const value = 1; export { value }; export default value;",
+        ),
+        (
+            "expression-left.ts",
+            "export { default as shared } from './default-expression';",
+        ),
+        (
+            "expression-right.ts",
+            "export { value as shared } from './default-expression';",
+        ),
+        (
+            "expression-diamond.ts",
+            "export * from './expression-left'; export * from './expression-right';",
+        ),
+        (
+            "expression-user.ts",
+            "import { shared } from './expression-diamond'; shared;",
+        ),
+        ("broken.ts", "export const format = "),
+        (
+            "partly-broken.ts",
+            "export * from './source'; export * from './broken';",
+        ),
+        (
+            "partly-broken-user.ts",
+            "import { format } from './partly-broken'; format();",
+        ),
+    ])?;
+    let project = query::Project::open(root.path())?;
+
+    // An explicit re-export of an ambiguous name resolves to nothing.
+    assert!(
+        project
+            .list_module_export_dependents(
+                &project.module_id_for_path("reexport.ts")?,
+                "format",
+                Pagination::default(),
+            )
+            .is_err()
+    );
+
+    // Each `import * as ns; export { ns }` is its own binding, so a star
+    // export of two of them is ambiguous.
+    let namespaces = module_export_dependents(&project, "source.ts", "format")?;
+    for path in ["namespace-a.ts", "namespace-b.ts", "partly-broken-user.ts"] {
+        assert!(
+            namespaces.iter().any(|module| module == path),
+            "{namespaces:?}"
+        );
+    }
+    assert!(
+        !namespaces
+            .iter()
+            .any(|module| module == "namespaces-user.ts")
+    );
+
+    // A named default declaration and its name are the same binding.
+    assert_eq!(
+        module_export_dependents(&project, "default-declaration.ts", "default")?,
+        ["default-diamond.ts", "default-left.ts", "default-user.ts"]
+    );
+    // `export default value` creates a binding of its own.
+    assert_eq!(
+        module_export_dependents(&project, "default-expression.ts", "value")?,
+        ["expression-right.ts"]
+    );
+
+    // A syntax error behind `export *` is a diagnostic, not a failure.
+    let result = project.list_module_export_dependents(
+        &project.module_id_for_path("partly-broken.ts")?,
+        "format",
+        Pagination::default(),
+    )?;
+    assert_eq!(
+        result
+            .page
+            .rows
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>(),
+        ["partly-broken-user.ts"]
+    );
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|message| message.contains("broken.ts"))
+    );
+    Ok(())
+}
+
+#[test]
+fn local_export_trace_follows_namespaces_and_entrypoint_cycles() -> Result<()> {
+    let unread = export_trace_project(&[
+        ("source.ts", "export const format = () => '';"),
+        ("tools.ts", "export * as tools from './source';"),
+        ("forward.ts", "export { tools } from './tools';"),
+        ("star.ts", "export * from './forward';"),
+    ])?;
+    let project = query::Project::open(unread.path())?;
+    assert_eq!(
+        module_export_dependents(&project, "source.ts", "format")?,
+        ["forward.ts", "star.ts", "tools.ts"]
+    );
+
+    let read = export_trace_project(&[
+        ("source.ts", "export const format = () => '';"),
+        ("tools.ts", "export * as tools from './source';"),
+        (
+            "parenthesized.ts",
+            "import * as ns from './tools'; (ns).tools.format();",
+        ),
+        (
+            "loop.ts",
+            "export * as a from './loop'; export * as b from './loop'; export { format } from './source';",
+        ),
+        (
+            "loop-user.ts",
+            "import * as loop from './loop'; loop.a.b.a.format();",
+        ),
+        (
+            "loop-other.ts",
+            "import * as loop from './loop'; loop.a.b.other();",
+        ),
+    ])?;
+    let project = query::Project::open(read.path())?;
+    assert_eq!(
+        module_export_dependents(&project, "source.ts", "format")?,
+        ["loop-user.ts", "loop.ts", "parenthesized.ts", "tools.ts"]
+    );
+
+    let entry = export_trace_project(&[
+        (
+            "package.json",
+            r#"{"name":"fixture","exports":{".":"./index.ts","./alternate":"./index.ts"}}"#,
+        ),
+        (
+            "index.ts",
+            "export * from './source'; export * from './renamed';",
+        ),
+        ("source.ts", "export const format = () => '';"),
+        ("renamed.ts", "export { format as alias } from 'fixture';"),
+        ("user.ts", "import { alias } from 'fixture'; alias();"),
+        (
+            "alternate-user.ts",
+            "import { alias } from 'fixture/alternate'; alias();",
+        ),
+    ])?;
+    let project = query::Project::open(entry.path())?;
+    let entrypoint = query::EntrypointId::new(project.lookup_workspace(".")?.id, ".");
+    assert_eq!(
+        project
+            .list_workspace_entrypoint_export_dependents(
+                &entrypoint,
+                "format",
+                Pagination::default()
+            )?
+            .page
+            .rows
+            .into_iter()
+            .map(|row| row.path)
+            .collect::<Vec<_>>(),
+        ["renamed.ts", "user.ts"]
+    );
+    Ok(())
+}
+
+#[test]
+fn local_export_trace_reuses_resolutions_across_star_diamonds() -> Result<()> {
+    let mut files = vec![(
+        "level-0.ts".to_owned(),
+        "export const format = 1;".to_owned(),
+    )];
+    for level in 1..=32 {
+        for side in ["left", "right"] {
+            files.push((
+                format!("level-{level}-{side}.ts"),
+                format!("export * from './level-{}';", level - 1),
+            ));
+        }
+        files.push((
+            format!("level-{level}.ts"),
+            format!("export * from './level-{level}-left'; export * from './level-{level}-right';"),
+        ));
+    }
+    files.push((
+        "user.ts".to_owned(),
+        "import { format } from './level-32'; format;".to_owned(),
+    ));
+    let files: Vec<_> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let root = export_trace_project(&files)?;
+    let project = query::Project::open(root.path())?;
+    let modules = module_export_dependents(&project, "level-0.ts", "format")?;
+    assert_eq!(modules.len(), 32 * 3 + 1);
+    assert!(modules.iter().any(|module| module == "user.ts"));
+    Ok(())
+}
+
 fn assert_fixtures(group: &str, includes: impl Fn(&Request) -> bool) -> Result<()> {
     let mut failures = Vec::new();
     let mut count = 0;

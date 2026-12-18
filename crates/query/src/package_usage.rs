@@ -128,10 +128,20 @@ pub(crate) enum Consumer {
 pub(crate) type UsageIndex = BTreeMap<Target, BTreeMap<String, Vec<Consumer>>>;
 type DependentModules<'a> = BTreeMap<&'a str, BTreeSet<(&'a str, &'a str)>>;
 
+/// A binding reached by the trace: `name`, followed by `members` when the
+/// traced export sits inside re-exported namespaces. `members` is `None`
+/// once the path no longer matches the tail of any static member read, so
+/// such states collapse into one and namespace cycles terminate.
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 struct ExportBinding {
     name: String,
-    members: Vec<String>,
+    members: Option<Vec<String>>,
+}
+
+/// Entry-module scoping for a trace that starts at a public entrypoint.
+struct EntryScope<'a> {
+    module: &'a str,
+    target: Target,
 }
 
 enum UsageScope<'a> {
@@ -240,6 +250,7 @@ impl Project {
             &mut exports,
             Target::Package(subpath.into()),
             imported,
+            false,
             None,
         )?;
 
@@ -318,11 +329,6 @@ impl Project {
         pagination: Pagination,
     ) -> Result<ExportDependents> {
         ensure!(!imported.is_empty(), "expected an imported binding");
-        let mut exports = ExportReader::new(self);
-        ensure!(
-            exports.has_export(path, imported)?,
-            "cannot resolve export {imported:?} in {path}"
-        );
         let analysis = self.usage_analysis(
             UsageScope::Local {
                 module: path,
@@ -330,12 +336,28 @@ impl Project {
             },
             UsageMode::Dependents,
         )?;
+        // Files that failed the scan provide no exports, so a broken sibling
+        // behind `export *` is reported instead of failing the query.
+        let skipped: BTreeSet<_> = analysis
+            .skipped
+            .iter()
+            .map(|module| module.path.clone())
+            .collect();
+        let mut exports = ExportReader::new_ignoring(self, &skipped);
+        ensure!(
+            exports.has_export(path, imported)?,
+            "cannot resolve export {imported:?} in {path}"
+        );
         let target = match entrypoint {
             Some(specifier) => Target::Package(specifier.into()),
             None => Target::Module(path.into()),
         };
+        let entry = entrypoint.map(|_| EntryScope {
+            module: path,
+            target: target.clone(),
+        });
         let mut modules =
-            dependent_modules(&analysis.index, &mut exports, target, imported, Some(path))?;
+            dependent_modules(&analysis.index, &mut exports, target, imported, true, entry)?;
         modules.remove(path);
         Ok(ExportDependents {
             page: pagination.collect(modules.into_keys().map(|path| WorkspaceModule {
@@ -652,36 +674,30 @@ fn dependent_modules<'a>(
     exports: &mut ExportReader<'_>,
     target: Target,
     imported: &str,
-    local_module: Option<&str>,
+    local_trace: bool,
+    entry: Option<EntryScope<'_>>,
 ) -> Result<DependentModules<'a>> {
-    let binding = ExportBinding {
-        name: imported.to_owned(),
-        members: Vec::new(),
-    };
+    // Namespace forwards only add qualifiers at the front of the path, so a
+    // path can still match a read only while it is a suffix of that read's
+    // members after the imported name.
+    let read_suffixes: HashSet<&[String]> = index
+        .values()
+        .flat_map(|modules| modules.values())
+        .flatten()
+        .filter_map(|consumer| match consumer {
+            Consumer::Member(path) => path.get(1..),
+            _ => None,
+        })
+        .flat_map(|members| (0..members.len()).map(move |start| &members[start..]))
+        .collect();
+    let mut pending = VecDeque::from([(
+        target,
+        ExportBinding {
+            name: imported.to_owned(),
+            members: Some(Vec::new()),
+        },
+    )]);
     let mut visited = BTreeSet::new();
-    if let (Target::Package(_), Some(module)) = (&target, local_module) {
-        visited.insert((Target::Module(module.into()), binding.clone()));
-    }
-    // Namespace forwards only add qualifiers, so paths deeper than any
-    // static read cannot match a consumer, even when barrels cycle.
-    let max_depth = if local_module.is_some() {
-        index
-            .values()
-            .flat_map(|modules| modules.values())
-            .flatten()
-            .filter_map(|consumer| {
-                if let Consumer::Member(path) = consumer {
-                    Some(path.len())
-                } else {
-                    None
-                }
-            })
-            .max()
-            .unwrap_or(1)
-    } else {
-        1
-    };
-    let mut pending = VecDeque::from([(target, binding)]);
     let mut modules = DependentModules::new();
     while let Some((target, binding)) = pending.pop_front() {
         if !visited.insert((target.clone(), binding.clone())) {
@@ -691,9 +707,16 @@ fn dependent_modules<'a>(
             continue;
         };
         let name = &binding.name;
+        let direct = binding.members.as_ref().is_some_and(Vec::is_empty);
         for (path, uses) in consumers {
-            let mut forward = |path_binding| {
-                pending.push_back((Target::Module(path.clone()), path_binding));
+            // A trace that returns to the entry module continues through the
+            // selected public specifier, not every path to that file.
+            let next = match &entry {
+                Some(entry) if path == entry.module => entry.target.clone(),
+                _ => Target::Module(path.clone()),
+            };
+            let mut forward = |forwarded| {
+                pending.push_back((next.clone(), forwarded));
             };
             for usage in uses {
                 match usage {
@@ -702,17 +725,16 @@ fn dependent_modules<'a>(
                         specifier,
                         exports,
                         ..
-                    } if imported == name
-                        && (binding.members.is_empty() || !exports.is_empty()) =>
-                    {
+                    } if imported == name && (direct || !exports.is_empty()) => {
                         modules
                             .entry(path)
                             .or_default()
                             .insert((specifier, imported));
                         for (export, _) in exports {
-                            let mut forwarded = binding.clone();
-                            forwarded.name = export.clone();
-                            forward(forwarded);
+                            forward(ExportBinding {
+                                name: export.clone(),
+                                members: binding.members.clone(),
+                            });
                         }
                     }
                     Consumer::Forward {
@@ -721,31 +743,38 @@ fn dependent_modules<'a>(
                         ..
                     } if imported == name => {
                         modules.entry(path).or_default();
-                        let mut forwarded = binding.clone();
-                        forwarded.name = export.clone();
-                        forward(forwarded);
+                        forward(ExportBinding {
+                            name: export.clone(),
+                            members: binding.members.clone(),
+                        });
                     }
                     Consumer::Star { .. }
                         if name != "default"
                             && !exports.has_explicit_export(path, name)?
-                            && (local_module.is_none()
-                                || exports.has_unambiguous_export(path, name)?) =>
+                            && (!local_trace || exports.has_unambiguous_export(path, name)?) =>
                     {
                         modules.entry(path).or_default();
                         forward(binding.clone());
                     }
                     Consumer::Namespace(export) => {
                         modules.entry(path).or_default();
-                        if binding.members.len() + 1 < max_depth {
-                            let mut forwarded = binding.clone();
-                            forwarded.members.insert(0, forwarded.name);
-                            forwarded.name = export.clone();
-                            forward(forwarded);
-                        }
+                        let members = binding.members.as_ref().and_then(|members| {
+                            let mut members = members.clone();
+                            members.insert(0, name.clone());
+                            read_suffixes
+                                .contains(members.as_slice())
+                                .then_some(members)
+                        });
+                        forward(ExportBinding {
+                            name: export.clone(),
+                            members,
+                        });
                     }
                     Consumer::Member(member)
-                        if member.split_first().is_some_and(|(first, rest)| {
-                            first == name && rest == binding.members
+                        if binding.members.as_ref().is_some_and(|members| {
+                            member
+                                .split_first()
+                                .is_some_and(|(first, rest)| first == name && rest == members)
                         }) =>
                     {
                         modules.entry(path).or_default();

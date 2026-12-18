@@ -661,10 +661,10 @@ impl<'a> ImportMemberPaths<'a, '_> {
 impl<'a> Visit<'a> for ImportMemberPaths<'a, '_> {
     fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
         let mut members = vec![member.property.name.as_str()];
-        let mut object = &member.object;
+        let mut object = member.object.get_inner_expression();
         while let Expression::StaticMemberExpression(member) = object {
             members.push(member.property.name.as_str());
-            object = &member.object;
+            object = member.object.get_inner_expression();
         }
         if let Expression::Identifier(root) = object {
             self.add(root, members);
