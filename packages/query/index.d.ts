@@ -96,10 +96,7 @@ export interface ComponentPage {
 }
 
 /** Gets a component's declared props, given its ID or `module#binding`. */
-export declare function componentProps(
-  root: string,
-  component: string,
-): Promise<ComponentProps>;
+export declare function componentProps(root: string, component: string): Promise<ComponentProps>;
 
 export interface ComponentProps {
   /** The props type annotation, if the component declares one. */
@@ -462,10 +459,7 @@ export declare function listWorkspaces(
 ): Promise<WorkspacePage>;
 
 /** Finds a workspace by its ID, `package.json` name, or project-relative path. */
-export declare function lookupWorkspace(
-  root: string,
-  selector: string,
-): Promise<Workspace>;
+export declare function lookupWorkspace(root: string, selector: string): Promise<Workspace>;
 
 export interface ModuleDependency {
   id: string;
@@ -495,10 +489,7 @@ export interface ModulePropOrigin {
 }
 
 /** Reads a module's source, given its ID or project-relative path. */
-export declare function moduleSource(
-  root: string,
-  module: string,
-): Promise<ModuleSource>;
+export declare function moduleSource(root: string, module: string): Promise<ModuleSource>;
 
 export interface ModuleSource {
   /** Project-relative path of the module. */
