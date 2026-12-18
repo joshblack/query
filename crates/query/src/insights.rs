@@ -11,6 +11,7 @@ use crate::{
     package_usage::UsageMode,
     packages::parent,
     project::ModuleReader,
+    prop_flow::{self, PropAttribute, PropTraceStep},
     syntax::InvalidModule,
 };
 
@@ -53,6 +54,34 @@ pub struct ComponentImpact {
     pub evidence: ImpactEvidence,
     /// JSX site in this component that renders the selected or affected component.
     pub span: Span,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prop_trace: Option<Vec<PropTraceStep>>,
+}
+
+/// Restricts impact to an explicit or spread prop, or traces a string value
+/// through JSX consumers.
+#[derive(Clone, Copy, Debug)]
+pub enum ComponentPropFilter<'a> {
+    Name(&'a str),
+    Value { prop: &'a str, value: &'a str },
+}
+
+impl<'a> ComponentPropFilter<'a> {
+    pub fn from_options(prop: Option<&'a str>, value: Option<&'a str>) -> Result<Option<Self>> {
+        match (prop, value) {
+            (Some(prop), Some(value)) => {
+                ensure!(!prop.is_empty(), "expected a prop name with value");
+                Ok(Some(Self::Value { prop, value }))
+            }
+            (Some(prop), None) => Ok(Some(Self::Name(prop))),
+            (None, Some(_)) => anyhow::bail!("prop is required with value"),
+            (None, None) => Ok(None),
+        }
+    }
+
+    fn traces_values(self) -> bool {
+        matches!(self, Self::Value { .. })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -121,6 +150,8 @@ pub enum ImpactEvidence {
     PossibleSpread,
     Downstream,
     PossibleDownstream,
+    PropValueMatch,
+    PossiblePropValue,
 }
 
 #[derive(Default)]
@@ -131,6 +162,7 @@ pub(crate) struct Sites {
 pub(crate) struct SiteUse {
     props: Vec<String>,
     spread: bool,
+    pub attributes: Vec<PropAttribute>,
     local_name: String,
     local_binding: String,
     imported: Option<String>,
@@ -204,12 +236,28 @@ impl ComponentImpactSession<'_> {
         prop: Option<&str>,
         pagination: Pagination,
     ) -> Result<ListPage<ComponentImpact>> {
+        self.list_with_filter(
+            component,
+            package,
+            prop.map(ComponentPropFilter::Name),
+            pagination,
+        )
+    }
+
+    /// Lists impacts with optional prop-value tracing without scanning again.
+    pub fn list_with_filter(
+        &self,
+        component: &str,
+        package: Option<&str>,
+        filter: Option<ComponentPropFilter<'_>>,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentImpact>> {
         ensure!(!component.is_empty(), "expected a component name or ID");
         Ok(self.project.component_impact_page(
             &self.graph,
             component,
             package,
-            prop,
+            filter,
             true,
             pagination,
         ))
@@ -222,7 +270,7 @@ impl Project {
     pub fn component_impact_session(&self) -> Result<ComponentImpactSession<'_>> {
         let ComponentIndex {
             graph, diagnostics, ..
-        } = self.component_index(false)?;
+        } = self.component_index_with_prop_flow(false, true)?;
         Ok(ComponentImpactSession {
             project: self,
             graph,
@@ -283,7 +331,23 @@ impl Project {
         prop: Option<&str>,
         pagination: Pagination,
     ) -> Result<ComponentAnalysis<ComponentImpact>> {
-        self.analyze_component_consumers(component, package, prop, true, pagination)
+        self.list_component_impact_with_filter(
+            component,
+            package,
+            prop.map(ComponentPropFilter::Name),
+            pagination,
+        )
+    }
+
+    /// Lists impacts with optional prop-value tracing.
+    pub fn list_component_impact_with_filter(
+        &self,
+        component: &str,
+        package: Option<&str>,
+        filter: Option<ComponentPropFilter<'_>>,
+        pagination: Pagination,
+    ) -> Result<ComponentAnalysis<ComponentImpact>> {
+        self.analyze_component_consumers(component, package, filter, true, pagination)
     }
 
     /// Lists project components that render the selected component directly
@@ -302,17 +366,20 @@ impl Project {
         &self,
         component: &str,
         package: Option<&str>,
-        prop: Option<&str>,
+        filter: Option<ComponentPropFilter<'_>>,
         transitive: bool,
         pagination: Pagination,
     ) -> Result<ComponentAnalysis<ComponentImpact>> {
         ensure!(!component.is_empty(), "expected a component name or ID");
         let ComponentIndex {
             graph, diagnostics, ..
-        } = self.component_index(false)?;
+        } = self.component_index_with_prop_flow(
+            false,
+            filter.is_some_and(ComponentPropFilter::traces_values),
+        )?;
         Ok(ComponentAnalysis {
             page: self
-                .component_impact_page(&graph, component, package, prop, transitive, pagination),
+                .component_impact_page(&graph, component, package, filter, transitive, pagination),
             diagnostics,
         })
     }
@@ -324,6 +391,22 @@ impl Project {
         components: &[impl AsRef<str>],
         package: Option<&str>,
         prop: Option<&str>,
+        pagination: Pagination,
+    ) -> Result<ComponentImpactBatch> {
+        self.list_component_impacts_with_filter(
+            components,
+            package,
+            prop.map(ComponentPropFilter::Name),
+            pagination,
+        )
+    }
+
+    /// Lists impacts for each selector with optional prop-value tracing.
+    pub fn list_component_impacts_with_filter(
+        &self,
+        components: &[impl AsRef<str>],
+        package: Option<&str>,
+        filter: Option<ComponentPropFilter<'_>>,
         pagination: Pagination,
     ) -> Result<ComponentImpactBatch> {
         ensure!(
@@ -338,7 +421,10 @@ impl Project {
         );
         let ComponentIndex {
             graph, diagnostics, ..
-        } = self.component_index(false)?;
+        } = self.component_index_with_prop_flow(
+            false,
+            filter.is_some_and(ComponentPropFilter::traces_values),
+        )?;
         let pages = components
             .iter()
             .map(|component| {
@@ -346,7 +432,7 @@ impl Project {
                     &graph,
                     component.as_ref(),
                     package,
-                    prop,
+                    filter,
                     true,
                     pagination,
                 )
@@ -360,7 +446,7 @@ impl Project {
         graph: &UsageGraph,
         component: &str,
         package: Option<&str>,
-        prop: Option<&str>,
+        filter: Option<ComponentPropFilter<'_>>,
         transitive: bool,
         pagination: Pagination,
     ) -> ListPage<ComponentImpact> {
@@ -395,6 +481,16 @@ impl Project {
             })
             .collect();
 
+        let prop = match filter {
+            Some(ComponentPropFilter::Value { prop, value }) => {
+                return impact_page(
+                    prop_flow::impact_rows(self, graph, &targets, prop, value),
+                    pagination,
+                );
+            }
+            Some(ComponentPropFilter::Name(prop)) => Some(prop),
+            None => None,
+        };
         let mut pending = VecDeque::new();
         for target in &targets {
             for ((path, binding), sites) in &graph[target].consumers {
@@ -454,12 +550,10 @@ impl Project {
                 degree,
                 evidence,
                 span,
+                prop_trace: None,
             });
         }
-        rows.sort_unstable_by(|a, b| {
-            (a.degree, &a.path, &a.binding).cmp(&(b.degree, &b.path, &b.binding))
-        });
-        pagination.collect(rows.into_iter())
+        impact_page(rows, pagination)
     }
 
     /// Traces one exact package export to its project dependents and JSX sites.
@@ -615,6 +709,7 @@ impl Project {
                         degree,
                         evidence,
                         span,
+                        prop_trace: None,
                     },
                 );
             }
@@ -703,6 +798,14 @@ impl Project {
     }
 
     pub(crate) fn component_index(&self, include_styles: bool) -> Result<ComponentIndex> {
+        self.component_index_with_prop_flow(include_styles, false)
+    }
+
+    fn component_index_with_prop_flow(
+        &self,
+        include_styles: bool,
+        include_prop_flow: bool,
+    ) -> Result<ComponentIndex> {
         let packages: BTreeSet<_> = self
             .list_packages(Pagination::default())?
             .rows
@@ -715,7 +818,7 @@ impl Project {
         let reader = ModuleReader::new(self);
         let parsed: Vec<_> = paths
             .par_iter()
-            .map(|path| Self::jsx_usage_at_path(&reader, path, include_styles))
+            .map(|path| Self::jsx_usage_at_path(&reader, path, include_styles, include_prop_flow))
             .collect();
         let mut modules = BTreeMap::new();
         let mut diagnostics = Vec::new();
@@ -791,6 +894,7 @@ impl Project {
                     edge.uses.push(SiteUse {
                         props: site.props.clone(),
                         spread: site.spread,
+                        attributes: site.attributes.clone(),
                         local_name: site.label.clone(),
                         local_binding: site.local_binding.clone(),
                         imported: match &site.target {
@@ -819,6 +923,16 @@ impl Project {
             files_scanned,
         })
     }
+}
+
+fn impact_page(
+    mut rows: Vec<ComponentImpact>,
+    pagination: Pagination,
+) -> ListPage<ComponentImpact> {
+    rows.sort_unstable_by(|a, b| {
+        (a.degree, &a.path, &a.binding).cmp(&(b.degree, &b.path, &b.binding))
+    });
+    pagination.collect(rows.into_iter())
 }
 
 fn impact_evidence(degree: usize, possible: bool, prop: Option<&str>) -> ImpactEvidence {

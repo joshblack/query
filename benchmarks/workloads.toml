@@ -138,6 +138,12 @@ name = "primer-react/component-impact"
 project = "primer-react"
 args = ["component", "impact", "list", "packages/react/src/Button/Button.tsx#ButtonComponent", "--page", "1", "--per-page", "25"]
 
+# Trace a prop value through wrappers and their callers.
+[[workload]]
+name = "primer-react/component-impact-prop-value"
+project = "primer-react"
+args = ["component", "impact", "list", "packages/react/src/Button/Button.tsx#ButtonComponent", "--prop", "variant", "--value", "danger", "--page", "1", "--per-page", "25"]
+
 [[workload]]
 name = "primer-react/component-dependents"
 project = "primer-react"

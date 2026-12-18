@@ -77,7 +77,7 @@ Every options type has `page` and `pageSize`. The others add:
 | Options                     | Adds                                                     |
 | :-------------------------- | :------------------------------------------------------- |
 | `DependencyOptions`         | `maxDepth`, the deepest `degree` to include              |
-| `ComponentImpactOptions`    | `package` and `prop`, see [Components](components.md#listcomponentimpact) |
+| `ComponentImpactOptions`    | `package`, `prop`, and `value`, see [Components](components.md#listcomponentimpact) |
 | `ComponentExportCandidateOptions` | `package` or `workspace`, see [Components](components.md#listcomponentexportcandidates) |
 | `PackageExportImpactOptions` | `prop` and `strict`, see [Packages](packages.md#listpackageexportimpact) |
 | `UsedPackageExportsOptions` | `subpath`, to list exports of one entrypoint             |

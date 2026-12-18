@@ -18,6 +18,7 @@ use crate::{
     exports::ExportReader,
     packages::parent,
     project::{ModuleReader, normalize},
+    prop_flow::{PropAttribute, PropValue},
     props::{ComponentProps, Signature, collect_props},
     render::{RenderNode, append_trees, visit_jsx},
     resolution::Resolver,
@@ -403,6 +404,7 @@ impl Project {
         reader: &ModuleReader<'_>,
         path: &str,
         include_styles: bool,
+        include_prop_flow: bool,
     ) -> Result<ModuleJsxUsage> {
         let source = &reader.read(path)?;
         let allocator = Allocator::default();
@@ -422,15 +424,22 @@ impl Project {
             let mut styles = BTreeMap::new();
             for (&key, definition) in &components.definitions {
                 if components.is_component(key) {
+                    let implementation = components.implementation(key, |_, _| {});
                     let mut visitor = JsxUses {
                         components,
                         imports: &imports,
                         source,
                         sites: Vec::new(),
+                        inputs: include_prop_flow.then(|| {
+                            implementation
+                                .as_ref()
+                                .map(|implementation| implementation.prop_bindings(components))
+                                .unwrap_or_default()
+                        }),
                     };
                     definition.value.visit_references(&mut visitor);
                     // A wrapper such as `memo(Impl)` renders the JSX in `Impl`.
-                    match components.implementation(key, |_, _| {}) {
+                    match implementation {
                         Some(Implementation::Function(function))
                             if !definition.span.contains_inclusive(function.span) =>
                         {
@@ -1463,12 +1472,171 @@ fn css_whitespace(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
 
+#[derive(Default)]
+struct PropBindings {
+    named: HashMap<SymbolId, String>,
+    object: Option<(SymbolId, BTreeSet<String>)>,
+}
+
+impl<'a> Implementation<'a> {
+    fn prop_bindings(&self, components: &Components<'a>) -> PropBindings {
+        let parameters = match self {
+            Self::Function(function) => &function.params,
+            Self::Arrow(function) => &function.params,
+            Self::Lazy => return PropBindings::default(),
+        };
+        let Some(parameter) = parameters.items.first() else {
+            return PropBindings::default();
+        };
+        let mut inputs = PropBindings::default();
+        let mut excluded = BTreeSet::new();
+        let object = match &parameter.pattern {
+            BindingPattern::BindingIdentifier(binding) => binding.symbol_id.get(),
+            BindingPattern::ObjectPattern(pattern) => {
+                let mut static_keys = true;
+                for property in &pattern.properties {
+                    if let Some(name) = property.key.static_name()
+                        && let Some(name) = name.as_str()
+                    {
+                        excluded.insert(name.into());
+                        if let BindingPattern::BindingIdentifier(binding) = &property.value
+                            && let Some(symbol) = binding.symbol_id.get()
+                            && !components.scoping.symbol_is_mutated(symbol)
+                        {
+                            inputs.named.insert(symbol, name.into());
+                        }
+                    } else {
+                        static_keys = false;
+                    }
+                }
+                pattern.rest.as_ref().and_then(|rest| match &rest.argument {
+                    BindingPattern::BindingIdentifier(binding) if static_keys => {
+                        binding.symbol_id.get()
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        if let Some(symbol) = object
+            && !components.scoping.symbol_is_mutated(symbol)
+        {
+            let mut uses = PropObjectUses {
+                components,
+                symbol,
+                opaque: false,
+            };
+            match self {
+                Self::Function(function) => {
+                    if let Some(body) = &function.body {
+                        uses.visit_function_body(body);
+                    }
+                }
+                Self::Arrow(function) => uses.visit_arrow_function_expression(function),
+                Self::Lazy => {}
+            }
+            if !uses.opaque {
+                inputs.object = Some((symbol, excluded));
+            }
+        }
+        inputs
+    }
+}
+
+struct PropObjectUses<'a, 'b> {
+    components: &'b Components<'a>,
+    symbol: SymbolId,
+    opaque: bool,
+}
+
+impl PropObjectUses<'_, '_> {
+    fn is_input(&self, expression: &Expression<'_>) -> bool {
+        matches!(expression.get_inner_expression(), Expression::Identifier(reference)
+            if self.components.symbol(reference) == Some(self.symbol))
+    }
+
+    fn is_input_method(&self, expression: &Expression<'_>) -> bool {
+        let expression = expression.get_inner_expression();
+        let member = match expression {
+            Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+            _ => expression.as_member_expression(),
+        };
+        member.is_some_and(|member| self.is_input(member.object()))
+    }
+}
+
+impl<'a> Visit<'a> for PropObjectUses<'a, '_> {
+    fn visit_identifier_reference(&mut self, reference: &IdentifierReference<'a>) {
+        if self.components.symbol(reference) == Some(self.symbol) {
+            self.opaque = true;
+        }
+    }
+
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        if !self.is_input(&member.object) {
+            walk::walk_static_member_expression(self, member);
+        }
+    }
+
+    fn visit_computed_member_expression(&mut self, member: &ComputedMemberExpression<'a>) {
+        if self.is_input(&member.object) {
+            self.visit_expression(&member.expression);
+        } else {
+            walk::walk_computed_member_expression(self, member);
+        }
+    }
+
+    fn visit_jsx_spread_attribute(&mut self, attribute: &JSXSpreadAttribute<'a>) {
+        if !self.is_input(&attribute.argument) {
+            walk::walk_jsx_spread_attribute(self, attribute);
+        }
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if self.is_input_method(&call.callee) {
+            self.opaque = true;
+        }
+        walk::walk_call_expression(self, call);
+    }
+
+    fn visit_tagged_template_expression(&mut self, template: &TaggedTemplateExpression<'a>) {
+        if self.is_input_method(&template.tag) {
+            self.opaque = true;
+        }
+        walk::walk_tagged_template_expression(self, template);
+    }
+
+    fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
+        if target
+            .as_member_expression()
+            .is_some_and(|member| self.is_input(member.object()))
+        {
+            self.opaque = true;
+        }
+        walk::walk_simple_assignment_target(self, target);
+    }
+
+    fn visit_unary_expression(&mut self, expression: &UnaryExpression<'a>) {
+        if expression.operator == UnaryOperator::Delete
+            && expression
+                .argument
+                .get_inner_expression()
+                .as_member_expression()
+                .is_some_and(|member| self.is_input(member.object()))
+        {
+            self.opaque = true;
+        }
+        walk::walk_unary_expression(self, expression);
+    }
+}
+
 pub(crate) struct JsxUse {
     pub target: ComponentReference,
     pub label: String,
     pub local_binding: String,
     pub props: Vec<String>,
     pub spread: bool,
+    pub attributes: Vec<PropAttribute>,
     pub span: Span,
 }
 
@@ -1477,9 +1645,76 @@ struct JsxUses<'a, 'b> {
     imports: &'b HashMap<SymbolId, ComponentReference>,
     source: &'a str,
     sites: Vec<JsxUse>,
+    inputs: Option<PropBindings>,
 }
 
 impl<'a> JsxUses<'a, '_> {
+    fn input_object(&self, inputs: &PropBindings, expression: &Expression<'a>) -> bool {
+        matches!(expression.get_inner_expression(), Expression::Identifier(reference)
+        if inputs.object.as_ref().is_some_and(|(symbol, _)| {
+            self.components.symbol(reference) == Some(*symbol)
+        }))
+    }
+
+    fn prop_value(&self, inputs: &PropBindings, expression: &Expression<'a>) -> PropValue {
+        let expression = expression.get_inner_expression();
+        match expression {
+            Expression::StringLiteral(literal) => {
+                return literal
+                    .value
+                    .as_str()
+                    .map_or(PropValue::Unknown, |text| PropValue::String(text.into()));
+            }
+            Expression::BooleanLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::JSXElement(_)
+            | Expression::JSXFragment(_) => return PropValue::NonString,
+            Expression::Identifier(reference) => {
+                return self
+                    .components
+                    .symbol(reference)
+                    .and_then(|symbol| inputs.named.get(&symbol))
+                    .map_or(PropValue::Unknown, |name| PropValue::Forward(name.clone()));
+            }
+            _ => {}
+        }
+        if let Some(member) = expression.as_member_expression()
+            && self.input_object(inputs, member.object())
+            && let Some(name) = member.static_property_name()
+            && let Some(name) = name.as_str()
+            && let Some((_, excluded)) = &inputs.object
+        {
+            if excluded.contains(name) {
+                return PropValue::NonString;
+            }
+            return PropValue::Forward(name.into());
+        }
+        PropValue::Unknown
+    }
+
+    fn children_value(
+        &self,
+        inputs: &PropBindings,
+        children: &[JSXChild<'a>],
+    ) -> Option<PropValue> {
+        let mut values = children.iter().filter_map(|child| match child {
+            JSXChild::Text(text) => jsx_text_value(text.value.as_str()).map(PropValue::String),
+            JSXChild::ExpressionContainer(container) => container
+                .expression
+                .as_expression()
+                .map(|expression| self.prop_value(inputs, expression)),
+            JSXChild::Element(_) | JSXChild::Fragment(_) => Some(PropValue::NonString),
+            JSXChild::Spread(_) => Some(PropValue::Unknown),
+        });
+        let first = values.next()?;
+        if values.next().is_some() {
+            return Some(PropValue::NonString);
+        }
+        Some(first)
+    }
+
     fn target(&self, name: &JSXElementName<'a>) -> Option<(ComponentReference, String, String)> {
         match name {
             JSXElementName::IdentifierReference(reference) => {
@@ -1530,14 +1765,47 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
         if let Some((target, label, local_binding)) = self.target(&node.opening_element.name) {
             let mut props = Vec::new();
             let mut spread = false;
+            let mut attributes = Vec::new();
             for attribute in &node.opening_element.attributes {
                 match attribute {
                     JSXAttributeItem::Attribute(attribute) => {
                         if let JSXAttributeName::Identifier(name) = &attribute.name {
                             props.push(name.name.to_string());
+                            if let Some(inputs) = &self.inputs {
+                                let value = match &attribute.value {
+                                    Some(JSXAttributeValue::StringLiteral(literal)) => {
+                                        literal.value.as_str().map_or(PropValue::Unknown, |text| {
+                                            PropValue::String(text.into())
+                                        })
+                                    }
+                                    Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                                        container
+                                            .expression
+                                            .as_expression()
+                                            .map_or(PropValue::Unknown, |expression| {
+                                                self.prop_value(inputs, expression)
+                                            })
+                                    }
+                                    _ => PropValue::NonString,
+                                };
+                                attributes.push(PropAttribute::Named(name.name.to_string(), value));
+                            }
                         }
                     }
-                    JSXAttributeItem::SpreadAttribute(_) => spread = true,
+                    JSXAttributeItem::SpreadAttribute(attribute) => {
+                        spread = true;
+                        if let Some(inputs) = &self.inputs {
+                            let transfer = match &inputs.object {
+                                Some((_, excluded))
+                                    if self.input_object(inputs, &attribute.argument) =>
+                                {
+                                    PropAttribute::Spread(excluded.clone())
+                                }
+                                _ => PropAttribute::UnknownSpread,
+                            };
+                            attributes.push(transfer);
+                        }
+                    }
                 }
             }
             if node.children.iter().any(|child| match child {
@@ -1549,17 +1817,47 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
             }) {
                 props.push("children".into());
             }
+            if let Some(inputs) = &self.inputs
+                && let Some(value) = self.children_value(inputs, &node.children)
+            {
+                attributes.push(PropAttribute::Named("children".into(), value));
+            }
             self.sites.push(JsxUse {
                 target,
                 label,
                 local_binding,
                 props,
                 spread,
+                attributes,
                 span: span_at(self.source, node.opening_element.span),
             });
         }
         walk::walk_jsx_element(self, node);
     }
+}
+
+fn jsx_text_value(text: &str) -> Option<String> {
+    let mut value = String::new();
+    let mut lines = text.split(['\n', '\r']).enumerate().peekable();
+    while let Some((index, mut line)) = lines.next() {
+        // JSX removes indentation around line breaks, not spaces on the same line.
+        if index > 0 {
+            line = line.trim_start_matches([' ', '\t']);
+        }
+        if lines.peek().is_some() {
+            line = line.trim_end_matches([' ', '\t']);
+        }
+        if !line.is_empty() {
+            if !value.is_empty() {
+                value.push(' ');
+            }
+            value.extend(line.chars().map(|character| match character {
+                '\t' => ' ',
+                character => character,
+            }));
+        }
+    }
+    (!value.is_empty()).then_some(value)
 }
 
 struct Symbols<'a, 'b> {

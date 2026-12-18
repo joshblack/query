@@ -15,8 +15,8 @@ type RowOf<F> = F extends (...args: never) => Promise<{ rows: Array<infer R> }> 
 /** Component rows also count the project components that render them. */
 type ComponentRowOf<F> = RowOf<F> & { usedBy: number };
 
-// Spans are positions, not something to search by.
-type Labels<Row> = Record<Exclude<KeysOf<Row>, "span" | "spanPath">, string>;
+// Source locations and nested traces are not searchable columns.
+type Labels<Row> = Record<Exclude<KeysOf<Row>, "span" | "spanPath" | "propTrace">, string>;
 
 /**
  * Lists the filter fields for a row type. `Labels` requires a label for every

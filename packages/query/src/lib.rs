@@ -610,10 +610,14 @@ pub fn list_component_impact(
     let options = options.unwrap_or_default();
     ComponentImpactPageTask::spawn(root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let result = project.list_component_impact(
+        let filter = query::ComponentPropFilter::from_options(
+            options.prop.as_deref(),
+            options.value.as_deref(),
+        )?;
+        let result = project.list_component_impact_with_filter(
             &component,
             options.package.as_deref(),
-            options.prop.as_deref(),
+            filter,
             paging.pagination(),
         )?;
         Ok(ComponentImpactPage::new(
@@ -665,10 +669,14 @@ pub fn list_component_impacts(
     let options = options.unwrap_or_default();
     ComponentImpactBatchTask::spawn(root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let result = project.list_component_impacts(
+        let filter = query::ComponentPropFilter::from_options(
+            options.prop.as_deref(),
+            options.value.as_deref(),
+        )?;
+        let result = project.list_component_impacts_with_filter(
             &components,
             options.package.as_deref(),
-            options.prop.as_deref(),
+            filter,
             paging.pagination(),
         )?;
         Ok(ComponentImpactBatch {

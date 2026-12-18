@@ -1012,6 +1012,249 @@ fn component_insights_keep_reuse_counts_and_shortest_degrees() -> Result<()> {
 }
 
 #[test]
+fn component_impact_traces_prop_values_through_wrappers() -> Result<()> {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../query/tests/projects/component-prop-flow");
+    let options = ["--prop", "variant", "--value", "danger"];
+    let mut args = vec!["component", "impact", "list", "button.tsx#Button"];
+    args.extend(options);
+    let result = query(&root, &args)?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let bindings = |evidence: &str| {
+        rows.iter()
+            .filter(|row| row["evidence"] == evidence)
+            .filter_map(|row| row["binding"].as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        bindings("prop-value-match"),
+        [
+            "CyclePage",
+            "Danger",
+            "Direct",
+            "EitherPage",
+            "Fixed",
+            "FixedPage",
+            "MemberPage",
+            "OverridePage",
+            "RestPage",
+        ]
+        .into_iter()
+        .collect(),
+    );
+    assert_eq!(
+        bindings("possible-prop-value"),
+        ["Dynamic", "Opaque", "OpaquePage"].into_iter().collect(),
+    );
+    assert_eq!(rows.len(), 12);
+    let danger = rows
+        .iter()
+        .find(|row| row["binding"] == "Danger")
+        .context("Danger")?;
+    assert_eq!(danger["degree"], 3);
+    let trace = danger["propTrace"]
+        .as_array()
+        .context("Danger prop trace")?;
+    assert_eq!(trace.len(), 3);
+    assert_eq!(trace[0]["span"], danger["span"]);
+    for (step, (binding, prop, input, kind)) in trace.iter().zip([
+        ("Danger", "tone", Value::Null, "literal"),
+        ("Forward", "tone", json!("tone"), "spread"),
+        ("Rename", "variant", json!("tone"), "forward"),
+    ]) {
+        assert_eq!(step["binding"], binding);
+        assert_eq!(step["prop"], prop);
+        assert_eq!(step["inputProp"], input);
+        assert_eq!(step["kind"], kind);
+    }
+
+    let mut batch = vec!["component", "impact", "list-many", "button.tsx#Button"];
+    batch.extend(options);
+    assert_eq!(query(&root, &batch)?, json!([result]));
+
+    let mut session = Command::new(env!("CARGO_BIN_EXE_query"))
+        .current_dir(&root)
+        .args(["component", "impact", "session"])
+        .args(options)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    writeln!(
+        session.stdin.take().context("session stdin")?,
+        "button.tsx#Button"
+    )?;
+    let output = session.wait_with_output()?;
+    assert!(output.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, result);
+
+    let invalid = Command::new(env!("CARGO_BIN_EXE_query"))
+        .current_dir(&root)
+        .args(["component", "impact", "list", "Button", "--value", "danger"])
+        .output()?;
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("--prop"));
+    Ok(())
+}
+
+#[test]
+fn component_impact_traces_jsx_children_as_prop_values() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("input.tsx"),
+        r#"
+function Button() { return <button>Action</button>; }
+function Wrapper({ tone }) { return <Button>{tone}</Button>; }
+export const Match = () => <Wrapper tone="danger" />;
+export const Conflict = () => <Wrapper tone="plain" />;
+export const Literal = () => <Button>{/* comment */}{"danger"}</Button>;
+export const Text = () => <Button>danger</Button>;
+export const Multiple = () => <Button>{["danger"]}{"danger"}</Button>;
+export const Space = () => <Button children="danger"> </Button>;
+export const Indentation = () => <Button children="danger">
+  {/* comment */}
+</Button>;
+"#,
+    )?;
+    let result = query(
+        root.path(),
+        &[
+            "component",
+            "impact",
+            "list",
+            "Button",
+            "--prop",
+            "children",
+            "--value",
+            "danger",
+        ],
+    )?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let bindings: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row["binding"].as_str())
+        .collect();
+    assert_eq!(bindings, ["Indentation", "Literal", "Text", "Match"]);
+    assert!(rows.iter().all(|row| row["evidence"] == "prop-value-match"));
+    let step = &rows[3]["propTrace"][1];
+    assert_eq!(step["kind"], "forward");
+    assert_eq!(step["prop"], "children");
+    assert_eq!(step["inputProp"], "tone");
+    Ok(())
+}
+
+#[test]
+fn component_impact_checks_spread_before_renamed_fallback() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("input.tsx"),
+        r#"
+function Button() { return <button>Action</button>; }
+function Wrapper(props) { return <Button variant={props.tone} {...props} />; }
+function Relay(props) { return <Wrapper {...props} />; }
+function Mutating({ ...rest }) {
+  rest.__defineGetter__("tone", () => "plain");
+  return <Button variant={rest.tone} />;
+}
+export const Fallback = () => <Relay tone="danger" />;
+export const Conflict = () => <Relay tone="plain" />;
+export const Missing = () => <Relay />;
+export const Override = () => <Relay tone="plain" variant="danger" />;
+export const Blocked = () => <Relay tone="danger" variant="plain" />;
+export const Dynamic = () => <Relay tone="danger" variant={location.hash} />;
+export const MutatingPage = () => <Mutating tone="danger" />;
+"#,
+    )?;
+    let result = query(
+        root.path(),
+        &[
+            "component",
+            "impact",
+            "list",
+            "Button",
+            "--prop",
+            "variant",
+            "--value",
+            "danger",
+        ],
+    )?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let evidence: Vec<_> = rows
+        .iter()
+        .map(|row| (row["binding"].as_str(), row["evidence"].as_str()))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            (Some("Mutating"), Some("possible-prop-value")),
+            (Some("MutatingPage"), Some("possible-prop-value")),
+            (Some("Dynamic"), Some("possible-prop-value")),
+            (Some("Fallback"), Some("prop-value-match")),
+            (Some("Override"), Some("prop-value-match")),
+        ],
+    );
+    let fallback = &rows[3]["propTrace"];
+    assert_eq!(fallback[0]["prop"], "tone");
+    assert_eq!(fallback[1]["inputProp"], "tone");
+    assert_eq!(fallback[2]["kind"], "forward");
+    assert_eq!(fallback[2]["prop"], "variant");
+    assert_eq!(fallback[2]["inputProp"], "tone");
+    assert_eq!(rows[4]["propTrace"][2]["kind"], "spread");
+    Ok(())
+}
+
+#[test]
+fn component_impact_keeps_spread_wrappers_with_matching_fallbacks() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("input.tsx"),
+        r#"
+function Button() { return <button>Action</button>; }
+export function Wrapper(props) { return <Button variant="danger" {...props} />; }
+function Relay(props) { return <Wrapper {...props} />; }
+export const Default = () => <Relay />;
+export const Plain = () => <Relay variant="plain" />;
+"#,
+    )?;
+    let result = query(
+        root.path(),
+        &[
+            "component",
+            "impact",
+            "list",
+            "Button",
+            "--prop",
+            "variant",
+            "--value",
+            "danger",
+        ],
+    )?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let evidence: Vec<_> = rows
+        .iter()
+        .map(|row| (row["binding"].as_str(), row["evidence"].as_str()))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            (Some("Wrapper"), Some("possible-prop-value")),
+            (Some("Relay"), Some("possible-prop-value")),
+            (Some("Default"), Some("prop-value-match")),
+        ],
+    );
+    let wrapper = &rows[0]["propTrace"];
+    assert_eq!(wrapper.as_array().map(Vec::len), Some(1));
+    assert_eq!(wrapper[0]["kind"], "literal");
+    assert_eq!(wrapper[0]["prop"], "variant");
+    let relay = &rows[1]["propTrace"];
+    assert_eq!(relay[0]["kind"], "omitted");
+    assert_eq!(relay[1]["kind"], "literal");
+    let default = &rows[2]["propTrace"];
+    assert_eq!(default[0]["kind"], "omitted");
+    assert_eq!(default[2]["kind"], "literal");
+    Ok(())
+}
+
+#[test]
 fn component_impact_list_many_matches_individually_paged_results() -> Result<()> {
     let root = fixture("component-splash-zone");
     let components = ["Button", "Missing", "Button"];
