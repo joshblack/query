@@ -54,6 +54,14 @@ impl Project {
         entrypoint: &EntrypointId,
         pagination: Pagination,
     ) -> Result<ListPage<Export>> {
+        let (_, _, module) = self.workspace_entrypoint(entrypoint)?;
+        exports::list(self, &module, pagination)
+    }
+
+    pub(crate) fn workspace_entrypoint(
+        &self,
+        entrypoint: &EntrypointId,
+    ) -> Result<(&Manifest, String, String)> {
         let (directory, manifest) = self.workspace(&entrypoint.workspace())?;
         let targets = Targets::from_manifest(manifest);
         let explicit = targets
@@ -74,7 +82,7 @@ impl Project {
             bail!("unknown workspace entrypoint {entrypoint}");
         };
         let module = self.entrypoint_module(directory, &subpath, &target)?;
-        exports::list(self, &module, pagination)
+        Ok((manifest, subpath, module))
     }
 
     /// Concrete public subpaths. Wildcards expand to matching module files.

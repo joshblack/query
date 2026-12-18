@@ -191,6 +191,15 @@ steps = [
   ["package", "export", "dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
 ]
 
+# Local export traces scan the whole project even for a one-row page.
+[[workload]]
+name = "primer-react/local-export-dependents"
+project = "primer-react"
+steps = [
+  ["module", "export", "dependent", "list", "packages/react/src/ActionList/index.ts", "ActionList", "--page", "1", "--per-page", "1"],
+  ["workspace", "entrypoint", "export", "dependent", "list", "packages/rolldown-plugin-import-css#.", "importCSS", "--page", "1", "--per-page", "1"],
+]
+
 # Design-system monorepos, from smallest to largest by extracted bytes.
 [[project]]
 name = "base-ui"

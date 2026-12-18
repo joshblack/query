@@ -222,3 +222,22 @@ Rows have the same shape and rules as
 [`listModuleExports`](modules.md#listmoduleexports). Named re-exports resolve through
 `export *` barrels and package specifiers to decide whether they are a `type`
 or a `value`.
+
+## `listWorkspaceEntrypointExportDependents`
+
+Lists files that import or re-export a binding through a workspace package's
+public entrypoint. Pass an entrypoint ID or `<workspace>#<subpath>`, plus the
+exported binding name (or `default`).
+
+```ts
+const data = await listWorkspaceEntrypointExportDependents(root, "@fixture/tools#.", "limit");
+```
+
+The initial import or re-export must resolve to the selected workspace
+entrypoint and use its public specifier. Relative imports, other public
+subpaths, and installed copies of the package are not initial matches. Local
+re-exports from a matching file can lead to more consumers.
+
+Results and static analysis limits match
+[`listModuleExportDependents`](modules.md#listmoduleexportdependents).
+The workspace must have a package name.

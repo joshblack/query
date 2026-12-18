@@ -177,7 +177,7 @@ impl<'a> ModuleReader<'a> {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Manifest {
-    name: Option<String>,
+    pub(crate) name: Option<String>,
     pub(crate) version: Option<String>,
     workspaces: WorkspacePatterns,
     dependencies: BTreeMap<String, String>,

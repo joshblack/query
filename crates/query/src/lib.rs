@@ -33,8 +33,8 @@ pub use insights::{
     ImpactTraceStep, PackageExportImpactAnalysis, PackageExportImpactTarget, TargetResolution,
 };
 pub use package_usage::{
-    PackageExportTraceEvidence, PackageExportTraceSite, SkippedModule, UsedPackageEntrypoint,
-    UsedPackageExport,
+    ExportDependents, PackageExportTraceEvidence, PackageExportTraceSite, SkippedModule,
+    UsedPackageEntrypoint, UsedPackageExport,
 };
 pub use packages::{ComponentExportCandidate, PackageDependent, PackageEntrypoint};
 pub use pagination::{ListPage, Pagination};

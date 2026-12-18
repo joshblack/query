@@ -424,6 +424,31 @@ pub fn list_workspace_entrypoint_exports(
     })
 }
 
+/// Lists the modules that use an export through a workspace's public entrypoint.
+#[napi]
+pub fn list_workspace_entrypoint_export_dependents(
+    root: String,
+    entrypoint: String,
+    imported: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<WorkspaceModulePageTask> {
+    let options = options.unwrap_or_default();
+    WorkspaceModulePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_workspace_entrypoint_export_dependents(
+            &entrypoint_id(project, &entrypoint)?,
+            &imported,
+            paging.pagination(),
+        )?;
+        Ok(WorkspaceModulePage::new(
+            &paging,
+            result.page,
+            result.diagnostics,
+            WorkspaceModule::from,
+        ))
+    })
+}
+
 /// Reads a module's source, given its ID or project-relative path.
 #[napi]
 pub fn module_source(root: String, module: String) -> AsyncTask<ModuleSourceTask> {
@@ -459,6 +484,31 @@ pub fn list_module_exports(
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_exports(&module_id(project, &module)?, paging.pagination())?;
         Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
+    })
+}
+
+/// Lists the modules that import or re-export a binding, including through local re-exports.
+#[napi]
+pub fn list_module_export_dependents(
+    root: String,
+    module: String,
+    imported: String,
+    options: Option<PageOptions>,
+) -> AsyncTask<WorkspaceModulePageTask> {
+    let options = options.unwrap_or_default();
+    WorkspaceModulePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_module_export_dependents(
+            &module_id(project, &module)?,
+            &imported,
+            paging.pagination(),
+        )?;
+        Ok(WorkspaceModulePage::new(
+            &paging,
+            result.page,
+            result.diagnostics,
+            WorkspaceModule::from,
+        ))
     })
 }
 

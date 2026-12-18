@@ -610,6 +610,205 @@ pub(crate) fn namespace_members<'a>(
     members
 }
 
+pub(crate) fn import_member_paths<'a>(
+    program: &'a Program<'a>,
+) -> HashMap<&'a str, BTreeSet<Vec<&'a str>>> {
+    let semantic = SemanticBuilder::new().build(program).semantic;
+    let imports = program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ImportDeclaration(import) => Some(import),
+            _ => None,
+        })
+        .flat_map(|import| import.specifiers.iter().flatten())
+        .filter_map(|specifier| {
+            let local = match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(node) => &node.local,
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(node) => &node.local,
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(node) => &node.local,
+            };
+            Some((local.symbol_id.get()?, local.name.as_str()))
+        })
+        .collect();
+    let mut paths = ImportMemberPaths {
+        scoping: semantic.scoping(),
+        imports,
+        paths: HashMap::new(),
+    };
+    paths.visit_program(program);
+    paths.paths
+}
+
+struct ImportMemberPaths<'a, 'b> {
+    scoping: &'b Scoping,
+    imports: HashMap<SymbolId, &'a str>,
+    paths: HashMap<&'a str, BTreeSet<Vec<&'a str>>>,
+}
+
+impl<'a> ImportMemberPaths<'a, '_> {
+    fn add(&mut self, root: &IdentifierReference<'a>, mut members: Vec<&'a str>) {
+        if let Some(reference) = root.reference_id.get()
+            && let Some(symbol) = self.scoping.get_reference(reference).symbol_id()
+            && let Some(&local) = self.imports.get(&symbol)
+        {
+            members.reverse();
+            self.paths.entry(local).or_default().insert(members);
+        }
+    }
+
+    /// Records each static key that an object pattern reads, such as
+    /// `format` in `const { format: run } = tools`, including nested keys.
+    fn add_pattern(
+        &mut self,
+        root: &IdentifierReference<'a>,
+        pattern: &BindingPattern<'a>,
+        path: &mut Vec<&'a str>,
+    ) {
+        let pattern = match pattern {
+            BindingPattern::AssignmentPattern(assignment) => &assignment.left,
+            pattern => pattern,
+        };
+        let BindingPattern::ObjectPattern(object) = pattern else {
+            return;
+        };
+        for property in &object.properties {
+            let Some(name) = static_key(&property.key, property.computed) else {
+                continue;
+            };
+            path.push(name);
+            self.add(root, path.iter().rev().copied().collect());
+            self.add_pattern(root, &property.value, path);
+            path.pop();
+        }
+    }
+
+    /// Records each static key that a destructuring assignment reads, such
+    /// as `format` in `({ format: run } = tools)`, including nested keys.
+    fn add_assignment_target(
+        &mut self,
+        root: &IdentifierReference<'a>,
+        object: &ObjectAssignmentTarget<'a>,
+        path: &mut Vec<&'a str>,
+    ) {
+        for property in &object.properties {
+            let (name, nested) = match property {
+                AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(property) => {
+                    (property.binding.name.as_str(), None)
+                }
+                AssignmentTargetProperty::AssignmentTargetPropertyProperty(property) => {
+                    let Some(name) = static_key(&property.name, property.computed) else {
+                        continue;
+                    };
+                    let nested = match &property.binding {
+                        AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(target) => {
+                            match &target.binding {
+                                AssignmentTarget::ObjectAssignmentTarget(object) => Some(object),
+                                _ => None,
+                            }
+                        }
+                        AssignmentTargetMaybeDefault::ObjectAssignmentTarget(object) => {
+                            Some(object)
+                        }
+                        _ => None,
+                    };
+                    (name, nested)
+                }
+            };
+            path.push(name);
+            self.add(root, path.iter().rev().copied().collect());
+            if let Some(object) = nested {
+                self.add_assignment_target(root, object, path);
+            }
+            path.pop();
+        }
+    }
+}
+
+fn static_key<'a>(key: &PropertyKey<'a>, computed: bool) -> Option<&'a str> {
+    match key {
+        PropertyKey::StaticIdentifier(key) if !computed => Some(key.name.as_str()),
+        PropertyKey::StringLiteral(key) => key.value.as_str(),
+        _ => None,
+    }
+}
+
+/// The identifier at the root of a static member chain, and the members
+/// read from it in order.
+fn member_root<'a, 'b>(
+    expression: &'b Expression<'a>,
+) -> Option<(&'b IdentifierReference<'a>, Vec<&'a str>)> {
+    let mut members = Vec::new();
+    let mut object = expression.get_inner_expression();
+    while let Expression::StaticMemberExpression(member) = object {
+        members.push(member.property.name.as_str());
+        object = member.object.get_inner_expression();
+    }
+    let Expression::Identifier(root) = object else {
+        return None;
+    };
+    members.reverse();
+    Some((root, members))
+}
+
+impl<'a> Visit<'a> for ImportMemberPaths<'a, '_> {
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let Some((root, mut members)) = declarator.init.as_ref().and_then(member_root) {
+            self.add_pattern(root, &declarator.id, &mut members);
+        }
+        walk::walk_variable_declarator(self, declarator);
+    }
+
+    fn visit_assignment_expression(&mut self, assignment: &AssignmentExpression<'a>) {
+        if assignment.operator == AssignmentOperator::Assign
+            && let AssignmentTarget::ObjectAssignmentTarget(object) = &assignment.left
+            && let Some((root, mut members)) = member_root(&assignment.right)
+        {
+            self.add_assignment_target(root, object, &mut members);
+        }
+        walk::walk_assignment_expression(self, assignment);
+    }
+
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        let mut members = vec![member.property.name.as_str()];
+        let mut object = member.object.get_inner_expression();
+        while let Expression::StaticMemberExpression(member) = object {
+            members.push(member.property.name.as_str());
+            object = member.object.get_inner_expression();
+        }
+        if let Expression::Identifier(root) = object {
+            self.add(root, members);
+        }
+        walk::walk_static_member_expression(self, member);
+    }
+
+    fn visit_jsx_member_expression(&mut self, member: &JSXMemberExpression<'a>) {
+        let mut members = vec![member.property.name.as_str()];
+        let mut object = &member.object;
+        while let JSXMemberExpressionObject::MemberExpression(member) = object {
+            members.push(member.property.name.as_str());
+            object = &member.object;
+        }
+        if let JSXMemberExpressionObject::IdentifierReference(root) = object {
+            self.add(root, members);
+        }
+        walk::walk_jsx_member_expression(self, member);
+    }
+
+    fn visit_ts_qualified_name(&mut self, name: &TSQualifiedName<'a>) {
+        let mut members = vec![name.right.name.as_str()];
+        let mut left = &name.left;
+        while let TSTypeName::QualifiedName(name) = left {
+            members.push(name.right.name.as_str());
+            left = &name.left;
+        }
+        if let TSTypeName::IdentifierReference(root) = left {
+            self.add(root, members);
+        }
+        walk::walk_ts_qualified_name(self, name);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Selection<'a> {
     Binding(&'a str),

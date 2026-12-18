@@ -3,15 +3,16 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, btree_map::Entry},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ExportDefaultDeclarationKind, Program, Statement};
+use oxc_ast::ast::{ExportDefaultDeclarationKind, ImportDeclarationSpecifier, Program, Statement};
 use oxc_span::Span as ByteSpan;
 use serde::Serialize;
 
 use crate::{
-    ComponentId, ListPage, PackageDependent, Pagination, Project, Span, WorkspaceId,
-    components::namespace_members,
+    ComponentId, EntrypointId, ListPage, ModuleId, PackageDependent, Pagination, Project, Span,
+    WorkspaceId, WorkspaceModule,
+    components::{import_member_paths, namespace_members},
     exports::ExportReader,
     packages::{parent, validate_name},
     project::ModuleReader,
@@ -35,6 +36,12 @@ pub struct UsedPackageExport {
 pub struct SkippedModule {
     pub path: String,
     pub reason: String,
+}
+
+#[derive(Debug)]
+pub struct ExportDependents {
+    pub page: ListPage<WorkspaceModule>,
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,6 +85,8 @@ pub(crate) enum Target {
 
 enum Usage<'a> {
     Entrypoint,
+    Member(Vec<&'a str>),
+    Namespace(&'a str),
     Import {
         name: &'a str,
         local: &'a str,
@@ -94,8 +103,11 @@ enum Usage<'a> {
     },
 }
 
+#[derive(Clone)]
 pub(crate) enum Consumer {
     Entrypoint,
+    Member(Vec<String>),
+    Namespace(String),
     Import {
         name: String,
         local: String,
@@ -114,6 +126,34 @@ pub(crate) enum Consumer {
 }
 
 pub(crate) type UsageIndex = BTreeMap<Target, BTreeMap<String, Vec<Consumer>>>;
+type DependentModules<'a> = BTreeMap<&'a str, BTreeSet<(&'a str, &'a str)>>;
+
+/// A binding reached by the trace: `name`, followed by `members` when the
+/// traced export sits inside re-exported namespaces. `members` is `None`
+/// once the path no longer matches the tail of any static member read, so
+/// such states collapse into one and namespace cycles terminate.
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
+struct ExportBinding {
+    name: String,
+    members: Option<Vec<String>>,
+}
+
+/// Entry-module scoping for a trace that starts at a public entrypoint.
+struct EntryScope<'a> {
+    module: &'a str,
+    target: Target,
+}
+
+enum UsageScope<'a> {
+    External {
+        package: &'a str,
+        version: &'a str,
+    },
+    Local {
+        module: &'a str,
+        entrypoint: Option<&'a str>,
+    },
+}
 
 impl Project {
     /// Lists package subpaths seen in static imports or re-exports, including
@@ -165,7 +205,7 @@ impl Project {
                 .flatten()
                 .filter_map(|consumer| match consumer {
                     Consumer::Import { name, .. } | Consumer::Forward { name, .. } => Some(name),
-                    Consumer::Entrypoint | Consumer::Star { .. } => None,
+                    _ => None,
                 })
                 .collect();
             rows.extend(bindings.into_iter().map(|binding| UsedPackageExport {
@@ -204,47 +244,15 @@ impl Project {
         imported: &str,
         pagination: Pagination,
     ) -> Result<ListPage<PackageDependent>> {
-        let mut pending = VecDeque::from([(Target::Package(subpath.into()), imported.to_owned())]);
-        let mut visited = BTreeSet::new();
         let mut exports = ExportReader::new(self);
-        let mut modules = BTreeMap::<&str, BTreeSet<(&str, &str)>>::new();
-        while let Some((target, binding)) = pending.pop_front() {
-            if !visited.insert((target.clone(), binding.clone())) {
-                continue;
-            }
-            let Some(consumers) = index.get(&target) else {
-                continue;
-            };
-            for (path, uses) in consumers {
-                for usage in uses {
-                    match usage {
-                        Consumer::Import {
-                            name,
-                            specifier,
-                            exports,
-                            ..
-                        } if name == &binding => {
-                            modules.entry(path).or_default().insert((specifier, name));
-                            for (export, _) in exports {
-                                pending.push_back((Target::Module(path.clone()), export.clone()));
-                            }
-                        }
-                        Consumer::Forward { name, export, .. } if name == &binding => {
-                            modules.entry(path).or_default();
-                            pending.push_back((Target::Module(path.clone()), export.clone()));
-                        }
-                        Consumer::Star { .. }
-                            if binding != "default"
-                                && !exports.has_explicit_export(path, &binding)? =>
-                        {
-                            modules.entry(path).or_default();
-                            pending.push_back((Target::Module(path.clone()), binding.clone()));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
+        let modules = dependent_modules(
+            index,
+            &mut exports,
+            Target::Package(subpath.into()),
+            imported,
+            false,
+            None,
+        )?;
 
         let mut workspace_ids = HashSet::new();
         let mut module_rows = Vec::new();
@@ -280,18 +288,116 @@ impl Project {
         Ok(pagination.collect(rows.into_iter()))
     }
 
+    /// Lists modules that import or re-export a binding from this module,
+    /// including consumers reached through local re-exports.
+    pub fn list_module_export_dependents(
+        &self,
+        module: &ModuleId,
+        imported: &str,
+        pagination: Pagination,
+    ) -> Result<ExportDependents> {
+        self.module_export_dependents(&self.module_path(module)?, imported, None, pagination)
+    }
+
+    /// Lists modules that use a binding through this workspace package's
+    /// public entrypoint, including consumers reached through local re-exports.
+    pub fn list_workspace_entrypoint_export_dependents(
+        &self,
+        entrypoint: &EntrypointId,
+        imported: &str,
+        pagination: Pagination,
+    ) -> Result<ExportDependents> {
+        let (manifest, subpath, path) = self.workspace_entrypoint(entrypoint)?;
+        let name = manifest
+            .name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+            .with_context(|| format!("workspace entrypoint {entrypoint} has no package name"))?;
+        let specifier = if let Some(subpath) = subpath.strip_prefix("./") {
+            format!("{name}/{subpath}")
+        } else {
+            name.to_owned()
+        };
+        self.module_export_dependents(&path, imported, Some(&specifier), pagination)
+    }
+
+    fn module_export_dependents(
+        &self,
+        path: &str,
+        imported: &str,
+        entrypoint: Option<&str>,
+        pagination: Pagination,
+    ) -> Result<ExportDependents> {
+        ensure!(!imported.is_empty(), "expected an imported binding");
+        let analysis = self.usage_analysis(
+            UsageScope::Local {
+                module: path,
+                entrypoint,
+            },
+            UsageMode::Dependents,
+        )?;
+        // Files that failed the scan provide no exports, so a broken sibling
+        // behind `export *` is reported instead of failing the query.
+        let skipped: BTreeSet<_> = analysis
+            .skipped
+            .iter()
+            .map(|module| module.path.clone())
+            .collect();
+        let mut exports = ExportReader::new_ignoring(self, &skipped);
+        ensure!(
+            exports.has_export(path, imported)?,
+            "cannot resolve export {imported:?} in {path}"
+        );
+        let target = match entrypoint {
+            Some(specifier) => Target::Package(specifier.into()),
+            None => Target::Module(path.into()),
+        };
+        let entry = entrypoint.map(|_| EntryScope {
+            module: path,
+            target: target.clone(),
+        });
+        let mut modules =
+            dependent_modules(&analysis.index, &mut exports, target, imported, true, entry)?;
+        modules.remove(path);
+        Ok(ExportDependents {
+            page: pagination.collect(modules.into_keys().map(|path| WorkspaceModule {
+                id: self.module_id(path),
+                path: path.into(),
+            })),
+            diagnostics: analysis
+                .skipped
+                .into_iter()
+                .map(|module| format!("{}: {}", module.path, module.reason))
+                .collect(),
+        })
+    }
+
     pub(crate) fn package_usage(
         &self,
         package: &str,
         version: &str,
         mode: UsageMode,
     ) -> Result<PackageUsageAnalysis> {
-        validate_name(package)?;
-        let declaring = self.declaring_workspaces(package, version)?;
-        let owners: HashSet<_> = declaring
-            .iter()
-            .map(|path| WorkspaceId::from_path(path))
-            .collect();
+        self.usage_analysis(UsageScope::External { package, version }, mode)
+    }
+
+    fn usage_analysis(
+        &self,
+        scope: UsageScope<'_>,
+        mode: UsageMode,
+    ) -> Result<PackageUsageAnalysis> {
+        let (external, module, entrypoint) = match scope {
+            UsageScope::External { package, version } => {
+                validate_name(package)?;
+                let owners: HashSet<_> = self
+                    .declaring_workspaces(package, version)?
+                    .iter()
+                    .map(|path| WorkspaceId::from_path(path))
+                    .collect();
+                (Some((package, version, owners)), None, None)
+            }
+            UsageScope::Local { module, entrypoint } => (None, Some(module), entrypoint),
+        };
         let mut versions = BTreeMap::new();
         let mut sources = BTreeMap::<String, BTreeMap<String, Option<String>>>::new();
         let files = self.module_files(".")?;
@@ -328,8 +434,10 @@ impl Project {
             };
             let directory = parent(&path);
             let sources = sources.entry(directory.into()).or_default();
-            for (specifier, usage) in references(&program, mode, &source) {
-                let subpath = package_subpath(package, specifier);
+            for (specifier, usage) in references(&program, mode, &source, module.is_some()) {
+                let subpath = external
+                    .as_ref()
+                    .and_then(|(package, _, _)| package_subpath(package, specifier));
                 if subpath.is_none()
                     && (mode == UsageMode::Entrypoints || matches!(usage, Usage::Entrypoint))
                 {
@@ -340,6 +448,7 @@ impl Project {
                     Entry::Vacant(entry) => {
                         entry.insert(resolver.resolve(&path, specifier)?.filter(|path| {
                             files.contains(path)
+                                || module == Some(path.as_str())
                                 || (mode == UsageMode::Impact
                                     && !path
                                         .split('/')
@@ -358,7 +467,9 @@ impl Project {
                         pending.push_back(path.clone());
                     }
                     Target::Module(path.clone())
-                } else if let Some(subpath) = subpath {
+                } else if let (Some(subpath), Some((package, version, owners))) =
+                    (subpath, &external)
+                {
                     let installed = match versions.entry(directory.to_owned()) {
                         Entry::Occupied(entry) => entry.into_mut(),
                         Entry::Vacant(entry) => entry.insert(
@@ -367,7 +478,7 @@ impl Project {
                         ),
                     };
                     let matched = match installed {
-                        Some(installed) => installed.as_deref() == Some(version),
+                        Some(installed) => installed.as_deref() == Some(*version),
                         None => self
                             .module_id(&path)
                             .workspace()
@@ -382,6 +493,10 @@ impl Project {
                 };
                 let consumer = match usage {
                     Usage::Entrypoint => Consumer::Entrypoint,
+                    Usage::Member(path) => {
+                        Consumer::Member(path.into_iter().map(str::to_owned).collect())
+                    }
+                    Usage::Namespace(export) => Consumer::Namespace(export.into()),
                     Usage::Import {
                         name,
                         local,
@@ -404,6 +519,18 @@ impl Project {
                     },
                     Usage::Star { span } => Consumer::Star { span },
                 };
+                // Only exact entrypoint references seed the trace. Keep the
+                // module edge too, for subsequent hops through local exports.
+                if entrypoint == Some(specifier)
+                    && matches!(&target, Target::Module(path) if module == Some(path.as_str()))
+                {
+                    index
+                        .entry(Target::Package(specifier.into()))
+                        .or_default()
+                        .entry(path.clone())
+                        .or_default()
+                        .push(consumer.clone());
+                }
                 index
                     .entry(target)
                     .or_default()
@@ -542,10 +669,137 @@ impl Project {
     }
 }
 
+fn dependent_modules<'a>(
+    index: &'a UsageIndex,
+    exports: &mut ExportReader<'_>,
+    target: Target,
+    imported: &str,
+    local_trace: bool,
+    entry: Option<EntryScope<'_>>,
+) -> Result<DependentModules<'a>> {
+    // Namespace forwards only add qualifiers at the front of the path, so a
+    // path can still match a read only while it is a suffix of that read's
+    // members after the imported name.
+    let read_suffixes: HashSet<&[String]> = index
+        .values()
+        .flat_map(|modules| modules.values())
+        .flatten()
+        .filter_map(|consumer| match consumer {
+            Consumer::Member(path) => path.get(1..),
+            _ => None,
+        })
+        .flat_map(|members| (0..members.len()).map(move |start| &members[start..]))
+        .collect();
+    let mut pending = VecDeque::from([(
+        target,
+        ExportBinding {
+            name: imported.to_owned(),
+            members: Some(Vec::new()),
+        },
+    )]);
+    let mut visited = BTreeSet::new();
+    let mut modules = DependentModules::new();
+    while let Some((target, binding)) = pending.pop_front() {
+        if !visited.insert((target.clone(), binding.clone())) {
+            continue;
+        }
+        let Some(consumers) = index.get(&target) else {
+            continue;
+        };
+        let name = &binding.name;
+        let direct = binding.members.as_ref().is_some_and(Vec::is_empty);
+        let source = match &target {
+            Target::Module(module) => Some(module.as_str()),
+            Target::Package(_) => entry.as_ref().map(|entry| entry.module),
+        };
+        for (path, uses) in consumers {
+            // A trace that returns to the entry module continues through the
+            // selected public specifier, not every path to that file.
+            let next = match &entry {
+                Some(entry) if path == entry.module => entry.target.clone(),
+                _ => Target::Module(path.clone()),
+            };
+            let mut forward = |forwarded| {
+                pending.push_back((next.clone(), forwarded));
+            };
+            for usage in uses {
+                match usage {
+                    Consumer::Import {
+                        name: imported,
+                        specifier,
+                        exports,
+                        ..
+                    } if imported == name && (direct || !exports.is_empty()) => {
+                        modules
+                            .entry(path)
+                            .or_default()
+                            .insert((specifier, imported));
+                        for (export, _) in exports {
+                            forward(ExportBinding {
+                                name: export.clone(),
+                                members: binding.members.clone(),
+                            });
+                        }
+                    }
+                    Consumer::Forward {
+                        name: imported,
+                        export,
+                        ..
+                    } if imported == name => {
+                        modules.entry(path).or_default();
+                        forward(ExportBinding {
+                            name: export.clone(),
+                            members: binding.members.clone(),
+                        });
+                    }
+                    Consumer::Star { .. }
+                        if name != "default"
+                            && !exports.has_explicit_export(path, name)?
+                            && (!local_trace
+                                || match source {
+                                    Some(source) => exports.star_forwards(path, source, name)?,
+                                    None => false,
+                                }) =>
+                    {
+                        modules.entry(path).or_default();
+                        forward(binding.clone());
+                    }
+                    Consumer::Namespace(export) => {
+                        modules.entry(path).or_default();
+                        let members = binding.members.as_ref().and_then(|members| {
+                            let mut members = members.clone();
+                            members.insert(0, name.clone());
+                            read_suffixes
+                                .contains(members.as_slice())
+                                .then_some(members)
+                        });
+                        forward(ExportBinding {
+                            name: export.clone(),
+                            members,
+                        });
+                    }
+                    Consumer::Member(member)
+                        if binding.members.as_ref().is_some_and(|members| {
+                            member
+                                .split_first()
+                                .is_some_and(|(first, rest)| first == name && rest == members)
+                        }) =>
+                    {
+                        modules.entry(path).or_default();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(modules)
+}
+
 fn references<'a>(
     program: &'a Program<'a>,
     mode: UsageMode,
     source_text: &str,
+    local_trace: bool,
 ) -> Vec<(&'a str, Usage<'a>)> {
     let positions = LazyCell::new(|| SourceIndex::new(source_text));
     let span = |span: ByteSpan| {
@@ -581,13 +835,25 @@ fn references<'a>(
             let Statement::ImportDeclaration(node) = statement else {
                 return false;
             };
-            node.specifiers
-                .iter()
-                .flatten()
-                .any(|item| import_binding(item).1 == "*")
+            node.specifiers.iter().flatten().any(|item| {
+                matches!(
+                    item,
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)
+                )
+            })
         });
-    let namespaces = if has_namespace {
+    let namespaces = if has_namespace && !local_trace {
         namespace_members(program)
+    } else {
+        HashMap::new()
+    };
+    let member_paths = if local_trace
+        && program
+            .body
+            .iter()
+            .any(|statement| matches!(statement, Statement::ImportDeclaration(_)))
+    {
+        import_member_paths(program)
     } else {
         HashMap::new()
     };
@@ -598,17 +864,32 @@ fn references<'a>(
                 let Some(source) = node.source.value.as_str() else {
                     continue;
                 };
-                if node
-                    .specifiers
-                    .iter()
-                    .flatten()
-                    .all(|item| import_binding(item).1 == "*")
-                {
+                if node.specifiers.iter().flatten().all(|item| {
+                    matches!(
+                        item,
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)
+                    )
+                }) {
                     rows.push((source, Usage::Entrypoint));
                 }
                 for item in node.specifiers.iter().flatten() {
                     let (local, name, _) = import_binding(item);
-                    if name != "*" {
+                    let namespace = matches!(
+                        item,
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)
+                    );
+                    if let Some(paths) = member_paths.get(local) {
+                        rows.extend(paths.iter().map(|path| {
+                            let mut binding =
+                                Vec::with_capacity(path.len() + usize::from(!namespace));
+                            if !namespace {
+                                binding.push(name);
+                            }
+                            binding.extend_from_slice(path);
+                            (source, Usage::Member(binding))
+                        }));
+                    }
+                    if !namespace {
                         rows.push((
                             source,
                             Usage::Import {
@@ -618,6 +899,14 @@ fn references<'a>(
                                 span: span(node.span),
                             },
                         ));
+                    } else if local_trace {
+                        if let Some(exports) = local_exports.get(local) {
+                            rows.extend(
+                                exports
+                                    .iter()
+                                    .map(|(export, _)| (source, Usage::Namespace(export))),
+                            );
+                        }
                     } else if let Some(members) = namespaces.get(local) {
                         rows.extend(members.iter().map(|&name| {
                             (
@@ -659,6 +948,9 @@ fn references<'a>(
                             Usage::Star {
                                 span: span(node.span),
                             }
+                        } else if let Some(export) = node.exported.as_ref().filter(|_| local_trace)
+                        {
+                            Usage::Namespace(export.name().as_str())
                         } else {
                             Usage::Entrypoint
                         },

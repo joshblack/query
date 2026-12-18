@@ -119,6 +119,28 @@ For a module with six exports, the first page is:
   re-exports (`export { a } from "./x"`) and `export * as ns from "./x"` are.
 - `span` covers the declaration or specifier.
 
+## `listModuleExportDependents`
+
+Lists files that statically import or re-export a binding from a module, directly
+or through local re-exports. Pass the exported name (not the consumer's alias),
+or `default`. Named type imports and static namespace member reads count,
+including destructuring (`const { format } = ns`) and reads through namespace
+re-exports. A star re-export does not forward an ambiguous name.
+Side-effect imports, dynamic imports, and computed namespace access do not count.
+
+```ts
+const data = await listModuleExportDependents(root, "packages/lib/source.ts", "format");
+```
+
+Each row contains the consuming module's `id` and project-relative `path`.
+Rows are unique and sorted by path. The query skips files outside project
+discovery. Check `diagnostics` for files skipped because of syntax errors. An
+unknown binding is an error.
+
+To trace uses through one public package specifier rather than every import of
+the module, use
+[`listWorkspaceEntrypointExportDependents`](workspaces.md#listworkspaceentrypointexportdependents).
+
 ## `listModuleDependencies`
 
 Lists every module that the target reaches through static imports and
