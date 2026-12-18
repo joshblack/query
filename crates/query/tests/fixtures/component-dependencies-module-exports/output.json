@@ -16,5 +16,17 @@
     "binding": "C",
     "moduleId": "@c.tsx",
     "degree": 1
+  },
+  {
+    "id": "@more.tsx#M",
+    "binding": "M",
+    "moduleId": "@more.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@pages.tsx#P",
+    "binding": "P",
+    "moduleId": "@pages.tsx",
+    "degree": 1
   }
 ]

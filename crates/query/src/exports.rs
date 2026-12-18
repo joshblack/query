@@ -178,6 +178,14 @@ struct Module {
     default_binding: Option<String>,
 }
 
+/// An export that a module dependency traversal starts from.
+pub(crate) enum ModuleExport {
+    /// Export `name` of the module at the path that declares or re-exports it.
+    Value(String, String),
+    /// A namespace export of the module at this path.
+    Namespace(String),
+}
+
 /// The binding name ES modules give `export default <expression>`.
 const DEFAULT_BINDING: &str = "*default*";
 
@@ -711,51 +719,87 @@ impl ExportReader<'_> {
             }))
     }
 
-    /// The names a module exports, including names reached through `export * from`.
-    pub(crate) fn export_names(&mut self, path: &str) -> Result<BTreeSet<String>> {
-        let mut names = BTreeSet::new();
+    /// The exports of a module, including names reached through `export * from`,
+    /// each with the module that declares it. Namespace exports resolve to the
+    /// module they expose.
+    pub(crate) fn module_exports(&mut self, path: &str) -> Result<Vec<ModuleExport>> {
+        let mut names = BTreeMap::new();
         self.collect_export_names(path, &mut HashSet::new(), &mut names)?;
-        Ok(names)
+        let mut exports = Vec::new();
+        for (name, owner) in names {
+            let module = self.module(&owner)?;
+            let binding = match module.named.get(&name) {
+                Some((Binding::Local(local), _)) => module.locals.get(local),
+                Some((binding, _)) => Some(binding),
+                None => None,
+            };
+            match binding {
+                Some(Binding::Namespace {
+                    source,
+                    kind: ExportKind::Value,
+                }) => {
+                    if let Some(target) = self.project_module(&owner, source)? {
+                        exports.push(ModuleExport::Namespace(target));
+                    }
+                }
+                _ => exports.push(ModuleExport::Value(owner, name)),
+            }
+        }
+        Ok(exports)
     }
 
     fn collect_export_names(
         &mut self,
         path: &str,
         visited: &mut HashSet<String>,
-        names: &mut BTreeSet<String>,
+        names: &mut BTreeMap<String, String>,
     ) -> Result<()> {
         if !visited.insert(path.to_owned()) {
             return Ok(());
         }
         let module = self.module(path)?;
-        names.extend(module.named.keys().cloned());
+        for name in module.named.keys() {
+            names.insert(name.clone(), path.to_owned());
+        }
         for (source, type_only) in &module.stars {
             if *type_only {
                 continue;
             }
-            let Some(target) = self.resolver.resolve(path, source)? else {
+            let Some(target) = self.project_module(path, source)? else {
                 continue;
             };
-            if target.split('/').any(|part| part == "node_modules")
-                || self
-                    .ignored_modules
-                    .is_some_and(|ignored| ignored.contains(&target))
-            {
-                continue;
-            }
-            if !self.modules.contains_key(&target) {
-                let Some(source) = self.reader.read_resolved(&target)? else {
-                    continue;
-                };
-                self.parse_module(&target, &source)?;
-            }
-            // `export * from` does not re-export the default export.
-            let mut star_names = BTreeSet::new();
+            // `export * from` does not re-export the default export, and the
+            // module's own exports shadow names reached through it.
+            let mut star_names = BTreeMap::new();
             self.collect_export_names(&target, visited, &mut star_names)?;
             star_names.remove("default");
-            names.extend(star_names);
+            for (name, owner) in star_names {
+                names.entry(name).or_insert(owner);
+            }
         }
         Ok(())
+    }
+
+    /// The project module that `source` resolves to from `path`, outside
+    /// installed packages and ignored modules.
+    fn project_module(&mut self, path: &str, source: &str) -> Result<Option<String>> {
+        let Some(target) = self.resolver.resolve(path, source)? else {
+            return Ok(None);
+        };
+        if target.split('/').any(|part| part == "node_modules")
+            || self
+                .ignored_modules
+                .is_some_and(|ignored| ignored.contains(&target))
+        {
+            return Ok(None);
+        }
+        if !self.modules.contains_key(&target) {
+            let Some(source) = self.reader.read_resolved(&target)? else {
+                return Ok(None);
+            };
+            self.parse_module(&target, &source)?;
+        }
+        Ok(Some(target))
     }
 
     pub(crate) fn import_usage_origin(

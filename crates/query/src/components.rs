@@ -14,7 +14,7 @@ pub use path::ComponentPathStep;
 
 use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span, WorkspaceId,
-    exports::ExportReader,
+    exports::{ExportReader, ModuleExport},
     packages::parent,
     project::{ModuleReader, normalize},
     prop_flow::{PropAttribute, PropValue},
@@ -1411,9 +1411,24 @@ impl ComponentDependencyContext<'_> {
             .clone();
         let mut neighbors = Vec::new();
         if binding == MODULE_NODE {
-            for name in self.exports.export_names(path)? {
-                if let Some(target) = self.origin_node(path, &name)? {
-                    neighbors.push(target);
+            let mut modules = vec![path.clone()];
+            let mut expanded = HashSet::from([path.clone()]);
+            while let Some(module) = modules.pop() {
+                for export in self.exports.module_exports(&module)? {
+                    match export {
+                        ModuleExport::Value(owner, name) => {
+                            if let Some(target) = self.origin_node(&owner, &name)? {
+                                neighbors.push(target);
+                            }
+                        }
+                        ModuleExport::Namespace(target) => {
+                            if !self.ignored_modules.contains(&target)
+                                && expanded.insert(target.clone())
+                            {
+                                modules.push(target);
+                            }
+                        }
+                    }
                 }
             }
         }
