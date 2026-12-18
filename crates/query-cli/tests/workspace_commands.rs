@@ -1012,6 +1012,91 @@ fn component_insights_keep_reuse_counts_and_shortest_degrees() -> Result<()> {
 }
 
 #[test]
+fn component_impact_traces_prop_values_through_wrappers() -> Result<()> {
+    let root =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../query/tests/projects/component-prop-flow");
+    let options = ["--prop", "variant", "--value", "danger"];
+    let mut args = vec!["component", "impact", "list", "button.tsx#Button"];
+    args.extend(options);
+    let result = query(&root, &args)?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let bindings = |evidence: &str| {
+        rows.iter()
+            .filter(|row| row["evidence"] == evidence)
+            .filter_map(|row| row["binding"].as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(
+        bindings("prop-value-match"),
+        [
+            "CyclePage",
+            "Danger",
+            "Direct",
+            "EitherPage",
+            "Fixed",
+            "FixedPage",
+            "MemberPage",
+            "OverridePage",
+            "RestPage",
+        ]
+        .into_iter()
+        .collect(),
+    );
+    assert_eq!(
+        bindings("possible-prop-value"),
+        ["Dynamic", "Opaque", "OpaquePage"].into_iter().collect(),
+    );
+    assert_eq!(rows.len(), 12);
+    let danger = rows
+        .iter()
+        .find(|row| row["binding"] == "Danger")
+        .context("Danger")?;
+    assert_eq!(danger["degree"], 3);
+    let trace = danger["propTrace"]
+        .as_array()
+        .context("Danger prop trace")?;
+    assert_eq!(trace.len(), 3);
+    assert_eq!(trace[0]["span"], danger["span"]);
+    for (step, (binding, prop, input, kind)) in trace.iter().zip([
+        ("Danger", "tone", Value::Null, "literal"),
+        ("Forward", "tone", json!("tone"), "spread"),
+        ("Rename", "variant", json!("tone"), "forward"),
+    ]) {
+        assert_eq!(step["binding"], binding);
+        assert_eq!(step["prop"], prop);
+        assert_eq!(step["inputProp"], input);
+        assert_eq!(step["kind"], kind);
+    }
+
+    let mut batch = vec!["component", "impact", "list-many", "button.tsx#Button"];
+    batch.extend(options);
+    assert_eq!(query(&root, &batch)?, json!([result]));
+
+    let mut session = Command::new(env!("CARGO_BIN_EXE_query"))
+        .current_dir(&root)
+        .args(["component", "impact", "session"])
+        .args(options)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    writeln!(
+        session.stdin.take().context("session stdin")?,
+        "button.tsx#Button"
+    )?;
+    let output = session.wait_with_output()?;
+    assert!(output.status.success());
+    assert_eq!(serde_json::from_slice::<Value>(&output.stdout)?, result);
+
+    let invalid = Command::new(env!("CARGO_BIN_EXE_query"))
+        .current_dir(&root)
+        .args(["component", "impact", "list", "Button", "--value", "danger"])
+        .output()?;
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("--prop"));
+    Ok(())
+}
+
+#[test]
 fn component_impact_list_many_matches_individually_paged_results() -> Result<()> {
     let root = fixture("component-splash-zone");
     let components = ["Button", "Missing", "Button"];

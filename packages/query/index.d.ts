@@ -82,6 +82,8 @@ export interface ComponentImpact {
   span: Span;
   /** Project-relative path of the file that contains `span`. */
   spanPath: string;
+  /** The JSX sites from this component toward the target, when tracing a value. */
+  propTrace?: Array<PropTraceStep>;
 }
 
 /** Impact results in the same order as the requested component selectors. */
@@ -97,6 +99,8 @@ export interface ComponentImpactOptions {
   package?: string;
   /** Only count render sites that pass this prop. */
   prop?: string;
+  /** Trace this string value through wrappers. Requires `prop`. */
+  value?: string;
   /** The 1-based page to return. */
   page?: number;
   /** The number of rows per page. Defaults to 10 and requires `page`. */
@@ -275,7 +279,9 @@ export type ImpactEvidence =
   | "explicit-prop"
   | "possible-spread"
   | "downstream"
-  | "possible-downstream";
+  | "possible-downstream"
+  | "prop-value-match"
+  | "possible-prop-value";
 
 export interface ImpactTraceStep {
   path: string;
@@ -784,6 +790,17 @@ export type PropsType =
   | { kind: "object"; extends: Array<PropsType>; props: Array<string> }
   | { kind: "literal"; text: string }
   | { kind: "unknown"; text: string };
+
+export type PropTraceKind = "literal" | "forward" | "spread" | "omitted" | "unknown" | "render";
+
+export interface PropTraceStep {
+  path: string;
+  binding: string;
+  span: Span;
+  prop?: string;
+  kind: PropTraceKind;
+  inputProp?: string;
+}
 
 /** A node in a JSX tree that a component may return. */
 export type RenderNode =

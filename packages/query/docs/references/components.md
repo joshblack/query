@@ -472,6 +472,7 @@ The component argument can be:
 | :-------- | :-------------------------------------------------------------------------------------------------------- |
 | `package` | Only match components imported from that package or one of its subpaths (`@fixture/ui/feature`)            |
 | `prop`    | Only follow first-hop render sites that pass the prop explicitly or spread props                          |
+| `value`   | Trace an exact string value through JSX callers and wrappers. Requires `prop`.                             |
 
 | `evidence`            | Meaning                                                               |
 | :-------------------- | :-------------------------------------------------------------------- |
@@ -480,14 +481,48 @@ The component argument can be:
 | `possible-spread`     | Renders the target with spread props, which may include `prop`        |
 | `downstream`          | Renders a component that is affected                                  |
 | `possible-downstream` | Renders a component that is only affected through a spread            |
+| `prop-value-match`    | A static JSX path supplies the requested string value                 |
+| `possible-prop-value` | An expression or spread leaves the value unresolved                  |
 
 - `degree` is `1` for direct renders and grows by one for each component in
-  between. Each component appears once at its shortest `degree`.
+  between. Without `value`, each component appears once at its shortest `degree`.
 - `span` is the JSX site in that component that renders the target or the
   affected component.
 - Rows sort by `degree`, then path and binding.
 - A target that matches nothing returns no rows, not an error.
 - Modules with syntax errors are skipped and reported in `diagnostics`.
+
+### Trace a prop value through wrappers
+
+```ts
+const { rows } = await listComponentImpact(root, "button.tsx#Button", {
+  prop: "variant",
+  value: "danger",
+});
+```
+
+```sh
+query component impact list 'button.tsx#Button' --prop variant --value danger
+```
+
+If `Wrapper({ tone })` renders `<Button variant={tone} />`, a page that
+renders `<Wrapper tone="danger" />` matches and a page that passes `"plain"`
+does not. Direct reads from the props parameter and spreads of props or
+destructured rest props also carry the value. Later JSX attributes take
+precedence. Other expressions and spreads can produce possible matches.
+
+Value queries return one row per matching component and prefer a confirmed
+path to a possible path. Within each kind of match, they use the shortest
+path. Each row has a `propTrace` from the row's component toward the target.
+Each step identifies the JSX site (`path`, `binding`, `span`) and its `kind`:
+`literal`, `forward`, `spread`, `omitted`, `unknown`, or `render`. `prop` is
+the prop on that site's rendered component. When the site forwards a value,
+`inputProp` is the prop on the caller that provides it. A `render` step
+needs no input because a site closer to the target already supplies the value.
+
+A wrapper that only forwards a prop does not itself supply a match. The
+query reports static JSX evidence, not whether a branch runs or whether a
+component is a framework route.
 
 ## `listComponentImpacts`
 

@@ -96,6 +96,43 @@ test("returns one independently paged impact result per selector", async () => {
   expect(diagnostics).toStrictEqual([]);
 });
 
+test("traces exact prop values and reports unresolved expressions", async () => {
+  const root = path.join(
+    import.meta.dirname,
+    "../../crates/query/tests/projects/component-prop-flow",
+  );
+  const options = {
+    prop: "variant",
+    value: "danger",
+  };
+  const { rows } = await listComponentImpact(root, "button.tsx#Button", options);
+  expect(
+    rows.find(({ binding }) => {
+      return binding === "Danger";
+    }),
+  ).toMatchObject({
+    evidence: "prop-value-match",
+    propTrace: [
+      { binding: "Danger", kind: "literal", prop: "tone" },
+      { binding: "Forward", kind: "spread", prop: "tone", inputProp: "tone" },
+      { binding: "Rename", kind: "forward", prop: "variant", inputProp: "tone" },
+    ],
+  });
+  expect(
+    rows.find(({ binding }) => {
+      return binding === "Dynamic";
+    })?.evidence,
+  ).toBe("possible-prop-value");
+  expect(
+    rows.some(({ binding }) => {
+      return binding === "Plain";
+    }),
+  ).toBe(false);
+  await expect(listComponentImpacts(root, ["Button"], { value: "danger" })).rejects.toThrow(
+    "prop is required with value",
+  );
+});
+
 test("pages CSS selector impact without dropping the selector source", async () => {
   const root = fixture("css-module-splash-zone");
   const { rows, rules, totalRows, diagnostics } = await listStyleImpact(

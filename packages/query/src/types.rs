@@ -69,6 +69,8 @@ pub struct ComponentImpactOptions {
     pub package: Option<String>,
     /// Only count render sites that pass this prop.
     pub prop: Option<String>,
+    /// Trace this string value through wrappers. Requires `prop`.
+    pub value: Option<String>,
     /// The 1-based page to return.
     pub page: Option<f64>,
     /// The number of rows per page. Defaults to 10 and requires `page`.
@@ -483,6 +485,62 @@ pub enum ImpactEvidence {
     PossibleSpread,
     Downstream,
     PossibleDownstream,
+    PropValueMatch,
+    PossiblePropValue,
+}
+
+impl From<query::ImpactEvidence> for ImpactEvidence {
+    fn from(evidence: query::ImpactEvidence) -> Self {
+        match evidence {
+            query::ImpactEvidence::DirectRender => Self::DirectRender,
+            query::ImpactEvidence::ExplicitProp => Self::ExplicitProp,
+            query::ImpactEvidence::PossibleSpread => Self::PossibleSpread,
+            query::ImpactEvidence::Downstream => Self::Downstream,
+            query::ImpactEvidence::PossibleDownstream => Self::PossibleDownstream,
+            query::ImpactEvidence::PropValueMatch => Self::PropValueMatch,
+            query::ImpactEvidence::PossiblePropValue => Self::PossiblePropValue,
+        }
+    }
+}
+
+#[napi(string_enum = "kebab-case")]
+pub enum PropTraceKind {
+    Literal,
+    Forward,
+    Spread,
+    Omitted,
+    Unknown,
+    Render,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PropTraceStep {
+    pub path: String,
+    pub binding: String,
+    pub span: Span,
+    pub prop: Option<String>,
+    pub kind: PropTraceKind,
+    pub input_prop: Option<String>,
+}
+
+impl From<query::PropTraceStep> for PropTraceStep {
+    fn from(step: query::PropTraceStep) -> Self {
+        Self {
+            path: step.path,
+            binding: step.binding,
+            span: step.span.into(),
+            prop: step.prop,
+            kind: match step.kind {
+                query::PropTraceKind::Literal => PropTraceKind::Literal,
+                query::PropTraceKind::Forward => PropTraceKind::Forward,
+                query::PropTraceKind::Spread => PropTraceKind::Spread,
+                query::PropTraceKind::Omitted => PropTraceKind::Omitted,
+                query::PropTraceKind::Unknown => PropTraceKind::Unknown,
+                query::PropTraceKind::Render => PropTraceKind::Render,
+            },
+            input_prop: step.input_prop,
+        }
+    }
 }
 
 #[napi(object, object_from_js = false)]
@@ -499,6 +557,8 @@ pub struct ComponentImpact {
     pub span: Span,
     /// Project-relative path of the file that contains `span`.
     pub span_path: String,
+    /// The JSX sites from this component toward the target, when tracing a value.
+    pub prop_trace: Option<Vec<PropTraceStep>>,
 }
 
 #[napi(object, object_from_js = false)]
@@ -533,14 +593,11 @@ impl From<query::ComponentImpact> for ComponentImpact {
             path: impact.path,
             binding: impact.binding,
             degree: int(impact.degree),
-            evidence: match impact.evidence {
-                query::ImpactEvidence::DirectRender => ImpactEvidence::DirectRender,
-                query::ImpactEvidence::ExplicitProp => ImpactEvidence::ExplicitProp,
-                query::ImpactEvidence::PossibleSpread => ImpactEvidence::PossibleSpread,
-                query::ImpactEvidence::Downstream => ImpactEvidence::Downstream,
-                query::ImpactEvidence::PossibleDownstream => ImpactEvidence::PossibleDownstream,
-            },
+            evidence: impact.evidence.into(),
             span: impact.span.into(),
+            prop_trace: impact
+                .prop_trace
+                .map(|trace| trace.into_iter().map(PropTraceStep::from).collect()),
         }
     }
 }
@@ -716,13 +773,7 @@ impl From<query::ComponentImpactSite> for ComponentImpactSite {
             binding: site.binding,
             local_name: site.local_name,
             degree: int(site.degree),
-            evidence: match site.evidence {
-                query::ImpactEvidence::DirectRender => ImpactEvidence::DirectRender,
-                query::ImpactEvidence::ExplicitProp => ImpactEvidence::ExplicitProp,
-                query::ImpactEvidence::PossibleSpread => ImpactEvidence::PossibleSpread,
-                query::ImpactEvidence::Downstream => ImpactEvidence::Downstream,
-                query::ImpactEvidence::PossibleDownstream => ImpactEvidence::PossibleDownstream,
-            },
+            evidence: site.evidence.into(),
             span: site.span.into(),
             trace: site.trace.into_iter().map(ImpactTraceStep::from).collect(),
         }

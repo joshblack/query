@@ -364,6 +364,9 @@ enum ComponentImpactCommand {
         /// Limit the first hop to callers passing this prop or spreading props
         #[arg(long)]
         prop: Option<String>,
+        /// Trace this string value through wrappers (requires --prop)
+        #[arg(long, requires = "prop")]
+        value: Option<String>,
         #[command(flatten)]
         page: Page,
     },
@@ -378,6 +381,9 @@ enum ComponentImpactCommand {
         /// Limit the first hop to callers passing this prop or spreading props
         #[arg(long)]
         prop: Option<String>,
+        /// Trace this string value through wrappers (requires --prop)
+        #[arg(long, requires = "prop")]
+        value: Option<String>,
         #[command(flatten)]
         page: Page,
     },
@@ -389,6 +395,9 @@ enum ComponentImpactCommand {
         /// Limit the first hop to callers passing this prop or spreading props
         #[arg(long)]
         prop: Option<String>,
+        /// Trace this string value through wrappers (requires --prop)
+        #[arg(long, requires = "prop")]
+        value: Option<String>,
         #[command(flatten)]
         page: Page,
     },
@@ -738,12 +747,15 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             component,
             package,
             prop,
+            value,
             page,
         })) => {
-            let result = project.list_component_impact(
+            let filter =
+                query::ComponentPropFilter::from_options(prop.as_deref(), value.as_deref())?;
+            let result = project.list_component_impact_with_filter(
                 &component,
                 package.as_deref(),
-                prop.as_deref(),
+                filter,
                 page.pagination(),
             )?;
             for diagnostic in result.diagnostics {
@@ -772,12 +784,15 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             components,
             package,
             prop,
+            value,
             page,
         })) => {
-            let result = project.list_component_impacts(
+            let filter =
+                query::ComponentPropFilter::from_options(prop.as_deref(), value.as_deref())?;
+            let result = project.list_component_impacts_with_filter(
                 &components,
                 package.as_deref(),
-                prop.as_deref(),
+                filter,
                 page.pagination(),
             )?;
             for diagnostic in result.diagnostics {
@@ -793,10 +808,13 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
         Command::Component(ComponentCommand::Impact(ComponentImpactCommand::Session {
             package,
             prop,
+            value,
             page,
         })) => {
             use std::io::{BufRead, Write};
 
+            let filter =
+                query::ComponentPropFilter::from_options(prop.as_deref(), value.as_deref())?;
             let session = project.component_impact_session()?;
             for diagnostic in session.diagnostics() {
                 eprintln!("warning: {diagnostic}");
@@ -806,12 +824,7 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                 let context = || format!("impact selector on stdin line {}", index + 1);
                 let line = line.with_context(context)?;
                 let result = session
-                    .list(
-                        &line,
-                        package.as_deref(),
-                        prop.as_deref(),
-                        page.pagination(),
-                    )
+                    .list_with_filter(&line, package.as_deref(), filter, page.pagination())
                     .with_context(context)?;
                 serde_json::to_writer(&mut out, &page.response(result))?;
                 writeln!(out)?;

@@ -172,7 +172,7 @@ const workspaces = JSON.parse(
 | [`query component dependents`](#query-component-dependents)                         | List the JSX components that render a target                                             |
 | [`query component path`](#query-component-path)                                     | Find a shortest path between two components                                             |
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
-| [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
+| [`query component impact list`](#query-component-impact-list)                       | List JSX consumers or trace a prop value through wrappers                               |
 | [`query component lookup list`](#query-component-lookup-list)                       | Find public component exports across package versions or a workspace                    |
 | [`query component impact list-many`](#query-component-impact-list-many)             | List JSX consumers for several components in one analysis                               |
 | [`query component impact session`](#query-component-impact-session)                 | Answer JSX impact queries as they arrive, without rescanning                            |
@@ -1242,7 +1242,8 @@ Rows sort by the number of consuming components. Package components have a `pack
 
 #### `query component impact list`
 
-List direct and downstream JSX consumers of a component or prop.
+List direct and downstream JSX consumers of a component or prop, or trace a
+specific string prop value through wrappers.
 
 ```text
 query component impact list [OPTIONS] <COMPONENT>
@@ -1252,9 +1253,16 @@ query component impact list [OPTIONS] <COMPONENT>
 | :---------------------- | :-------------------------------------------------------------------------------- |
 | `<COMPONENT>`           | Component name, ID, or project-relative module#binding                            |
 | `--package <PACKAGE>`   | Limit matching to this package or public import specifier                         |
-| `--prop <PROP>`         | Limit the first hop to callers passing this prop or spreading props               |
+| `--prop <PROP>`         | Select a prop. Without `--value`, filter only the first render hop.               |
+| `--value <VALUE>`       | Trace this exact string value through wrappers (requires `--prop`).               |
 | `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
 | `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+Use `--prop variant --value danger` to follow `variant="danger"` through
+explicitly forwarded props and spreads. Each result includes `propTrace`,
+the JSX sites from the caller to the target, and evidence of either
+`prop-value-match` or `possible-prop-value` for unresolved expressions or
+spreads. A static match does not mean the branch runs at runtime.
 
 <!-- fixture: component-splash-zone -->
 
@@ -1369,7 +1377,8 @@ query component impact list-many [OPTIONS] <COMPONENTS>...
 | :---------------------- | :-------------------------------------------------------------------------------- |
 | `<COMPONENTS>...`       | One or more names, IDs, or project-relative `module#binding` selectors             |
 | `--package <PACKAGE>`   | Limit matching to this package or public import specifier                         |
-| `--prop <PROP>`         | Limit the first hop to callers passing this prop or spreading props               |
+| `--prop <PROP>`         | Select a prop. Without `--value`, filter only the first render hop.               |
+| `--value <VALUE>`       | Trace this exact string value through wrappers (requires `--prop`).               |
 | `--page <PAGE>`         | One-based page number for each selector. See [Pagination](#pagination).           |
 | `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
 
@@ -1427,7 +1436,8 @@ query component impact session [OPTIONS]
 | Option                  | Description                                                                       |
 | :---------------------- | :-------------------------------------------------------------------------------- |
 | `--package <PACKAGE>`   | Limit matching to this package or public import specifier                         |
-| `--prop <PROP>`         | Limit the first hop to callers passing this prop or spreading props               |
+| `--prop <PROP>`         | Select a prop. Without `--value`, filter only the first render hop.               |
+| `--value <VALUE>`       | Trace this exact string value through wrappers (requires `--prop`).               |
 | `--page <PAGE>`         | One-based page number for each selector. See [Pagination](#pagination).           |
 | `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
 
