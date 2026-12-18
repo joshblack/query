@@ -1,6 +1,7 @@
 use std::{
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -59,6 +60,38 @@ fn list(root: &Path, args: &[&str]) -> Result<Value> {
         .get_mut("rows")
         .context("missing list rows")?
         .take())
+}
+
+#[test]
+fn component_impact_session_replies_while_input_is_still_open() -> Result<()> {
+    let root = fixture("component-splash-zone");
+    let page = ["--page", "2", "--per-page", "1"];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_query"))
+        .arg("--root")
+        .arg(&root)
+        .args(["component", "impact", "session"])
+        .args(page)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().context("missing stdin")?;
+    let mut output = BufReader::new(child.stdout.take().context("missing stdout")?);
+    for selector in ["Button", "Missing", "Button"] {
+        writeln!(input, "{selector}")?;
+        input.flush()?;
+        let mut line = String::new();
+        ensure!(
+            output.read_line(&mut line)? > 0,
+            "missing response for {selector}"
+        );
+        let actual: Value = serde_json::from_str(&line)?;
+        let mut args = vec!["component", "impact", "list", selector];
+        args.extend(page);
+        assert_eq!(actual, query(&root, &args)?);
+    }
+    drop(input);
+    assert!(child.wait()?.success());
+    Ok(())
 }
 
 fn json_page<T: Serialize>(page: ListPage<T>) -> Result<(Value, usize)> {

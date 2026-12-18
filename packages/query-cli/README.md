@@ -171,6 +171,7 @@ const workspaces = JSON.parse(
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
 | [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
 | [`query component impact list-many`](#query-component-impact-list-many)             | List JSX consumers for several components in one analysis                               |
+| [`query component impact session`](#query-component-impact-session)                 | Answer JSX impact queries as they arrive, without rescanning                            |
 | [`query style impact`](#query-style-impact)                                         | Trace a CSS Modules selector to JSX uses and find possible overrides                    |
 | [`query package list`](#query-package-list)                                         | List direct external packages across the project                                        |
 | [`query package entrypoint list`](#query-package-entrypoint-list)                   | List public entrypoints of an installed package                                         |
@@ -1188,6 +1189,39 @@ query component impact list-many Button Missing --package @fixture/ui --prop siz
     "pageSize": 1
   }
 ]
+```
+
+#### `query component impact session`
+
+Keep a process open when an agent needs to choose the next selector after
+reading an impact result. The command scans once, then accepts one component
+name, ID, or project-relative `module#binding` per line on stdin. Each selector
+produces one compact JSON page on stdout before the next request is needed.
+Warnings are printed once on stderr. Close stdin to exit.
+
+The session is an in-memory view of the initial scan. It does not reflect
+later edits; start a new process after changing files.
+
+```text
+query component impact session [OPTIONS]
+```
+
+| Option                  | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `--package <PACKAGE>`   | Limit matching to this package or public import specifier                         |
+| `--prop <PROP>`         | Limit the first hop to callers passing this prop or spreading props               |
+| `--page <PAGE>`         | One-based page number for each selector. See [Pagination](#pagination).           |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: component-splash-zone -->
+
+```bash
+query component impact session --package @fixture/ui --prop size --page 1 --per-page 1 < impact-session.txt
+```
+
+```text
+{"rows":[{"id":"c_q4qBWj1zWtMoITnhgA9V8E0NSW4FxVNIU","moduleId":"m_q4qBWj1zWtMoITnhgA9V8E","path":"direct.tsx","binding":"A","degree":1,"evidence":"explicit-prop","span":{"start":{"line":7,"column":7},"end":{"line":7,"column":31}}}],"totalRows":5,"page":1,"pageSize":1}
+{"rows":[],"totalRows":0,"page":1,"pageSize":1}
 ```
 
 ### Style commands

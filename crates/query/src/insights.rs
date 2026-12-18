@@ -109,7 +109,48 @@ pub(crate) struct ComponentIndex {
     pub diagnostics: Vec<String>,
 }
 
+/// An in-memory view of component impact that does not read later project edits.
+pub struct ComponentImpactSession<'a> {
+    project: &'a Project,
+    graph: UsageGraph,
+    diagnostics: Vec<String>,
+}
+
+impl ComponentImpactSession<'_> {
+    /// Problems detected while building this session, such as invalid modules.
+    pub fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
+    }
+
+    /// Lists current session results for a component without scanning again.
+    pub fn list(
+        &self,
+        component: &str,
+        package: Option<&str>,
+        prop: Option<&str>,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentImpact>> {
+        ensure!(!component.is_empty(), "expected a component name or ID");
+        Ok(self
+            .project
+            .component_impact_page(&self.graph, component, package, prop, pagination))
+    }
+}
+
 impl Project {
+    /// Scans the project once for repeated impact queries. Open a new project
+    /// and session to include later filesystem changes.
+    pub fn component_impact_session(&self) -> Result<ComponentImpactSession<'_>> {
+        let ComponentIndex {
+            graph, diagnostics, ..
+        } = self.component_index(false)?;
+        Ok(ComponentImpactSession {
+            project: self,
+            graph,
+            diagnostics,
+        })
+    }
+
     /// Ranks components by the number of distinct project components that
     /// render them, then by the number of static JSX sites.
     pub fn list_component_reuse(

@@ -1,14 +1,17 @@
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{collections::BTreeSet, fs::File, path::Path, process::Command};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
 const README: &str = include_str!("../../../packages/query-cli/README.md");
 
-fn query(root: Option<&Path>, args: &[&str]) -> Result<String> {
+fn query(root: Option<&Path>, args: &[&str], stdin: Option<File>) -> Result<String> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_query"));
     if let Some(root) = root {
         command.arg("--root").arg(root);
+    }
+    if let Some(stdin) = stdin {
+        command.stdin(stdin);
     }
     let output = command.args(args).output()?;
     ensure!(
@@ -23,7 +26,7 @@ fn query(root: Option<&Path>, args: &[&str]) -> Result<String> {
 fn help(path: &[String]) -> Result<String> {
     let mut args: Vec<&str> = path.iter().map(String::as_str).collect();
     args.push("--help");
-    query(None, &args)
+    query(None, &args, None)
 }
 
 fn help_section<'a>(help: &'a str, title: &str) -> impl Iterator<Item = &'a str> {
@@ -190,12 +193,20 @@ fn readme_examples_match_fixture_output() -> Result<()> {
             *command_language == "bash",
             "{fixture}: expected a bash block"
         );
-        let args: Vec<&str> = command
+        let root = fixtures.join(fixture);
+        let (invocation, stdin) = if let Some((invocation, input)) = command.split_once(" < ") {
+            let path = root.join(input);
+            let file = File::open(&path).with_context(|| format!("open {}", path.display()))?;
+            (invocation, Some(file))
+        } else {
+            (command.as_str(), None)
+        };
+        let args: Vec<&str> = invocation
             .strip_prefix("query ")
             .with_context(|| format!("{fixture}: expected a query command, got {command:?}"))?
             .split_whitespace()
             .collect();
-        let actual = query(Some(&fixtures.join(fixture)), &args)?;
+        let actual = query(Some(&root), &args, stdin)?;
         match *output_language {
             "json" => {
                 let expected: Value = serde_json::from_str(expected)?;

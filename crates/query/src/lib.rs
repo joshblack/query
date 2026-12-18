@@ -23,7 +23,8 @@ pub use exports::{Export, ExportKind};
 pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
 pub use insights::{
-    ComponentAnalysis, ComponentImpact, ComponentImpactBatch, ComponentReuse, ImpactEvidence,
+    ComponentAnalysis, ComponentImpact, ComponentImpactBatch, ComponentImpactSession,
+    ComponentReuse, ImpactEvidence,
 };
 pub use package_usage::{UsedPackageEntrypoint, UsedPackageExport};
 pub use packages::{PackageDependent, PackageEntrypoint};

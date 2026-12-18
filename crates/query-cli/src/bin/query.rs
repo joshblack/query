@@ -244,6 +244,17 @@ enum ComponentImpactCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Answer successive component selectors from stdin using one project scan
+    Session {
+        /// Limit matching to this package or public import specifier
+        #[arg(long)]
+        package: Option<String>,
+        /// Limit the first hop to callers passing this prop or spreading props
+        #[arg(long)]
+        prop: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
 }
 
 #[derive(Subcommand)]
@@ -544,6 +555,35 @@ fn run(cli: Cli) -> Result<()> {
                 .map(|result| page.response(result))
                 .collect();
             write_json(&responses)
+        }
+        Command::Component(ComponentCommand::Impact(ComponentImpactCommand::Session {
+            package,
+            prop,
+            page,
+        })) => {
+            use std::io::{BufRead, Write};
+
+            let session = project.component_impact_session()?;
+            for diagnostic in session.diagnostics() {
+                eprintln!("warning: {diagnostic}");
+            }
+            let mut out = io::stdout().lock();
+            for (index, line) in io::stdin().lock().lines().enumerate() {
+                let context = || format!("impact selector on stdin line {}", index + 1);
+                let line = line.with_context(context)?;
+                let result = session
+                    .list(
+                        &line,
+                        package.as_deref(),
+                        prop.as_deref(),
+                        page.pagination(),
+                    )
+                    .with_context(context)?;
+                serde_json::to_writer(&mut out, &page.response(result))?;
+                writeln!(out)?;
+                out.flush()?;
+            }
+            Ok(())
         }
         Command::Component(ComponentCommand::Render { component, output }) => {
             let nodes = if let Ok(id) = component.parse::<ComponentId>() {
