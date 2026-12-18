@@ -1,6 +1,10 @@
 import { IssuesMenu as Menu } from './menu'
+import Header from './header'
 import { ActionMenu as OtherMenu } from '@fixture/other'
 import * as Primer from '@primer/react'
+import { SelectPanel } from '@primer/react/experimental'
+
+export const routeName = 'issues'
 
 function Toolbar() {
   return <Menu />
@@ -42,4 +46,12 @@ export function Tied() {
 
 function AnotherToolbar() {
   return <Menu />
+}
+
+export function WithHeader() {
+  return <Header />
+}
+
+export function Experimental() {
+  return <SelectPanel />
 }
