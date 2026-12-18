@@ -3,4 +3,4 @@
 "@joshblack/query-cli": minor
 ---
 
-Add exact package-export impact reports, public component export lookup, and per-repository batch analysis.
+Add exact package-export impact reports with source sites and scan coverage.
