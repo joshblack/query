@@ -12,6 +12,10 @@ Use the repository pull request template when creating a pull request. Keep any 
 
 Add a changeset when a change affects consumers of the published `@joshblack/query` package. See the [changesets skill](.agents/skills/changesets/SKILL.md).
 
+## Crate boundaries
+
+Implement query functionality in `crates/query`. Keep `crates/query-cli` as a thin wrapper for argument parsing and output; do not put query logic in the CLI.
+
 ## Docs
 
 Keep the docs in sync with the code in the same change. When a change affects the public API or behavior of a published package, update the docs that describe it:

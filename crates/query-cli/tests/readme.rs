@@ -3,6 +3,8 @@ use std::{collections::BTreeSet, path::Path, process::Command};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
+mod support;
+
 const README: &str = include_str!("../../../packages/query-cli/README.md");
 
 fn query(root: Option<&Path>, args: &[&str]) -> Result<String> {
@@ -156,6 +158,9 @@ fn readme_documents_every_command() -> Result<()> {
 /// after it when run against that fixture.
 #[test]
 fn readme_examples_match_fixture_output() -> Result<()> {
+    if support::isolated_test("readme_examples_match_fixture_output")? {
+        return Ok(());
+    }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../query/tests/fixtures");
     let lines: Vec<&str> = README.lines().collect();
     let mut examples = 0;
@@ -195,7 +200,14 @@ fn readme_examples_match_fixture_output() -> Result<()> {
             .with_context(|| format!("{fixture}: expected a query command, got {command:?}"))?
             .split_whitespace()
             .collect();
-        let actual = query(Some(&fixtures.join(fixture)), &args)?;
+        let fixture_path = fixtures.join(fixture);
+        let repo = (fixture == "component-diff-example")
+            .then(|| support::git_fixture(&fixture_path))
+            .transpose()?;
+        let root = repo
+            .as_ref()
+            .map_or(fixture_path.as_path(), |repo| repo.path());
+        let actual = query(Some(root), &args)?;
         match *output_language {
             "json" => {
                 let expected: Value = serde_json::from_str(expected)?;
