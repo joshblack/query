@@ -1183,6 +1183,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             serde_json::to_value(
                 project
                     .list_package_entrypoints(&args.package, &args.version, Pagination::default())?
+                    .page
                     .rows,
             )?,
             expected("package")?,
@@ -1196,6 +1197,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
                         &args.subpath,
                         Pagination::default(),
                     )?
+                    .page
                     .rows,
             )?,
             expected("export")?,
@@ -1560,5 +1562,27 @@ fn ensure_fragments(fragments: &Value, message: &str) -> Result<()> {
             "expected {fragment:?} in {message:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let project = query::Project::open(fixtures.join("package-entrypoints-non-module"))?;
+    let result = project.list_package_entrypoints("@fixture/ui", "1.2.0", Pagination::default())?;
+    assert_eq!(result.page.total_rows, 1);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert!(result.diagnostics[0].contains("./missing"));
+
+    let project = query::Project::open(fixtures.join("package-entrypoint-exports-pnpm"))?;
+    let result = project.list_package_entrypoint_exports(
+        "@fixture/ui",
+        "1.2.0",
+        ".",
+        Pagination::default(),
+    )?;
+    assert_eq!(result.page.total_rows, 2);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert!(result.diagnostics[0].contains("\"missing\""));
     Ok(())
 }

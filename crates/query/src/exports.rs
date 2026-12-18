@@ -1182,6 +1182,34 @@ pub(crate) fn list(
     }))
 }
 
+/// Lists the module's exports like [`list`], but omits exports whose kind
+/// can't be resolved and describes each one in the returned diagnostics.
+pub(crate) fn list_resolvable(
+    project: &Project,
+    path: &str,
+    pagination: Pagination,
+) -> Result<(ListPage<Export>, Vec<String>)> {
+    let mut reader = ExportReader::new(project);
+    let source = project.read_module(path)?;
+    let module = reader.parse_module(path, &source)?;
+    let positions = SourceIndex::new(&source);
+    let mut active = HashSet::new();
+    let mut rows = Vec::new();
+    let mut diagnostics = Vec::new();
+    for (binding, (_, span)) in &module.named {
+        match reader.export_kind(path, binding, &mut active) {
+            Ok(export_kind) => rows.push(Export {
+                binding: binding.clone(),
+                export_kind,
+                span: positions.span(span.start as usize, span.end as usize),
+                path: path.to_owned(),
+            }),
+            Err(error) => diagnostics.push(format!("Export {binding:?}: {error:#}")),
+        }
+    }
+    Ok((pagination.collect(rows.into_iter()), diagnostics))
+}
+
 fn is_relative(specifier: &str) -> bool {
     specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/')
 }

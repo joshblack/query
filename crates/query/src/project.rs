@@ -1005,7 +1005,7 @@ pub(crate) fn is_module(path: &Path) -> bool {
     )
 }
 
-fn relative_id_path(path: &Path) -> Result<String> {
+pub(crate) fn relative_id_path(path: &Path) -> Result<String> {
     Ok(path
         .iter()
         .map(|part| part.to_str().context("project path is not UTF-8"))

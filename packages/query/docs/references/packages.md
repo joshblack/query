@@ -122,6 +122,9 @@ const data = await listPackageEntrypoints({
 
 Subpaths follow the same `exports`, `module`, and `main` rules as
 [`listWorkspaceEntrypoints`](workspaces.md#listworkspaceentrypoints).
+Subpaths whose target is not a JavaScript or TypeScript module (for example,
+`./data.json`) are skipped. Subpaths whose target can't be resolved are left
+out and reported in `diagnostics`.
 
 ## `listPackageEntrypointExports`
 
@@ -138,6 +141,17 @@ const data = await listPackageEntrypointExports({
   subpath: ".",
 });
 ```
+
+Exports that can't be resolved (for example, a re-export of a name the target
+module does not declare) are left out of `rows` and reported in
+`diagnostics`. `totalRows` counts only resolved exports.
+
+Imports inside the package follow Node.js and TypeScript rules:
+
+- Bare imports resolve from the package's real path, so dependencies installed
+  in an isolated layout (such as pnpm's `node_modules/.pnpm`) are found.
+- In declaration files, a `./file.js` import resolves to `./file.d.ts` when it
+  exists.
 
 ## `listPackageDependents`
 

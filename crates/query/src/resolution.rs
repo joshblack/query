@@ -11,13 +11,14 @@ use serde::Deserialize;
 use crate::{
     Project,
     entrypoints::Targets,
-    project::{Manifest, is_module, normalize},
+    project::{Manifest, is_module, normalize, relative_id_path},
 };
 
 pub(crate) struct Resolver<'a> {
     project: &'a Project,
     configs: HashMap<String, Option<Rc<TsPaths>>>,
     node_modules: HashMap<String, bool>,
+    real_directories: HashMap<String, String>,
     workspaces: HashMap<String, Option<(&'a str, &'a Manifest)>>,
 }
 
@@ -27,6 +28,7 @@ impl<'a> Resolver<'a> {
             project,
             configs: HashMap::new(),
             node_modules: HashMap::new(),
+            real_directories: HashMap::new(),
             workspaces: HashMap::new(),
         }
     }
@@ -34,8 +36,13 @@ impl<'a> Resolver<'a> {
     pub(crate) fn resolve(&mut self, from: &str, specifier: &str) -> Result<Option<String>> {
         let project = self.project;
         if specifier.starts_with("./") || specifier.starts_with("../") {
-            return Ok(normalize(parent(from), specifier)
-                .and_then(|candidate| resolve_file(project, &candidate)));
+            return Ok(normalize(parent(from), specifier).and_then(|candidate| {
+                if is_declaration(from) {
+                    resolve_declaration_file(project, &candidate)
+                } else {
+                    resolve_file(project, &candidate)
+                }
+            }));
         }
         if specifier.starts_with('/') || specifier.contains(['\\', ':', '#']) {
             return Ok(None);
@@ -76,6 +83,30 @@ impl<'a> Resolver<'a> {
         Ok(self.configs[requested].as_deref())
     }
 
+    /// The project-relative real path of a directory inside an installed
+    /// package. Like Node.js, dependencies of an installed package resolve
+    /// from its real path, so a package linked into an isolated layout (such
+    /// as pnpm's `node_modules/.pnpm`) finds its own dependencies.
+    fn real_directory(&mut self, directory: &str) -> Result<String> {
+        if !directory.split('/').any(|part| part == "node_modules") {
+            return Ok(directory.to_owned());
+        }
+        if let Some(real) = self.real_directories.get(directory) {
+            return Ok(real.clone());
+        }
+        let real = match self.project.root.join(directory).canonicalize() {
+            Ok(path) => match path.strip_prefix(&self.project.root) {
+                Ok(relative) if relative.as_os_str().is_empty() => ".".to_owned(),
+                Ok(relative) => relative_id_path(relative)?,
+                // A package outside the project keeps its linked path.
+                Err(_) => directory.to_owned(),
+            },
+            Err(_) => directory.to_owned(),
+        };
+        self.real_directories.insert(directory.into(), real.clone());
+        Ok(real)
+    }
+
     fn resolve_package(&mut self, from: &str, specifier: &str) -> Result<Option<String>> {
         let split = if specifier.starts_with('@') {
             specifier.match_indices('/').nth(1).map(|(index, _)| index)
@@ -89,7 +120,8 @@ impl<'a> Resolver<'a> {
         if name.split('/').any(|part| matches!(part, "" | "." | "..")) {
             return Ok(None);
         }
-        let mut directory = parent(from);
+        let start = self.real_directory(parent(from))?;
+        let mut directory = start.as_str();
         loop {
             let has_node_modules = if let Some(&exists) = self.node_modules.get(directory) {
                 exists
@@ -237,6 +269,31 @@ fn resolve_file(project: &Project, candidate: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn is_declaration(path: &str) -> bool {
+    [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+/// Resolves a relative import in a declaration file. Like TypeScript, a
+/// `.js` specifier there names the `.d.ts` file next to it before the
+/// JavaScript file, which doesn't carry the declared types.
+fn resolve_declaration_file(project: &Project, candidate: &str) -> Option<String> {
+    let declaration = [(".js", ".d.ts"), (".mjs", ".d.mts"), (".cjs", ".d.cts")]
+        .iter()
+        .find_map(|(extension, declaration)| {
+            candidate
+                .strip_suffix(extension)
+                .map(|base| format!("{base}{declaration}"))
+        });
+    if let Some(declaration) = declaration
+        && project.root.join(&declaration).is_file()
+    {
+        return Some(declaration);
+    }
+    resolve_file(project, candidate)
 }
 
 fn package_target(manifest: &Manifest, subpath: &str) -> Option<String> {

@@ -36,7 +36,10 @@ pub use package_usage::{
     ExportDependents, PackageExportTraceEvidence, PackageExportTraceSite, SkippedModule,
     UsedPackageEntrypoint, UsedPackageExport,
 };
-pub use packages::{ComponentExportCandidate, PackageDependent, PackageEntrypoint};
+pub use packages::{
+    ComponentExportCandidate, PackageDependent, PackageEntrypoint, PackageEntrypointExports,
+    PackageEntrypoints,
+};
 pub use pagination::{ListPage, Pagination};
 pub use project::{
     ModuleSource, Package, Project, Workspace, WorkspaceDependency, WorkspaceModule,

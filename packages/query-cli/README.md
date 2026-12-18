@@ -1757,7 +1757,9 @@ Rows sort by name, then version. `version` is the resolved version from the lock
 
 #### `query package entrypoint list`
 
-List public entrypoints of an installed package.
+List public entrypoints of an installed package. Subpaths that point to
+non-module files (such as JSON) are skipped. Subpaths that can't be resolved are
+left out and reported as warnings on stderr.
 
 ```text
 query package entrypoint list [OPTIONS] <PACKAGE> <VERSION>
@@ -1830,7 +1832,8 @@ query package entrypoint list-used @fixture/ui 1.2.0
 
 #### `query package entrypoint export list`
 
-List the exports of a public package entrypoint.
+List the exports of a public package entrypoint. Exports that can't be
+resolved are left out and reported as warnings on stderr.
 
 ```text
 query package entrypoint export list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH>

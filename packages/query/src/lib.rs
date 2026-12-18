@@ -780,15 +780,15 @@ pub fn list_package_entrypoints(
 ) -> AsyncTask<PackageEntrypointPageTask> {
     PackageEntrypointPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_package_entrypoints(
+        let result = project.list_package_entrypoints(
             &options.name,
             &options.version,
             paging.pagination(),
         )?;
         Ok(PackageEntrypointPage::new(
             &paging,
-            list,
-            Vec::new(),
+            result.page,
+            result.diagnostics,
             PackageEntrypoint::from,
         ))
     })
@@ -801,13 +801,18 @@ pub fn list_package_entrypoint_exports(
 ) -> AsyncTask<ExportPageTask> {
     ExportPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_package_entrypoint_exports(
+        let result = project.list_package_entrypoint_exports(
             &options.name,
             &options.version,
             &options.subpath,
             paging.pagination(),
         )?;
-        Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
+        Ok(ExportPage::new(
+            &paging,
+            result.page,
+            result.diagnostics,
+            Export::from,
+        ))
     })
 }
 
