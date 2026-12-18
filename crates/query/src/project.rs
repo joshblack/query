@@ -68,6 +68,111 @@ pub struct Project {
     module_paths: Mutex<HashMap<ModuleId, String>>,
 }
 
+pub(crate) struct ModuleReader<'a> {
+    project: &'a Project,
+    #[cfg(target_os = "linux")]
+    can_open: bool,
+}
+
+impl<'a> ModuleReader<'a> {
+    pub(crate) fn new(project: &'a Project) -> Self {
+        #[cfg(target_os = "linux")]
+        let can_open = {
+            use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+            openat2(
+                CWD,
+                &project.root,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::NO_SYMLINKS,
+            )
+            .is_ok()
+                && Path::new("/proc/self/fd").is_dir()
+        };
+        Self {
+            project,
+            #[cfg(target_os = "linux")]
+            can_open,
+        }
+    }
+
+    pub(crate) fn read(&self, path: &str) -> Result<String> {
+        #[cfg(target_os = "linux")]
+        if let Some(file) = self.read_beneath_root(path) {
+            return file;
+        }
+        self.project.read_module(path)
+    }
+
+    /// Reads a resolver candidate, skipping paths that are not confined modules.
+    pub(crate) fn read_resolved(&self, path: &str) -> Result<Option<String>> {
+        #[cfg(target_os = "linux")]
+        if let Some(file) = self.read_beneath_root(path) {
+            return file.map(Some);
+        }
+        let Ok(file) = self.project.module_file(path) else {
+            return Ok(None);
+        };
+        fs::read_to_string(file)
+            .map(Some)
+            .with_context(|| format!("read {path}"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read_beneath_root(&self, path: &str) -> Option<Result<String>> {
+        use std::io::Read;
+
+        let (mut file, capacity) = self.open_beneath_root(path)?;
+        Some(
+            (|| -> Result<String> {
+                let mut source = String::new();
+                source.try_reserve(capacity)?;
+                file.read_to_string(&mut source)?;
+                Ok(source)
+            })()
+            .with_context(|| format!("read {path}")),
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_beneath_root(&self, path: &str) -> Option<(fs::File, usize)> {
+        use rustix::{
+            fd::AsRawFd,
+            fs::{CWD, Mode, OFlags, ResolveFlags, openat2},
+        };
+
+        let path = Path::new(path);
+        if !self.can_open
+            || !is_module(path)
+            || !path
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return None;
+        }
+        // Keep canonicalization for symlinks, unsupported kernels, and errors
+        // so those continue to use the normal resolution and diagnostics.
+        let fd = openat2(
+            CWD,
+            self.project.root.join(path),
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS,
+        )
+        .ok()?;
+        let file = fs::File::from(fd);
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        let capacity = usize::try_from(metadata.len()).ok()?;
+        // Reopen the verified inode, not the original path, so a replacement
+        // cannot redirect the read or cause us to open a special file.
+        let readable = fs::File::open(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+        Some((readable, capacity))
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Manifest {
@@ -678,7 +783,7 @@ impl Project {
     }
 
     fn lockfile(&self) -> Result<Lockfile> {
-        let pnpm = read_optional(&self.root.join("pnpm-lock.yaml"), yaml)?;
+        let pnpm = read_optional(&self.root.join("pnpm-lock.yaml"), PnpmLockfile::parse)?;
         if let Some(pnpm) = pnpm {
             return Ok(Lockfile::Pnpm(pnpm));
         }
@@ -920,6 +1025,26 @@ struct PnpmLockfile {
     importers: BTreeMap<String, PnpmImporter>,
 }
 
+impl PnpmLockfile {
+    fn parse(source: &str) -> Result<Self> {
+        let mut documents = serde_yaml_ng::Deserializer::from_str(source);
+        let first = documents.next().context("missing pnpm lockfile document")?;
+        // The optional first document records config dependencies and pnpm
+        // itself. Only the last document describes the project's dependencies.
+        if let Some(project) = documents.next() {
+            serde::de::IgnoredAny::deserialize(first)?;
+            let lockfile = Self::deserialize(project)?;
+            ensure!(
+                documents.next().is_none(),
+                "expected at most two pnpm lockfile documents"
+            );
+            Ok(lockfile)
+        } else {
+            Ok(Self::deserialize(first)?)
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct PnpmImporter {
@@ -986,6 +1111,7 @@ impl Lockfile {
                                 .map_or(Resolution::Missing, Resolution::Version)
                         };
                     }
+
                     if directory.is_empty() {
                         return Resolution::Missing;
                     }
@@ -1012,9 +1138,50 @@ impl Lockfile {
 
 #[cfg(test)]
 mod tests {
-    use super::Project;
-    use anyhow::Result;
-    use std::fs;
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn module_reader_preserves_symlink_boundaries() -> Result<()> {
+        use std::{os::unix::fs::symlink, time::SystemTime};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let fixture = std::env::temp_dir().join(format!(
+            "query-module-reader-{}-{}",
+            std::process::id(),
+            SystemTime::UNIX_EPOCH.elapsed()?.as_nanos()
+        ));
+        fs::create_dir(&fixture)?;
+        let fixture = Fixture(fixture);
+        let root = fixture.0.join("project");
+        fs::create_dir(&root)?;
+        fs::write(root.join("module.ts"), "export const value = 1;")?;
+        fs::write(fixture.0.join("outside.ts"), "export const value = 2;")?;
+        symlink("module.ts", root.join("alias.ts"))?;
+        symlink("../outside.ts", root.join("outside.ts"))?;
+        let project = Project::open(root)?;
+        let reader = ModuleReader::new(&project);
+
+        assert_eq!(reader.read("module.ts")?, "export const value = 1;");
+        assert_eq!(reader.read("alias.ts")?, "export const value = 1;");
+        assert_eq!(
+            reader.read("outside.ts").unwrap_err().to_string(),
+            "outside.ts is outside the project"
+        );
+        fs::rename(&project.root, fixture.0.join("old-project"))?;
+        symlink(&fixture.0, &project.root)?;
+        assert_eq!(
+            reader.read("outside.ts").unwrap_err().to_string(),
+            "outside.ts is outside the project"
+        );
+        Ok(())
+    }
 
     #[test]
     fn confined_open_rejects_escaping_workspace_patterns_without_changing_open() -> Result<()> {
@@ -1046,6 +1213,41 @@ mod tests {
                 .to_string()
                 .contains("workspace pattern \"../sibling\" escapes project root")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn multi_document_pnpm_lockfile_uses_project_dependencies() -> Result<()> {
+        let source = "\
+---
+lockfileVersion: '9.0'
+importers:
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      pnpm: {specifier: 12.26.0, version: 12.26.0}
+---
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      react: {specifier: ^19.0.0, version: 19.2.0}
+      shared: {specifier: 'workspace:*', version: 'link:packages/shared'}
+";
+        let lockfile = Lockfile::Pnpm(PnpmLockfile::parse(source)?);
+        assert!(matches!(
+            lockfile.resolve(".", "react", "dependencies"),
+            Resolution::Version("19.2.0")
+        ));
+        assert!(matches!(
+            lockfile.resolve(".", "shared", "dependencies"),
+            Resolution::Link(Link::Relative("packages/shared"))
+        ));
+        assert!(matches!(
+            lockfile.resolve(".", "pnpm", "dependencies"),
+            Resolution::Missing
+        ));
+        assert!(PnpmLockfile::parse(&format!("{source}---\n{{}}\n")).is_err());
         Ok(())
     }
 

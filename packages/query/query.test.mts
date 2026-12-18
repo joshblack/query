@@ -10,6 +10,7 @@ const {
   componentProps,
   componentRender,
   listComponentImpact,
+  listComponentImpacts,
   listComponentReuse,
   listModuleComponents,
   listModuleImports,
@@ -69,6 +70,28 @@ test("ranks JSX reuse and pages the splash zone", async () => {
   expect(impact.pageSize).toBe(1);
   expect(impact.rows).toHaveLength(1);
   expect(impact.diagnostics).toStrictEqual([]);
+});
+
+test("returns one independently paged impact result per selector", async () => {
+  const root = fixture("component-splash-zone");
+  const options = {
+    package: "@fixture/ui",
+    prop: "size",
+    page: 2,
+    pageSize: 1,
+  };
+  const button = await listComponentImpact(root, "Button", options);
+  const { pages, diagnostics } = await listComponentImpacts(
+    root,
+    ["Button", "Missing", "Button"],
+    options,
+  );
+  expect(pages).toStrictEqual([
+    button,
+    { rows: [], totalRows: 0, page: 2, pageSize: 1, diagnostics: [] },
+    button,
+  ]);
+  expect(diagnostics).toStrictEqual([]);
 });
 
 test("pages CSS selector impact without dropping the selector source", async () => {

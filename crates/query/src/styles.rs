@@ -8,11 +8,12 @@ use cssparser::{Delimiter, ParseError, Parser, ParserInput, ToCss, Token};
 use serde::Serialize;
 
 use crate::{
-    ComponentId, ListPage, ModuleId, Pagination, Position, Project, Span,
+    ComponentId, ListPage, ModuleId, Pagination, Project, Span,
     components::{CssClass, StyleUse},
     exports::ValueOrigin,
     insights::ComponentIndex,
     project::normalize,
+    syntax::SourceIndex,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -688,50 +689,6 @@ fn property_name(name: &str) -> String {
         name.into()
     } else {
         name.to_ascii_lowercase()
-    }
-}
-
-struct SourceIndex {
-    lines: Vec<(usize, usize)>,
-    utf16_adjustments: Vec<(usize, usize)>,
-}
-
-impl SourceIndex {
-    fn new(source: &str) -> Self {
-        let mut lines = vec![(0, 0)];
-        let mut utf16_adjustments = vec![(0, 0)];
-        let mut adjustment = 0;
-        for (start, character) in source.char_indices() {
-            let end = start + character.len_utf8();
-            if character == '\n' {
-                lines.push((end, end - adjustment));
-            } else if !character.is_ascii() {
-                adjustment += character.len_utf8() - character.len_utf16();
-                utf16_adjustments.push((end, adjustment));
-            }
-        }
-        Self {
-            lines,
-            utf16_adjustments,
-        }
-    }
-
-    fn span(&self, start: usize, end: usize) -> Span {
-        let position = |offset| {
-            let line = self.lines.partition_point(|&(start, _)| start <= offset);
-            let adjustment = self
-                .utf16_adjustments
-                .partition_point(|&(end, _)| end <= offset);
-            let utf16_offset = offset - self.utf16_adjustments[adjustment - 1].1;
-            Position {
-                line,
-                column: utf16_offset - self.lines[line - 1].1 + 1,
-            }
-        };
-        Span {
-            start: position(start),
-            end: position(end),
-        }
     }
 }
 

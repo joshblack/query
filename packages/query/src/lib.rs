@@ -141,6 +141,15 @@ page!(
     ComponentImpactPage,
     ComponentImpact
 );
+
+/// Impact results in the same order as the requested component selectors.
+#[napi(object, object_from_js = false)]
+pub struct ComponentImpactBatch {
+    pub pages: Vec<ComponentImpactPage>,
+    /// Problems shared across the batch, such as modules that failed to parse.
+    pub diagnostics: Vec<String>,
+}
+
 page!(
     "A page of package dependents.",
     PackageDependentPage,
@@ -214,6 +223,7 @@ task!(RenderNodesTask, Vec<RenderNode>);
 task!(ComponentDependencyPageTask, ComponentDependencyPage);
 task!(ComponentReusePageTask, ComponentReusePage);
 task!(ComponentImpactPageTask, ComponentImpactPage);
+task!(ComponentImpactBatchTask, ComponentImpactBatch);
 task!(StyleImpactPageTask, StyleImpactPage);
 task!(PackageDependentPageTask, PackageDependentPage);
 task!(UsedPackageEntrypointPageTask, UsedPackageEntrypointPage);
@@ -602,6 +612,35 @@ pub fn list_component_impact(
             result.diagnostics,
             ComponentImpact::from,
         ))
+    })
+}
+
+/// Lists impact for multiple component selectors using one project analysis.
+#[napi]
+pub fn list_component_impacts(
+    root: String,
+    components: Vec<String>,
+    options: Option<ComponentImpactOptions>,
+) -> AsyncTask<ComponentImpactBatchTask> {
+    let options = options.unwrap_or_default();
+    ComponentImpactBatchTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_component_impacts(
+            &components,
+            options.package.as_deref(),
+            options.prop.as_deref(),
+            paging.pagination(),
+        )?;
+        Ok(ComponentImpactBatch {
+            pages: result
+                .pages
+                .into_iter()
+                .map(|page| {
+                    ComponentImpactPage::new(&paging, page, Vec::new(), ComponentImpact::from)
+                })
+                .collect(),
+            diagnostics: result.diagnostics,
+        })
     })
 }
 

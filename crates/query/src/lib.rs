@@ -24,7 +24,10 @@ pub use entrypoints::WorkspaceEntrypoint;
 pub use exports::{Export, ExportKind};
 pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
-pub use insights::{ComponentAnalysis, ComponentImpact, ComponentReuse, ImpactEvidence};
+pub use insights::{
+    ComponentAnalysis, ComponentImpact, ComponentImpactBatch, ComponentImpactSession,
+    ComponentReuse, ImpactEvidence,
+};
 pub use package_usage::{UsedPackageEntrypoint, UsedPackageExport};
 pub use packages::{PackageDependent, PackageEntrypoint};
 pub use pagination::{ListPage, Pagination};

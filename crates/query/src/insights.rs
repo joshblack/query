@@ -9,12 +9,19 @@ use crate::{
     components::{ComponentReference, StyleUse},
     exports::{ExportReader, ValueOrigin},
     packages::parent,
+    project::ModuleReader,
     syntax::InvalidModule,
 };
 
 #[derive(Debug)]
 pub struct ComponentAnalysis<T> {
     pub page: ListPage<T>,
+    pub diagnostics: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct ComponentImpactBatch {
+    pub pages: Vec<ListPage<ComponentImpact>>,
     pub diagnostics: Vec<String>,
 }
 
@@ -102,7 +109,48 @@ pub(crate) struct ComponentIndex {
     pub diagnostics: Vec<String>,
 }
 
+/// An in-memory view of component impact that does not read later project edits.
+pub struct ComponentImpactSession<'a> {
+    project: &'a Project,
+    graph: UsageGraph,
+    diagnostics: Vec<String>,
+}
+
+impl ComponentImpactSession<'_> {
+    /// Problems detected while building this session, such as invalid modules.
+    pub fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
+    }
+
+    /// Lists current session results for a component without scanning again.
+    pub fn list(
+        &self,
+        component: &str,
+        package: Option<&str>,
+        prop: Option<&str>,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentImpact>> {
+        ensure!(!component.is_empty(), "expected a component name or ID");
+        Ok(self
+            .project
+            .component_impact_page(&self.graph, component, package, prop, pagination))
+    }
+}
+
 impl Project {
+    /// Scans the project once for repeated impact queries. Open a new project
+    /// and session to include later filesystem changes.
+    pub fn component_impact_session(&self) -> Result<ComponentImpactSession<'_>> {
+        let ComponentIndex {
+            graph, diagnostics, ..
+        } = self.component_index(false)?;
+        Ok(ComponentImpactSession {
+            project: self,
+            graph,
+            diagnostics,
+        })
+    }
+
     /// Ranks components by the number of distinct project components that
     /// render them, then by the number of static JSX sites.
     pub fn list_component_reuse(
@@ -160,6 +208,51 @@ impl Project {
         let ComponentIndex {
             graph, diagnostics, ..
         } = self.component_index(false)?;
+        Ok(ComponentAnalysis {
+            page: self.component_impact_page(&graph, component, package, prop, pagination),
+            diagnostics,
+        })
+    }
+
+    /// Lists impacts for each selector against one usage graph. Each selector
+    /// gets its own page in input order, including repeated selectors.
+    pub fn list_component_impacts(
+        &self,
+        components: &[impl AsRef<str>],
+        package: Option<&str>,
+        prop: Option<&str>,
+        pagination: Pagination,
+    ) -> Result<ComponentImpactBatch> {
+        ensure!(
+            !components.is_empty(),
+            "expected at least one component name or ID"
+        );
+        ensure!(
+            components
+                .iter()
+                .all(|component| !component.as_ref().is_empty()),
+            "expected a component name or ID"
+        );
+        let ComponentIndex {
+            graph, diagnostics, ..
+        } = self.component_index(false)?;
+        let pages = components
+            .iter()
+            .map(|component| {
+                self.component_impact_page(&graph, component.as_ref(), package, prop, pagination)
+            })
+            .collect();
+        Ok(ComponentImpactBatch { pages, diagnostics })
+    }
+
+    fn component_impact_page(
+        &self,
+        graph: &UsageGraph,
+        component: &str,
+        package: Option<&str>,
+        prop: Option<&str>,
+        pagination: Pagination,
+    ) -> ListPage<ComponentImpact> {
         let id = component.parse::<ComponentId>().ok();
         let targets: BTreeSet<_> = graph
             .iter()
@@ -255,10 +348,7 @@ impl Project {
         rows.sort_unstable_by(|a, b| {
             (a.degree, &a.path, &a.binding).cmp(&(b.degree, &b.path, &b.binding))
         });
-        Ok(ComponentAnalysis {
-            page: pagination.collect(rows.into_iter()),
-            diagnostics,
-        })
+        pagination.collect(rows.into_iter())
     }
 
     pub(crate) fn component_index(&self, include_styles: bool) -> Result<ComponentIndex> {
@@ -270,9 +360,10 @@ impl Project {
             .collect();
         let is_declared = |source: &str| packages.contains(package_name(source));
         let paths: Vec<_> = self.module_files(".")?.into_iter().collect();
+        let reader = ModuleReader::new(self);
         let parsed: Vec<_> = paths
             .par_iter()
-            .map(|path| self.jsx_usage_at_path(path, include_styles))
+            .map(|path| Self::jsx_usage_at_path(&reader, path, include_styles))
             .collect();
         let mut modules = BTreeMap::new();
         let mut diagnostics = Vec::new();

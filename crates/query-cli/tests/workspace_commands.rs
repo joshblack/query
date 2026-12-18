@@ -1,6 +1,7 @@
 use std::{
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -33,6 +34,22 @@ fn query_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+#[test]
+fn component_reuse_keeps_lazy_targets_and_non_jsx_diagnostics() -> Result<()> {
+    let project = Project::open(fixture("components-lazy"))?;
+    let result = project.list_component_reuse(Pagination::default())?;
+    assert!(result.page.rows.iter().any(|row| {
+        row.path.as_deref() == Some("input.tsx") && row.binding == "T" && row.consumers == 1
+    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.starts_with("Invalid module broken.ts:"))
+    );
+    Ok(())
+}
+
 fn json(rows: impl Serialize) -> Result<Value> {
     Ok(serde_json::to_value(rows)?)
 }
@@ -43,6 +60,38 @@ fn list(root: &Path, args: &[&str]) -> Result<Value> {
         .get_mut("rows")
         .context("missing list rows")?
         .take())
+}
+
+#[test]
+fn component_impact_session_replies_while_input_is_still_open() -> Result<()> {
+    let root = fixture("component-splash-zone");
+    let page = ["--page", "2", "--per-page", "1"];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_query"))
+        .arg("--root")
+        .arg(&root)
+        .args(["component", "impact", "session"])
+        .args(page)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut input = child.stdin.take().context("missing stdin")?;
+    let mut output = BufReader::new(child.stdout.take().context("missing stdout")?);
+    for selector in ["Button", "Missing", "Button"] {
+        writeln!(input, "{selector}")?;
+        input.flush()?;
+        let mut line = String::new();
+        ensure!(
+            output.read_line(&mut line)? > 0,
+            "missing response for {selector}"
+        );
+        let actual: Value = serde_json::from_str(&line)?;
+        let mut args = vec!["component", "impact", "list", selector];
+        args.extend(page);
+        assert_eq!(actual, query(&root, &args)?);
+    }
+    drop(input);
+    assert!(child.wait()?.success());
+    Ok(())
 }
 
 fn json_page<T: Serialize>(page: ListPage<T>) -> Result<(Value, usize)> {
@@ -445,6 +494,75 @@ fn component_insights_keep_reuse_counts_and_shortest_degrees() -> Result<()> {
     assert_eq!(impact["rows"][0]["binding"], "B");
     assert_eq!(impact["rows"][0]["degree"], 2);
     assert_eq!(impact["rows"][1]["evidence"], "possible-downstream");
+    Ok(())
+}
+
+#[test]
+fn component_impact_list_many_matches_individually_paged_results() -> Result<()> {
+    let root = fixture("component-splash-zone");
+    let components = ["Button", "Missing", "Button"];
+    let options = [
+        "--package",
+        "@fixture/ui",
+        "--prop",
+        "size",
+        "--page",
+        "2",
+        "--per-page",
+        "2",
+    ];
+    let mut expected = Vec::new();
+    for component in components {
+        let mut args = vec!["component", "impact", "list", component];
+        args.extend(options);
+        expected.push(query(&root, &args)?);
+    }
+
+    let mut args = vec!["component", "impact", "list-many"];
+    args.extend(options);
+    args.extend(components);
+    assert_eq!(query(&root, &args)?, Value::Array(expected));
+    Ok(())
+}
+
+#[test]
+fn component_impact_list_many_warns_once_per_invalid_module() -> Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_query"))
+        .current_dir(fixture("components-project"))
+        .args([
+            "component",
+            "impact",
+            "list-many",
+            "Private",
+            "T",
+            "Private",
+        ])
+        .output()?;
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("warning: Invalid module invalid.tsx"))
+            .count(),
+        1,
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+fn component_impact_batch_requires_nonempty_selectors() -> Result<()> {
+    let project = Project::open(fixture("component-splash-zone"))?;
+    for (components, message) in [
+        (&[][..], "expected at least one component name or ID"),
+        (&["Button", ""][..], "expected a component name or ID"),
+    ] {
+        let error = project
+            .list_component_impacts(components, None, None, Pagination::default())
+            .unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
     Ok(())
 }
 

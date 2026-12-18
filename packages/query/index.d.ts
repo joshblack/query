@@ -50,6 +50,13 @@ export interface ComponentImpact {
   spanPath: string;
 }
 
+/** Impact results in the same order as the requested component selectors. */
+export interface ComponentImpactBatch {
+  pages: Array<ComponentImpactPage>;
+  /** Problems shared across the batch, such as modules that failed to parse. */
+  diagnostics: Array<string>;
+}
+
 /** Narrows a component impact analysis and selects one page of its rows. */
 export interface ComponentImpactOptions {
   /** The package that exports the component, such as `@primer/react`. */
@@ -277,6 +284,13 @@ export declare function listComponentImpact(
   component: string,
   options?: ComponentImpactOptions | undefined | null,
 ): Promise<ComponentImpactPage>;
+
+/** Lists impact for multiple component selectors using one project analysis. */
+export declare function listComponentImpacts(
+  root: string,
+  components: Array<string>,
+  options?: ComponentImpactOptions | undefined | null,
+): Promise<ComponentImpactBatch>;
 
 /** Ranks components by how many other components render them. */
 export declare function listComponentReuse(

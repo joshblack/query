@@ -1,7 +1,8 @@
 use std::{
     fs::File,
+    os::unix::process::ExitStatusExt,
     path::Path,
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
 
@@ -67,24 +68,21 @@ fn run(
     let child = command
         .spawn()
         .with_context(|| format!("run {}", binary.display()))?;
-    let (status, usage) = wait(child.id())?;
+    let (status, peak_rss) = wait(child.id())?;
     let wall = start.elapsed();
     ensure!(
-        libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+        status.success(),
         "{} {} exited unsuccessfully; stderr is in {}",
         binary.display(),
         args.join(" "),
         log.display()
     );
-    Ok(Sample {
-        wall,
-        peak_rss: peak_rss_bytes(&usage),
-    })
+    Ok(Sample { wall, peak_rss })
 }
 
-/// Reaps `pid` with `wait4`, which also reports the child's resource usage.
+/// Reaps `pid` with `wait4`, returning its exit status and peak RSS in bytes.
 /// `std::process::Child::wait` does not expose peak memory.
-fn wait(pid: u32) -> Result<(libc::c_int, libc::rusage)> {
+pub fn wait(pid: u32) -> Result<(ExitStatus, u64)> {
     let pid = libc::pid_t::try_from(pid)?;
     let mut status = 0;
     // SAFETY: `rusage` is plain data that `wait4` fills in.
@@ -93,7 +91,7 @@ fn wait(pid: u32) -> Result<(libc::c_int, libc::rusage)> {
         // SAFETY: both pointers refer to live, writable locals.
         let result = unsafe { libc::wait4(pid, &mut status, 0, &mut usage) };
         if result == pid {
-            return Ok((status, usage));
+            return Ok((ExitStatus::from_raw(status), peak_rss_bytes(&usage)));
         }
         let error = std::io::Error::last_os_error();
         if error.kind() != std::io::ErrorKind::Interrupted {

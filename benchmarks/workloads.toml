@@ -172,3 +172,185 @@ steps = [
   ["package", "import-dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
   ["package", "export", "dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
 ]
+
+# Design-system monorepos, from smallest to largest by extracted bytes.
+[[project]]
+name = "base-ui"
+github = "mui/base-ui"
+rev = "b1e93fb2e23045f60a5e2924e4ccb567229adc5a"
+
+[[project]]
+name = "react-spectrum"
+github = "adobe/react-spectrum"
+rev = "70a6e8fd83da6b29c052e84f14d8a1e55eca0b71"
+
+[[project]]
+name = "material-ui"
+github = "mui/material-ui"
+rev = "99f0a76f57ae68976d0aa974ce74278b8ef157d4"
+
+# Discover the project, inspect a workspace's dependencies, then map component
+# reuse and the impact of changing Button. Each step is also an independent case
+# so changes in workflow time can be attributed to individual queries.
+[[workload]]
+name = "base-ui/workspace-list"
+project = "base-ui"
+args = ["workspace", "list", "--page", "1"]
+
+[[workload]]
+name = "base-ui/workspace-dependencies"
+project = "base-ui"
+args = ["workspace", "dependency", "list", "packages/react"]
+
+[[workload]]
+name = "base-ui/component-workflow"
+project = "base-ui"
+steps = [
+  ["workspace", "list", "--page", "1"],
+  ["workspace", "dependency", "list", "packages/react"],
+  ["component", "reuse", "list", "--page", "1", "--per-page", "25"],
+  ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"],
+]
+
+[[workload]]
+name = "base-ui/component-reuse"
+project = "base-ui"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "base-ui/button-impact"
+project = "base-ui"
+args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "react-spectrum/workspace-list"
+project = "react-spectrum"
+args = ["workspace", "list", "--page", "1"]
+
+[[workload]]
+name = "react-spectrum/workspace-dependencies"
+project = "react-spectrum"
+args = ["workspace", "dependency", "list", "packages/react-aria-components"]
+
+[[workload]]
+name = "react-spectrum/component-workflow"
+project = "react-spectrum"
+steps = [
+  ["workspace", "list", "--page", "1"],
+  ["workspace", "dependency", "list", "packages/react-aria-components"],
+  ["component", "reuse", "list", "--page", "1", "--per-page", "25"],
+  ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"],
+]
+
+[[workload]]
+name = "react-spectrum/component-reuse"
+project = "react-spectrum"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "react-spectrum/button-impact"
+project = "react-spectrum"
+args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
+
+# Assess a group of changed components without rebuilding the graph for each.
+[[workload]]
+name = "react-spectrum/component-impact-batch"
+project = "react-spectrum"
+args = [
+  "component", "impact", "list-many",
+  "Button", "TextField", "ComboBox", "Select", "Dialog", "Menu",
+  "Checkbox", "RadioGroup", "Switch", "Text", "Label", "Heading",
+  "--page", "1", "--per-page", "25",
+]
+
+[[workload]]
+name = "react-spectrum/barrel-exports"
+project = "react-spectrum"
+args = ["module", "export", "list", "packages/react-aria-components/exports/Button.ts"]
+
+[[workload]]
+name = "material-ui/workspace-list"
+project = "material-ui"
+args = ["workspace", "list", "--page", "1"]
+
+[[workload]]
+name = "material-ui/workspace-dependencies"
+project = "material-ui"
+args = ["workspace", "dependency", "list", "packages/mui-material"]
+
+[[workload]]
+name = "material-ui/component-workflow"
+project = "material-ui"
+steps = [
+  ["workspace", "list", "--page", "1"],
+  ["workspace", "dependency", "list", "packages/mui-material"],
+  ["component", "reuse", "list", "--page", "1", "--per-page", "25"],
+  ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"],
+]
+
+[[workload]]
+name = "material-ui/component-reuse"
+project = "material-ui"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "material-ui/button-impact"
+project = "material-ui"
+args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
+
+# The generated ESM barrel covers packages with thousands of public exports.
+[[workload]]
+name = "material-ui/barrel-exports"
+project = "material-ui"
+args = ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs"]
+
+[[workload]]
+name = "material-ui/barrel-exports-page"
+project = "material-ui"
+args = ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "material-ui/icon-workspace"
+project = "material-ui"
+args = ["workspace", "get", "packages/mui-icons-material"]
+
+[[workload]]
+name = "material-ui/icon-module-source"
+project = "material-ui"
+args = ["module", "source", "packages/mui-icons-material/lib/Abc.mjs"]
+
+# Find a package, browse its first page of exports, and inspect one result.
+[[workload]]
+name = "material-ui/icon-export-workflow"
+project = "material-ui"
+steps = [
+  ["workspace", "get", "packages/mui-icons-material"],
+  ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs", "--page", "1", "--per-page", "25"],
+  ["module", "source", "packages/mui-icons-material/lib/Abc.mjs"],
+]
+
+# Contrast a JSX-dense design system with a larger application monorepo.
+[[project]]
+name = "fluent-ui"
+github = "microsoft/fluentui"
+rev = "24d5de1820cf21c3336cdea945c8142571ad95ba"
+
+[[project]]
+name = "kibana"
+github = "elastic/kibana"
+rev = "dbd971c8f84a5d2eb12604e622d722d2f07135c3"
+
+[[workload]]
+name = "fluent-ui/component-reuse"
+project = "fluent-ui"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "kibana/component-reuse"
+project = "kibana"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "kibana/eui-button-impact"
+project = "kibana"
+args = ["component", "impact", "list", "EuiButton", "--package", "@elastic/eui", "--page", "1", "--per-page", "25"]

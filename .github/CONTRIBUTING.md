@@ -85,6 +85,9 @@ gh workflow run publish --ref main -f dry-run=false
 | Type-check TypeScript      | `npm run type-check`                           |
 | Check for perf regressions | `mise run perf:check`                          |
 
+To measure first and follow-up impact queries in one process, see
+[Measure live component impact](../.agents/skills/benchmark/references/regression-check.md#measure-live-component-impact).
+
 To try a query from the command line:
 
 ```sh
