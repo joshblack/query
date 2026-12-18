@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{Pagination, Position, Project, ProjectComponent};
+use crate::{ModuleId, Pagination, Position, Project, ProjectComponent};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
@@ -164,7 +164,7 @@ pub fn diff_components(root: &Path, base: Option<&str>, head: &str) -> Result<Co
 
 fn open_project(root: &Path) -> Result<Option<Project>> {
     match fs::metadata(root) {
-        Ok(metadata) if metadata.is_dir() => Ok(Some(Project::open(root)?)),
+        Ok(metadata) if metadata.is_dir() => Ok(Some(Project::open_confined(root)?)),
         Ok(_) => Ok(None),
         Err(error)
             if matches!(
@@ -228,17 +228,60 @@ fn compare_component(
         Ok((definition, render, props, dependencies))
     };
     let context = || format!("compare {}#{}", component.path, component.binding);
+    let before_project = before.0;
+    let after_project = after.0;
     let (old_source, old_render, old_props, old_dependencies) =
         inspect(before).with_context(context)?;
     let (new_source, new_render, new_props, new_dependencies) =
         inspect(after).with_context(context)?;
+    let old_props_key = comparable_props(before_project, &old_props).with_context(context)?;
+    let new_props_key = comparable_props(after_project, &new_props).with_context(context)?;
     Ok(ChangedComponent {
         component,
         source_changed: old_source != new_source,
         render: change(old_render, new_render),
-        props: change(old_props, new_props),
+        props: (old_props_key != new_props_key).then_some(Change {
+            before: old_props,
+            after: new_props,
+        }),
         dependencies: change(old_dependencies, new_dependencies),
     })
+}
+
+fn comparable_props(project: &Project, props: &Value) -> Result<Value> {
+    let mut props = props.clone();
+    normalize_module_origins(&mut props, &mut |id| {
+        let module = id.parse::<ModuleId>()?;
+        project.module_path(&module)
+    })?;
+    Ok(props)
+}
+
+fn normalize_module_origins(
+    value: &mut Value,
+    module_path: &mut impl FnMut(&str) -> Result<String>,
+) -> Result<()> {
+    match value {
+        Value::Object(object) => {
+            if let Some(module) = object
+                .get_mut("origin")
+                .and_then(|origin| origin.get_mut("module"))
+                && let Some(id) = module.as_str()
+            {
+                *module = Value::String(module_path(id)?);
+            }
+            for value in object.values_mut() {
+                normalize_module_origins(value, module_path)?;
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                normalize_module_origins(value, module_path)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn props(project: &Project, row: &ProjectComponent) -> Result<Value> {
@@ -279,4 +322,22 @@ fn byte_offset(source: &str, position: Position) -> Result<usize> {
         offset += text.len();
     }
     bail!("component location is outside its module")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn propagates_nested_module_origin_errors() {
+        let mut props = json!({
+            "cast": { "arguments": [{ "origin": { "module": "unreadable" } }] }
+        });
+        let error = normalize_module_origins(&mut props, &mut |_| {
+            bail!("permission denied reading declaration")
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "permission denied reading declaration");
+    }
 }

@@ -30,6 +30,9 @@ fn diff(root: &Path, args: &[&str]) -> Result<Value> {
 
 #[test]
 fn component_diff_reports_pr_changes_without_touching_the_checkout() -> Result<()> {
+    if support::isolated_test("component_diff_reports_pr_changes_without_touching_the_checkout")? {
+        return Ok(());
+    }
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/component-diff");
     let repo = support::git_fixture(&fixture)?;
     let root = repo.path();
@@ -127,6 +130,11 @@ fn component_diff_reports_pr_changes_without_touching_the_checkout() -> Result<(
 
 #[test]
 fn component_diff_errors_for_invalid_refs_and_invalid_committed_source() -> Result<()> {
+    if support::isolated_test(
+        "component_diff_errors_for_invalid_refs_and_invalid_committed_source",
+    )? {
+        return Ok(());
+    }
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../query/tests/fixtures/component-diff-example");
     let repo = support::git_fixture(&fixture)?;
@@ -161,6 +169,9 @@ fn component_diff_errors_for_invalid_refs_and_invalid_committed_source() -> Resu
 
 #[test]
 fn component_diff_reports_removed_project_directory() -> Result<()> {
+    if support::isolated_test("component_diff_reports_removed_project_directory")? {
+        return Ok(());
+    }
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/component-diff");
     let repo = support::git_fixture(&fixture)?;
     let root = repo.path();
@@ -187,5 +198,158 @@ fn component_diff_reports_removed_project_directory() -> Result<()> {
         diff(&root.join("ui/nested"), &[])?,
         json!({"added": [], "changed": [], "removed": []})
     );
+    Ok(())
+}
+
+#[test]
+fn component_diff_tests_ignore_inherited_git_repository() -> Result<()> {
+    let caller = tempfile::tempdir()?;
+    let root = caller.path();
+    support::git(root, &["init", "-b", "main"])?;
+    fs::write(root.join("sentinel"), "unchanged")?;
+    support::git(root, &["add", "sentinel"])?;
+    support::git(root, &["commit", "-m", "Caller"])?;
+    let before = support::git(root, &["status", "--porcelain"])?;
+    let head_before = support::git(root, &["rev-parse", "HEAD"])?;
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "component_diff_reports_pr_changes_without_touching_the_checkout",
+        ])
+        .env("QUERY_TEST_GIT_ISOLATED", "1")
+        .env("GIT_DIR", root.join(".git"))
+        .env("GIT_WORK_TREE", root)
+        .env("GIT_INDEX_FILE", root.join(".git/index"))
+        .output()?;
+    ensure!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("running 1 test"),
+        "nested test failed: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(support::git(root, &["status", "--porcelain"])?, before);
+    assert_eq!(support::git(root, &["rev-parse", "HEAD"])?, head_before);
+    assert_eq!(fs::read_to_string(root.join("sentinel"))?, "unchanged");
+    Ok(())
+}
+
+#[test]
+fn component_diff_compares_nested_props_and_casts_across_workspace_changes() -> Result<()> {
+    if support::isolated_test(
+        "component_diff_compares_nested_props_and_casts_across_workspace_changes",
+    )? {
+        return Ok(());
+    }
+    let repo = tempfile::tempdir()?;
+    let root = repo.path();
+    support::git(root, &["init", "-b", "main"])?;
+    fs::create_dir(root.join("ui"))?;
+    fs::write(root.join("package.json"), r#"{"private":true}"#)?;
+    fs::write(root.join("ui/package.json"), r#"{"name":"ui"}"#)?;
+    // Hidden declarations, including missing exports, must not rely on source discovery.
+    let declarations = "\
+export interface Base { label: string }
+export interface Props extends Base {}
+export type Cast<T> = (props: T) => unknown;
+";
+    fs::write(root.join("ui/.hidden.ts"), declarations)?;
+    fs::write(
+        root.join("ui/Views.tsx"),
+        "\
+import type { Props, Cast, Missing } from './.hidden';
+interface Inherited extends Missing {}
+export function Plain({ label }: Props) { return <div>{label}</div>; }
+export const Casted = (({ label }: Props) => <span>{label}</span>) as Cast<Props>;
+export const MissingCast = (({ label }: Props) => <span>{label}</span>) as Missing<Props>;
+export function MissingBase(props: Inherited) { return <aside />; }
+",
+    )?;
+    support::git(root, &["add", "--all"])?;
+    support::git(
+        root,
+        &["commit", "-m", "Components with nested props and casts"],
+    )?;
+    let before_project = query::Project::open(root)?;
+    let before_origin = before_project.module_id_for_path("ui/.hidden.ts")?;
+
+    support::git(root, &["checkout", "-b", "topic"])?;
+    fs::write(
+        root.join("package.json"),
+        r#"{"private":true,"workspaces":["ui"]}"#,
+    )?;
+    support::git(root, &["add", "package.json"])?;
+    support::git(root, &["commit", "-m", "Change workspace ownership"])?;
+    let after_project = query::Project::open(root)?;
+    let after_origin = after_project.module_id_for_path("ui/.hidden.ts")?;
+    assert_ne!(before_origin, after_origin);
+    let components = after_project.list_project_components(query::Pagination::default())?;
+    assert_eq!(components.page.rows.len(), 4);
+    let missing = components
+        .page
+        .rows
+        .iter()
+        .find(|row| row.binding == "MissingCast")
+        .unwrap();
+    let missing_props = serde_json::to_value(after_project.declared_props_by_id(&missing.id)?)?;
+    assert_eq!(
+        missing_props["cast"]["origin"]["module"],
+        json!(after_origin)
+    );
+    assert_eq!(missing_props["cast"]["target"], Value::Null);
+    let inherited = components
+        .page
+        .rows
+        .iter()
+        .find(|row| row.binding == "MissingBase")
+        .unwrap();
+    let inherited_props = serde_json::to_value(after_project.declared_props_by_id(&inherited.id)?)?;
+    assert_eq!(
+        inherited_props["type"]["target"]["extends"][0]["origin"]["module"],
+        json!(after_origin)
+    );
+    assert_eq!(
+        inherited_props["type"]["target"]["extends"][0]["target"],
+        Value::Null
+    );
+    assert_eq!(
+        diff(root, &[])?,
+        json!({"added": [], "changed": [], "removed": []})
+    );
+
+    fs::write(
+        root.join("ui/.hidden.ts"),
+        declarations.replace("label: string", "label: number"),
+    )?;
+    support::git(root, &["add", "--update"])?;
+    support::git(root, &["commit", "-m", "Change inherited prop type"])?;
+    let result = diff(root, &[])?;
+    assert_eq!(result["added"], json!([]));
+    assert_eq!(result["removed"], json!([]));
+    let changed = result["changed"].as_array().unwrap();
+    let names: Vec<_> = changed
+        .iter()
+        .map(|row| row["binding"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Casted", "MissingCast", "Plain"]);
+    for row in changed {
+        assert_eq!(row["sourceChanged"], false);
+        assert_eq!(row["props"]["before"]["props"][0]["type"], "string");
+        assert_eq!(row["props"]["after"]["props"][0]["type"], "number");
+        for (side, origin) in [("before", before_origin), ("after", after_origin)] {
+            let props = &row["props"][side];
+            assert_eq!(props["type"]["origin"]["module"], json!(origin));
+            assert_eq!(
+                props["type"]["target"]["extends"][0]["origin"]["module"],
+                json!(origin)
+            );
+            if row["binding"] != "Plain" {
+                assert_eq!(props["cast"]["origin"]["module"], json!(origin));
+                assert_eq!(
+                    props["cast"]["arguments"][0]["origin"]["module"],
+                    json!(origin)
+                );
+            }
+        }
+    }
     Ok(())
 }

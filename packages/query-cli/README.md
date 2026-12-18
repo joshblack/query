@@ -788,6 +788,8 @@ component appears as a removal and an addition. A changed component reports
 any changed render trees, declared props and defaults, or direct local
 component dependencies. Render trees and props are analyzed from source;
 the command does not render components or run the TypeScript checker.
+Local props type origins are compared by project-relative path, so workspace
+ownership changes alone do not count as props changes.
 Only tracked regular files are analyzed; the command does not fetch, install
 packages, or modify the checkout. Source with the same parse error on both
 sides is omitted with a warning. A parse error unique to either side stops

@@ -307,13 +307,13 @@ impl Props<'_> {
         let (origin, target) = match declared {
             Declared::Found { path, target } => (
                 Some(TypeOrigin::Module {
-                    module: self.project.module_id(&path),
+                    module: self.project.remember_module(path),
                 }),
                 Some(Box::new(target)),
             ),
             Declared::Missing { path } => (
                 Some(TypeOrigin::Module {
-                    module: self.project.module_id(&path),
+                    module: self.project.remember_module(path),
                 }),
                 None,
             ),
@@ -504,13 +504,13 @@ impl Props<'_> {
         let (origin, target) = match declared {
             Declared::Found { path, target } => (
                 Some(TypeOrigin::Module {
-                    module: self.project.module_id(&path),
+                    module: self.project.remember_module(path),
                 }),
                 Some(Box::new(target)),
             ),
             Declared::Missing { path } => (
                 Some(TypeOrigin::Module {
-                    module: self.project.module_id(&path),
+                    module: self.project.remember_module(path),
                 }),
                 None,
             ),

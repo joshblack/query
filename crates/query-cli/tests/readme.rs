@@ -158,6 +158,9 @@ fn readme_documents_every_command() -> Result<()> {
 /// after it when run against that fixture.
 #[test]
 fn readme_examples_match_fixture_output() -> Result<()> {
+    if support::isolated_test("readme_examples_match_fixture_output")? {
+        return Ok(());
+    }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../query/tests/fixtures");
     let lines: Vec<&str> = README.lines().collect();
     let mut examples = 0;
