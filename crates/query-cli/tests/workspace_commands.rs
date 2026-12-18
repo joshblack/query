@@ -1097,6 +1097,112 @@ fn component_impact_traces_prop_values_through_wrappers() -> Result<()> {
 }
 
 #[test]
+fn component_impact_traces_jsx_children_as_prop_values() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("input.tsx"),
+        r#"
+function Button() { return <button>Action</button>; }
+function Wrapper({ tone }) { return <Button>{tone}</Button>; }
+export const Match = () => <Wrapper tone="danger" />;
+export const Conflict = () => <Wrapper tone="plain" />;
+export const Literal = () => <Button>{/* comment */}{"danger"}</Button>;
+export const Text = () => <Button>danger</Button>;
+export const Multiple = () => <Button>{["danger"]}{"danger"}</Button>;
+export const Space = () => <Button children="danger"> </Button>;
+export const Indentation = () => <Button children="danger">
+  {/* comment */}
+</Button>;
+"#,
+    )?;
+    let result = query(
+        root.path(),
+        &[
+            "component",
+            "impact",
+            "list",
+            "Button",
+            "--prop",
+            "children",
+            "--value",
+            "danger",
+        ],
+    )?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let bindings: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row["binding"].as_str())
+        .collect();
+    assert_eq!(bindings, ["Indentation", "Literal", "Text", "Match"]);
+    assert!(rows.iter().all(|row| row["evidence"] == "prop-value-match"));
+    let step = &rows[3]["propTrace"][1];
+    assert_eq!(step["kind"], "forward");
+    assert_eq!(step["prop"], "children");
+    assert_eq!(step["inputProp"], "tone");
+    Ok(())
+}
+
+#[test]
+fn component_impact_checks_spread_before_renamed_fallback() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("input.tsx"),
+        r#"
+function Button() { return <button>Action</button>; }
+function Wrapper(props) { return <Button variant={props.tone} {...props} />; }
+function Relay(props) { return <Wrapper {...props} />; }
+function Mutating({ ...rest }) {
+  rest.__defineGetter__("tone", () => "plain");
+  return <Button variant={rest.tone} />;
+}
+export const Fallback = () => <Relay tone="danger" />;
+export const Conflict = () => <Relay tone="plain" />;
+export const Missing = () => <Relay />;
+export const Override = () => <Relay tone="plain" variant="danger" />;
+export const Blocked = () => <Relay tone="danger" variant="plain" />;
+export const Dynamic = () => <Relay tone="danger" variant={location.hash} />;
+export const MutatingPage = () => <Mutating tone="danger" />;
+"#,
+    )?;
+    let result = query(
+        root.path(),
+        &[
+            "component",
+            "impact",
+            "list",
+            "Button",
+            "--prop",
+            "variant",
+            "--value",
+            "danger",
+        ],
+    )?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let evidence: Vec<_> = rows
+        .iter()
+        .map(|row| (row["binding"].as_str(), row["evidence"].as_str()))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            (Some("Mutating"), Some("possible-prop-value")),
+            (Some("MutatingPage"), Some("possible-prop-value")),
+            (Some("Dynamic"), Some("possible-prop-value")),
+            (Some("Fallback"), Some("prop-value-match")),
+            (Some("Override"), Some("prop-value-match")),
+        ],
+    );
+    let fallback = &rows[3]["propTrace"];
+    assert_eq!(fallback[0]["prop"], "tone");
+    assert_eq!(fallback[1]["inputProp"], "tone");
+    assert_eq!(fallback[2]["kind"], "forward");
+    assert_eq!(fallback[2]["prop"], "variant");
+    assert_eq!(fallback[2]["inputProp"], "tone");
+    assert_eq!(rows[4]["propTrace"][2]["kind"], "spread");
+    Ok(())
+}
+
+#[test]
 fn component_impact_list_many_matches_individually_paged_results() -> Result<()> {
     let root = fixture("component-splash-zone");
     let components = ["Button", "Missing", "Button"];

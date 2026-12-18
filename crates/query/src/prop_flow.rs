@@ -53,68 +53,108 @@ enum Outcome {
     Excluded,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Demand<'a> {
-    Input { prop: &'a str, missing: Outcome },
-    Resolved(Outcome),
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Demand<'a> {
+    // The first input prop that is present decides the value.
+    inputs: Vec<&'a str>,
+    fallback: Outcome,
 }
 
-fn transfer<'a>(
+#[derive(Clone, Copy)]
+struct Step<'a> {
+    prop: Option<&'a str>,
+    input_prop: Option<&'a str>,
+    kind: PropTraceKind,
+    next_choice: usize,
+}
+
+struct Transfer<'a> {
     demand: Demand<'a>,
-    attributes: &'a [PropAttribute],
-    value: &str,
-) -> (Demand<'a>, PropTraceKind) {
-    let Demand::Input { prop, missing } = demand else {
-        return (demand, PropTraceKind::Render);
-    };
-    let mut result = Demand::Resolved(missing);
-    let mut kind = PropTraceKind::Omitted;
-    for attribute in attributes {
-        (result, kind) = match attribute {
-            PropAttribute::Named(name, attribute) if name == prop => match attribute {
-                PropValue::String(text) if text == value => {
-                    (Demand::Resolved(Outcome::Match), PropTraceKind::Literal)
-                }
-                PropValue::String(_) | PropValue::NonString => {
-                    (Demand::Resolved(Outcome::Excluded), PropTraceKind::Literal)
-                }
-                PropValue::Forward(input) => (
-                    Demand::Input {
-                        prop: input,
-                        missing: Outcome::Excluded,
-                    },
-                    PropTraceKind::Forward,
-                ),
-                PropValue::Unknown => (Demand::Resolved(Outcome::Possible), PropTraceKind::Unknown),
-            },
-            PropAttribute::Spread(excluded) if !excluded.contains(prop) => {
-                let fallback = match result {
-                    Demand::Resolved(outcome) => outcome,
-                    Demand::Input {
-                        prop: input,
-                        missing,
-                    } if input == prop => missing,
-                    Demand::Input { .. } => Outcome::Possible,
-                };
-                (
-                    Demand::Input {
-                        prop,
-                        missing: fallback,
-                    },
-                    PropTraceKind::Spread,
-                )
-            }
-            PropAttribute::UnknownSpread => {
-                (Demand::Resolved(Outcome::Possible), PropTraceKind::Unknown)
-            }
-            _ => continue,
-        };
-    }
-    (result, kind)
+    // One trace step per input, followed by the step for the fallback.
+    steps: Vec<Step<'a>>,
 }
 
-struct Hop {
-    step: PropTraceStep,
+impl<'a> Transfer<'a> {
+    fn add_input(&mut self, prop: &'a str, step: Step<'a>) {
+        if !self.demand.inputs.contains(&prop) {
+            self.demand.inputs.push(prop);
+            self.steps.push(step);
+        }
+    }
+
+    fn finish(mut self, fallback: Outcome, step: Step<'a>) -> Self {
+        self.demand.fallback = fallback;
+        self.steps.push(step);
+        self
+    }
+}
+
+fn transfer<'a>(demand: &Demand<'a>, attributes: &'a [PropAttribute], value: &str) -> Transfer<'a> {
+    let mut result = Transfer {
+        demand: Demand {
+            inputs: Vec::new(),
+            fallback: demand.fallback,
+        },
+        steps: Vec::new(),
+    };
+    for (next_choice, &prop) in demand.inputs.iter().enumerate() {
+        let step = |kind, input_prop| Step {
+            prop: Some(prop),
+            input_prop,
+            kind,
+            next_choice,
+        };
+        // A spread only overrides preceding attributes when it has this key.
+        for attribute in attributes.iter().rev() {
+            match attribute {
+                PropAttribute::Named(name, attribute) if name == prop => {
+                    let (outcome, kind) = match attribute {
+                        PropValue::String(text) if text == value => {
+                            (Outcome::Match, PropTraceKind::Literal)
+                        }
+                        PropValue::String(_) | PropValue::NonString => {
+                            (Outcome::Excluded, PropTraceKind::Literal)
+                        }
+                        PropValue::Forward(input) => {
+                            result.add_input(input, step(PropTraceKind::Forward, Some(input)));
+                            // A named attribute is present even if its input is undefined.
+                            (Outcome::Excluded, PropTraceKind::Omitted)
+                        }
+                        PropValue::Unknown => (Outcome::Possible, PropTraceKind::Unknown),
+                    };
+                    return result.finish(outcome, step(kind, None));
+                }
+                PropAttribute::Spread(excluded) if !excluded.contains(prop) => {
+                    result.add_input(prop, step(PropTraceKind::Spread, Some(prop)));
+                }
+                PropAttribute::UnknownSpread => {
+                    return result.finish(Outcome::Possible, step(PropTraceKind::Unknown, None));
+                }
+                _ => {}
+            }
+        }
+    }
+    let prop = demand.inputs.first().copied();
+    result.finish(
+        demand.fallback,
+        Step {
+            prop,
+            input_prop: None,
+            kind: if prop.is_some() {
+                PropTraceKind::Omitted
+            } else {
+                PropTraceKind::Render
+            },
+            next_choice: demand.inputs.len(),
+        },
+    )
+}
+
+struct Hop<'a> {
+    path: &'a str,
+    binding: &'a str,
+    span: Span,
+    steps: Vec<Step<'a>>,
     next: Option<usize>,
 }
 
@@ -128,17 +168,17 @@ pub(crate) fn impact_rows(
     let mut pending = VecDeque::new();
     let mut seen = BTreeSet::new();
     let mut best = BTreeMap::new();
-    let mut hops: Vec<Hop> = Vec::new();
+    let mut hops = Vec::new();
     for target in targets {
-        let demand = Demand::Input {
-            prop,
-            missing: Outcome::Excluded,
+        let demand = Demand {
+            inputs: vec![prop],
+            fallback: Outcome::Excluded,
         };
         pending.push_back((target.clone(), demand, 0, None));
     }
     while let Some((target, demand, degree, trace)) = pending.pop_front() {
-        if let Demand::Resolved(outcome) = demand {
-            let score = (outcome, degree);
+        if demand.inputs.is_empty() {
+            let score = (demand.fallback, degree);
             let candidate = best.entry(target.clone()).or_insert((score, trace));
             if score < candidate.0 {
                 *candidate = (score, trace);
@@ -153,28 +193,23 @@ pub(crate) fn impact_rows(
                 continue;
             }
             for site in &sites.uses {
-                let (next, kind) = transfer(demand, &site.attributes, value);
-                if next == Demand::Resolved(Outcome::Excluded)
-                    || !seen.insert((caller.clone(), next))
+                let Transfer {
+                    demand: next,
+                    steps,
+                } = transfer(&demand, &site.attributes, value);
+                if (next.inputs.is_empty() && next.fallback == Outcome::Excluded)
+                    || !seen.insert((caller.clone(), next.clone()))
                 {
                     continue;
                 }
-                let step = PropTraceStep {
-                    path: path.clone(),
-                    binding: binding.clone(),
-                    span: site.span,
-                    prop: match demand {
-                        Demand::Input { prop, .. } => Some(prop.into()),
-                        Demand::Resolved(_) => None,
-                    },
-                    kind,
-                    input_prop: match next {
-                        Demand::Input { prop, .. } => Some(prop.into()),
-                        Demand::Resolved(_) => None,
-                    },
-                };
                 pending.push_back((caller.clone(), next, degree + 1, Some(hops.len())));
-                hops.push(Hop { step, next: trace });
+                hops.push(Hop {
+                    path,
+                    binding,
+                    span: site.span,
+                    steps,
+                    next: trace,
+                });
             }
         }
     }
@@ -184,9 +219,19 @@ pub(crate) fn impact_rows(
             continue;
         };
         let mut prop_trace = Vec::with_capacity(degree);
+        let mut choice = 0;
         while let Some(index) = trace {
             let hop = &hops[index];
-            prop_trace.push(hop.step.clone());
+            let step = hop.steps[choice];
+            prop_trace.push(PropTraceStep {
+                path: hop.path.into(),
+                binding: hop.binding.into(),
+                span: hop.span,
+                prop: step.prop.map(String::from),
+                kind: step.kind,
+                input_prop: step.input_prop.map(String::from),
+            });
+            choice = step.next_choice;
             trace = hop.next;
         }
         let module_id = project.module_id(&path);
@@ -218,23 +263,23 @@ mod tests {
             PropAttribute::Named("variant".into(), PropValue::String("danger".into())),
             PropAttribute::Spread(BTreeSet::new()),
         ];
-        let (demand, kind) = transfer(
-            Demand::Input {
-                prop: "variant",
-                missing: Outcome::Excluded,
+        let result = transfer(
+            &Demand {
+                inputs: vec!["variant"],
+                fallback: Outcome::Excluded,
             },
             &attributes,
             "danger",
         );
-        assert!(matches!(kind, PropTraceKind::Spread));
-        assert!(matches!(
-            transfer(demand, &[], "danger"),
-            (Demand::Resolved(Outcome::Match), PropTraceKind::Omitted),
-        ));
+        assert!(matches!(result.steps[0].kind, PropTraceKind::Spread));
+        let missing = transfer(&result.demand, &[], "danger");
+        assert!(missing.demand.inputs.is_empty());
+        assert_eq!(missing.demand.fallback, Outcome::Match);
+        assert!(matches!(missing.steps[0].kind, PropTraceKind::Omitted));
         let explicit = [PropAttribute::Named("variant".into(), PropValue::NonString)];
-        assert!(matches!(
-            transfer(demand, &explicit, "danger"),
-            (Demand::Resolved(Outcome::Excluded), PropTraceKind::Literal),
-        ));
+        let overridden = transfer(&result.demand, &explicit, "danger");
+        assert!(overridden.demand.inputs.is_empty());
+        assert_eq!(overridden.demand.fallback, Outcome::Excluded);
+        assert!(matches!(overridden.steps[0].kind, PropTraceKind::Literal));
     }
 }

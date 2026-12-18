@@ -509,7 +509,10 @@ If `Wrapper({ tone })` renders `<Button variant={tone} />`, a page that
 renders `<Wrapper tone="danger" />` matches and a page that passes `"plain"`
 does not. Direct reads from the props parameter and spreads of props or
 destructured rest props also carry the value. Later JSX attributes take
-precedence. Other expressions and spreads can produce possible matches.
+precedence. If a spread omits the prop, the preceding attribute still supplies
+it. For `children`, JSX child content can override the attribute, and a single
+expression child can forward a value. Other expressions and spreads can
+produce possible matches.
 
 Value queries return one row per matching component and prefer a confirmed
 path to a possible path. Within each kind of match, they use the shortest

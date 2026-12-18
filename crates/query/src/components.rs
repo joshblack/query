@@ -1554,6 +1554,15 @@ impl PropObjectUses<'_, '_> {
         matches!(expression.get_inner_expression(), Expression::Identifier(reference)
             if self.components.symbol(reference) == Some(self.symbol))
     }
+
+    fn is_input_method(&self, expression: &Expression<'_>) -> bool {
+        let expression = expression.get_inner_expression();
+        let member = match expression {
+            Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+            _ => expression.as_member_expression(),
+        };
+        member.is_some_and(|member| self.is_input(member.object()))
+    }
 }
 
 impl<'a> Visit<'a> for PropObjectUses<'a, '_> {
@@ -1581,6 +1590,20 @@ impl<'a> Visit<'a> for PropObjectUses<'a, '_> {
         if !self.is_input(&attribute.argument) {
             walk::walk_jsx_spread_attribute(self, attribute);
         }
+    }
+
+    fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        if self.is_input_method(&call.callee) {
+            self.opaque = true;
+        }
+        walk::walk_call_expression(self, call);
+    }
+
+    fn visit_tagged_template_expression(&mut self, template: &TaggedTemplateExpression<'a>) {
+        if self.is_input_method(&template.tag) {
+            self.opaque = true;
+        }
+        walk::walk_tagged_template_expression(self, template);
     }
 
     fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
@@ -1669,6 +1692,27 @@ impl<'a> JsxUses<'a, '_> {
             return PropValue::Forward(name.into());
         }
         PropValue::Unknown
+    }
+
+    fn children_value(
+        &self,
+        inputs: &PropBindings,
+        children: &[JSXChild<'a>],
+    ) -> Option<PropValue> {
+        let mut values = children.iter().filter_map(|child| match child {
+            JSXChild::Text(text) => jsx_text_value(text.value.as_str()).map(PropValue::String),
+            JSXChild::ExpressionContainer(container) => container
+                .expression
+                .as_expression()
+                .map(|expression| self.prop_value(inputs, expression)),
+            JSXChild::Element(_) | JSXChild::Fragment(_) => Some(PropValue::NonString),
+            JSXChild::Spread(_) => Some(PropValue::Unknown),
+        });
+        let first = values.next()?;
+        if values.next().is_some() {
+            return Some(PropValue::NonString);
+        }
+        Some(first)
     }
 
     fn target(&self, name: &JSXElementName<'a>) -> Option<(ComponentReference, String, String)> {
@@ -1772,9 +1816,11 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
                 _ => true,
             }) {
                 props.push("children".into());
-                if self.inputs.is_some() {
-                    attributes.push(PropAttribute::Named("children".into(), PropValue::Unknown));
-                }
+            }
+            if let Some(inputs) = &self.inputs
+                && let Some(value) = self.children_value(inputs, &node.children)
+            {
+                attributes.push(PropAttribute::Named("children".into(), value));
             }
             self.sites.push(JsxUse {
                 target,
@@ -1788,6 +1834,30 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
         }
         walk::walk_jsx_element(self, node);
     }
+}
+
+fn jsx_text_value(text: &str) -> Option<String> {
+    let mut value = String::new();
+    let mut lines = text.split(['\n', '\r']).enumerate().peekable();
+    while let Some((index, mut line)) = lines.next() {
+        // JSX removes indentation around line breaks, not spaces on the same line.
+        if index > 0 {
+            line = line.trim_start_matches([' ', '\t']);
+        }
+        if lines.peek().is_some() {
+            line = line.trim_end_matches([' ', '\t']);
+        }
+        if !line.is_empty() {
+            if !value.is_empty() {
+                value.push(' ');
+            }
+            value.extend(line.chars().map(|character| match character {
+                '\t' => ' ',
+                character => character,
+            }));
+        }
+    }
+    (!value.is_empty()).then_some(value)
 }
 
 struct Symbols<'a, 'b> {
