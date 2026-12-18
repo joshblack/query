@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span,
-    components::{CssClass, StyleUse},
+    components::{CssClass, InlineStyle, StyleUse},
     exports::ValueOrigin,
     insights::ComponentIndex,
     project::normalize,
@@ -49,6 +49,52 @@ pub struct StyleOverride {
     pub forwarded_at: Option<StyleLocation>,
 }
 
+/// A declaration from a static `style` object in JSX.
+#[derive(Clone, Debug, Serialize)]
+pub struct InlineStyleDeclaration {
+    pub path: String,
+    /// The CSS property name, such as `background-color` for `backgroundColor`.
+    pub property: String,
+    /// The CSS value React writes, or `None` when the value is not static.
+    pub value: Option<String>,
+    pub span: Span,
+}
+
+/// A `style` declaration on the same DOM element as a matching rule.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineStyleOverride {
+    pub rule: CssRule,
+    pub declaration: CssDeclaration,
+    pub inline: InlineStyleDeclaration,
+    pub element: StyleLocation,
+    pub forwarded_at: Option<StyleLocation>,
+}
+
+/// A rule from a stylesheet whose selector matches a search.
+#[derive(Debug, Serialize)]
+pub struct CssSelector {
+    pub path: String,
+    pub selector: String,
+    pub conditions: Vec<String>,
+    pub span: Span,
+    pub declarations: Vec<CssDeclaration>,
+}
+
+#[derive(Debug)]
+pub struct CssSelectorSearch {
+    pub page: ListPage<CssSelector>,
+    pub diagnostics: Vec<String>,
+}
+
+/// How `list_style_selectors` compares selectors as written in stylesheets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectorMatch {
+    #[default]
+    Exact,
+    Contains,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CssClassUse {
@@ -74,6 +120,7 @@ pub struct StyleImpact {
     pub degree: usize,
     pub uses: Vec<CssClassUse>,
     pub overrides: Vec<StyleOverride>,
+    pub inline_overrides: Vec<InlineStyleOverride>,
     pub via: Option<StyleLocation>,
 }
 
@@ -102,10 +149,64 @@ struct Evidence {
     degree: usize,
     uses: Vec<CssClassUse>,
     overrides: Vec<StyleOverride>,
+    inline_overrides: Vec<InlineStyleOverride>,
     via: Option<StyleLocation>,
 }
 
 impl Project {
+    /// Searches project stylesheets for selectors as written. Each selector in
+    /// a comma-separated list is its own row.
+    pub fn list_style_selectors(
+        &self,
+        selector: &str,
+        mode: SelectorMatch,
+        directory: Option<&str>,
+        pagination: Pagination,
+    ) -> Result<CssSelectorSearch> {
+        let selector = selector.trim_matches(css_whitespace);
+        ensure!(!selector.is_empty(), "expected a CSS selector");
+        let directory = match directory {
+            Some(directory) => {
+                normalize(".", directory).context("expected a project-relative directory")?
+            }
+            None => ".".into(),
+        };
+        let mut diagnostics = Vec::new();
+        let mut rows = Vec::new();
+        for path in self.stylesheet_files(&directory)? {
+            let rules = match self.read_style_rules(&path) {
+                Ok(rules) => rules,
+                Err(error) => {
+                    diagnostics.push(format!("Stylesheet {path}: {error:#}"));
+                    continue;
+                }
+            };
+            rows.extend(
+                rules
+                    .into_iter()
+                    .filter(|rule| match mode {
+                        SelectorMatch::Exact => rule.source.selector == selector,
+                        SelectorMatch::Contains => rule.source.selector.contains(selector),
+                    })
+                    .map(|rule| CssSelector {
+                        path: rule.source.path,
+                        selector: rule.source.selector,
+                        conditions: rule.source.conditions,
+                        span: rule.source.span,
+                        declarations: rule
+                            .declarations
+                            .into_iter()
+                            .map(|declaration| declaration.source)
+                            .collect(),
+                    }),
+            );
+        }
+        Ok(CssSelectorSearch {
+            page: pagination.collect(rows.into_iter()),
+            diagnostics,
+        })
+    }
+
     /// Traces a CSS Modules selector to JSX and reports declarations that can
     /// compete on the same element. It does not choose a cascade winner.
     pub fn list_style_impact(
@@ -188,6 +289,17 @@ impl Project {
                             site.span,
                             &mut row.overrides,
                         );
+                        competitors.append_inline(
+                            &site.classes,
+                            &site.inline,
+                            &owner.0,
+                            StyleLocation {
+                                path: owner.0.clone(),
+                                span: site.span,
+                            },
+                            None,
+                            &mut row.inline_overrides,
+                        );
                     }
                 }
             }
@@ -202,7 +314,7 @@ impl Project {
             };
             for element in elements
                 .iter()
-                .filter(|site| site.intrinsic && site.forwards_class_name)
+                .filter(|site| site.intrinsic && (site.forwards_class_name || site.forwards_style))
             {
                 for (caller, edges) in &usage.consumers {
                     let Some(sites) = styles.get(caller) else {
@@ -211,25 +323,67 @@ impl Project {
                     for site in sites.iter().filter(|site| {
                         !site.intrinsic && edges.uses.iter().any(|edge| same_site(site, edge.span))
                     }) {
+                        let forwarded_classes = if element.forwards_class_name {
+                            site.classes.clone()
+                        } else {
+                            BTreeSet::new()
+                        };
                         let classes = element
                             .classes
-                            .union(&site.classes)
+                            .union(&forwarded_classes)
                             .cloned()
                             .collect::<BTreeSet<_>>();
                         if !classes.iter().any(uses_selection) {
                             continue;
                         }
                         let mut overrides = Vec::new();
-                        competitors.append(
-                            &classes,
-                            Some((site, &caller.0)),
-                            path,
-                            element.span,
-                            &mut overrides,
-                        );
-                        if !overrides.is_empty() {
+                        if element.forwards_class_name {
+                            competitors.append(
+                                &classes,
+                                Some((site, &caller.0)),
+                                path,
+                                element.span,
+                                &mut overrides,
+                            );
+                        }
+                        let forwarded_at = StyleLocation {
+                            path: caller.0.clone(),
+                            span: site.span,
+                        };
+                        let element_location = StyleLocation {
+                            path: path.clone(),
+                            span: element.span,
+                        };
+                        let mut inline_overrides = Vec::new();
+                        if element.forwards_style {
+                            competitors.append_inline(
+                                &classes,
+                                &site.inline,
+                                &caller.0,
+                                element_location,
+                                Some(forwarded_at),
+                                &mut inline_overrides,
+                            );
+                        } else {
+                            // The element's own `style` already competes with its
+                            // own classes in the component's row.
+                            let caller_only = forwarded_classes
+                                .difference(&element.classes)
+                                .cloned()
+                                .collect::<BTreeSet<_>>();
+                            competitors.append_inline(
+                                &caller_only,
+                                &element.inline,
+                                path,
+                                element_location,
+                                Some(forwarded_at),
+                                &mut inline_overrides,
+                            );
+                        }
+                        if !overrides.is_empty() || !inline_overrides.is_empty() {
                             let row = evidence.entry(caller.clone()).or_default();
                             row.overrides.extend(overrides);
+                            row.inline_overrides.extend(inline_overrides);
                             if row.via.is_none() && row.uses.is_empty() {
                                 row.via = Some(StyleLocation {
                                     path: caller.0.clone(),
@@ -287,6 +441,7 @@ impl Project {
                     degree: row.degree,
                     uses: row.uses,
                     overrides: row.overrides,
+                    inline_overrides: row.inline_overrides,
                     via: row.via,
                 }
             })
@@ -302,10 +457,6 @@ impl Project {
     }
 
     fn read_style_rules(&self, path: &str) -> Result<Vec<Rule>> {
-        ensure!(
-            !path.split('/').any(|part| part == "node_modules"),
-            "expected a project stylesheet"
-        );
         let file = self
             .root
             .join(path)
@@ -343,6 +494,56 @@ struct Competitors<'a> {
 }
 
 impl Competitors<'_> {
+    /// Adds selected rules on an element with `classes` that set a property
+    /// that a `style` declaration also sets to a different or unknown value.
+    fn append_inline(
+        &self,
+        classes: &BTreeSet<CssClass>,
+        inline: &[InlineStyle],
+        inline_path: &str,
+        element: StyleLocation,
+        forwarded_at: Option<StyleLocation>,
+        overrides: &mut Vec<InlineStyleOverride>,
+    ) {
+        if inline.is_empty() {
+            return;
+        }
+        for rule in self.rules.iter().filter(|rule| {
+            rule.compound
+                && rule.classes.iter().all(|name| {
+                    classes
+                        .iter()
+                        .any(|class| class.path == self.path && class.name == *name)
+                })
+        }) {
+            for declaration in rule.declarations.iter().filter(|decl| {
+                self.property
+                    .is_none_or(|name| name == decl.source.property)
+            }) {
+                for style in inline.iter().filter(|style| {
+                    style.property == declaration.source.property
+                        && style
+                            .value
+                            .as_deref()
+                            .is_none_or(|value| value_tokens(value) != declaration.value_tokens)
+                }) {
+                    overrides.push(InlineStyleOverride {
+                        rule: rule.source.clone(),
+                        declaration: declaration.source.clone(),
+                        inline: InlineStyleDeclaration {
+                            path: inline_path.into(),
+                            property: style.property.clone(),
+                            value: style.value.clone(),
+                            span: style.span,
+                        },
+                        element: element.clone(),
+                        forwarded_at: forwarded_at.clone(),
+                    });
+                }
+            }
+        }
+    }
+
     fn append(
         &mut self,
         classes: &BTreeSet<CssClass>,
@@ -679,6 +880,13 @@ fn read_value_tokens<'i>(
         }
     }
     Ok(())
+}
+
+fn value_tokens(value: &str) -> Vec<String> {
+    let mut input = ParserInput::new(value);
+    let mut tokens = Vec::new();
+    let _ = read_value_tokens(&mut Parser::new(&mut input), true, &mut tokens);
+    tokens
 }
 
 fn consume(input: &mut Parser<'_, '_>) {

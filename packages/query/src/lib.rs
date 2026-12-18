@@ -234,6 +234,7 @@ task!(
 );
 task!(ComponentImpactBatchTask, ComponentImpactBatch);
 task!(StyleImpactPageTask, StyleImpactPage);
+task!(CssSelectorPageTask, CssSelectorPage);
 task!(PackageDependentPageTask, PackageDependentPage);
 task!(PackageExportImpactTask, PackageExportImpactReport);
 task!(UsedPackageEntrypointPageTask, UsedPackageEntrypointPage);
@@ -698,6 +699,37 @@ pub fn list_component_impacts(
                 .map(|page| {
                     ComponentImpactPage::new(&paging, page, Vec::new(), ComponentImpact::from)
                 })
+                .collect(),
+            diagnostics: result.diagnostics,
+        })
+    })
+}
+
+/// Find selectors in project `.css` and `.module.css` files.
+#[napi]
+pub fn list_style_selectors(options: StyleSelectorOptions) -> AsyncTask<CssSelectorPageTask> {
+    CssSelectorPageTask::spawn(options.root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let mode = if options.contains.unwrap_or(false) {
+            query::SelectorMatch::Contains
+        } else {
+            query::SelectorMatch::Exact
+        };
+        let result = project.list_style_selectors(
+            &options.selector,
+            mode,
+            options.path.as_deref(),
+            paging.pagination(),
+        )?;
+        Ok(CssSelectorPage {
+            total_rows: int(result.page.total_rows),
+            page: int(paging.number),
+            page_size: int(paging.size.unwrap_or(result.page.total_rows)),
+            rows: result
+                .page
+                .rows
+                .into_iter()
+                .map(CssSelector::from)
                 .collect(),
             diagnostics: result.diagnostics,
         })

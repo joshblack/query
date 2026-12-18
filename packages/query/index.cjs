@@ -65,6 +65,7 @@ exports.listComponentImpact = binding.listComponentImpact;
 exports.listComponentImpacts = binding.listComponentImpacts;
 exports.listComponentReuse = binding.listComponentReuse;
 exports.listStyleImpact = binding.listStyleImpact;
+exports.listStyleSelectors = binding.listStyleSelectors;
 exports.listModuleComponents = binding.listModuleComponents;
 exports.listModuleDependencies = binding.listModuleDependencies;
 exports.listModuleExportDependents = binding.listModuleExportDependents;

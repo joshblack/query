@@ -21,7 +21,7 @@ not a prerequisite for every operation.
 | Find files that use an export from a module or workspace package | [Module exports](references/modules.md#listmoduleexportdependents), [Workspace entrypoints](references/workspaces.md#listworkspaceentrypointexportdependents) |
 | Find public component exports, list components, read props or render trees, or measure reuse | [Components](references/components.md)                                    |
 | Find what to test after changing several components                | [Component impact](references/components.md#listcomponentimpacts)                      |
-| Trace CSS Modules class use or find possible overrides              | [CSS Modules](references/styles.md)                                                      |
+| Find CSS selectors, trace CSS Modules class use, or find possible `className` and `style` overrides | [Styles](references/styles.md)                    |
 | Find package versions and exports, or trace exact export impact    | [Packages](references/packages.md)                                                      |
 | Interpret an error or a `diagnostics` entry                        | [Queries](references/queries.md#errors-and-diagnostics)                                 |
 

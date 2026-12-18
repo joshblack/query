@@ -595,6 +595,12 @@ impl Project {
         self.walk_modules(directory, true)
     }
 
+    pub(crate) fn stylesheet_files(&self, directory: &str) -> Result<BTreeSet<String>> {
+        self.walk_files(directory, true, |path| {
+            path.extension().and_then(|extension| extension.to_str()) == Some("css")
+        })
+    }
+
     /// Package `exports` can point at build output that ignore files hide from
     /// source discovery, so expanding them uses no ignore rules.
     pub(crate) fn export_target_files(&self, directory: &str) -> Result<BTreeSet<String>> {
@@ -602,6 +608,15 @@ impl Project {
     }
 
     fn walk_modules(&self, directory: &str, ignore_rules: bool) -> Result<BTreeSet<String>> {
+        self.walk_files(directory, ignore_rules, is_module)
+    }
+
+    fn walk_files(
+        &self,
+        directory: &str,
+        ignore_rules: bool,
+        accept: fn(&Path) -> bool,
+    ) -> Result<BTreeSet<String>> {
         let target = self.root.join(directory);
         let snapshot_root = self.snapshot_root.as_deref().filter(|_| ignore_rules);
         let mut builder = WalkBuilder::new(snapshot_root.unwrap_or(&target));
@@ -627,7 +642,7 @@ impl Project {
                 if is_dir {
                     return !matches!(entry.file_name().to_str(), Some("node_modules" | ".git"));
                 }
-                is_module(path)
+                accept(path)
             })
             .build();
         let mut files = BTreeSet::new();

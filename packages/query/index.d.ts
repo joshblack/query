@@ -261,6 +261,22 @@ export interface CssRule {
   span: Span;
 }
 
+export interface CssSelector {
+  path: string;
+  selector: string;
+  conditions: Array<string>;
+  span: Span;
+  declarations: Array<CssDeclaration>;
+}
+
+export interface CssSelectorPage {
+  rows: Array<CssSelector>;
+  totalRows: number;
+  page: number;
+  pageSize: number;
+  diagnostics: Array<string>;
+}
+
 export type DependencyKind =
   | "dependencies"
   | "devDependencies"
@@ -347,6 +363,23 @@ export interface ImportPage {
   pageSize: number;
   /** Problems the query skipped over, such as modules that failed to parse. */
   diagnostics: Array<string>;
+}
+
+export interface InlineStyleDeclaration {
+  path: string;
+  /** The CSS property name, such as `background-color` for `backgroundColor`. */
+  property: string;
+  /** The CSS value React writes. Absent when the value is not static. */
+  value?: string;
+  span: Span;
+}
+
+export interface InlineStyleOverride {
+  rule: CssRule;
+  declaration: CssDeclaration;
+  inline: InlineStyleDeclaration;
+  element: StyleLocation;
+  forwardedAt?: StyleLocation;
 }
 
 export interface JsDoc {
@@ -461,6 +494,9 @@ export declare function listProjectComponents(
 
 /** Trace a CSS Modules selector to JSX and find possible declaration overrides. */
 export declare function listStyleImpact(options: StyleImpactOptions): Promise<StyleImpactPage>;
+
+/** Find selectors in project `.css` and `.module.css` files. */
+export declare function listStyleSelectors(options: StyleSelectorOptions): Promise<CssSelectorPage>;
 
 /** Lists the entrypoints of a package version that the project imports. */
 export declare function listUsedPackageEntrypoints(
@@ -900,6 +936,7 @@ export interface StyleImpact {
   degree: number;
   uses: Array<CssClassUse>;
   overrides: Array<StyleOverride>;
+  inlineOverrides: Array<InlineStyleOverride>;
   via?: StyleLocation;
 }
 
@@ -937,6 +974,21 @@ export interface StyleOverride {
   competingDeclaration: CssDeclaration;
   element: StyleLocation;
   forwardedAt?: StyleLocation;
+}
+
+export interface StyleSelectorOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  /** Selector text as written in the stylesheet. */
+  selector: string;
+  /** Match selectors that contain the text instead of the exact selector. */
+  contains?: boolean;
+  /** Only search this project-relative directory. */
+  path?: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
 }
 
 export type TargetResolution = "resolved" | "missing-export" | "not-installed";

@@ -38,6 +38,18 @@ enum Request {
     ListUsedPackageEntrypoints(PackageArgs),
     ListUsedPackageExports(UsedPackageExportArgs),
     ListPackageExportDependents(PackageImportArgs),
+    ListStyleSelectors(StyleSelectorArgs),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StyleSelectorArgs {
+    selector: String,
+    #[serde(default)]
+    contains: bool,
+    path: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +152,14 @@ impl Request {
             }
             Self::ListComponentImpact(args) => {
                 ensure!(!args.component.is_empty(), "expected a component name");
+                Ok(())
+            }
+            Self::ListStyleSelectors(args) => {
+                ensure!(!args.selector.trim().is_empty(), "expected a selector");
+                ensure!(
+                    args.path.as_deref().is_none_or(is_relative_path),
+                    "expected a relative path"
+                );
                 Ok(())
             }
             Self::ListComponents(args)
@@ -395,6 +415,13 @@ fn package_fixtures() -> Result<()> {
                 | Request::ListUsedPackageExports(_)
                 | Request::ListPackageExportDependents(_)
         )
+    })
+}
+
+#[test]
+fn style_fixtures() -> Result<()> {
+    assert_fixtures("style", |request| {
+        matches!(request, Request::ListStyleSelectors(_))
     })
 }
 
@@ -1085,6 +1112,24 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
     let pagination =
         |offset: Option<usize>, limit| Pagination::new(offset.unwrap_or_default(), limit);
     Ok(match request {
+        Request::ListStyleSelectors(args) => (
+            serde_json::to_value(
+                project
+                    .list_style_selectors(
+                        &args.selector,
+                        if args.contains {
+                            query::SelectorMatch::Contains
+                        } else {
+                            query::SelectorMatch::Exact
+                        },
+                        args.path.as_deref(),
+                        pagination(args.offset, args.limit),
+                    )?
+                    .page
+                    .rows,
+            )?,
+            expected("style")?,
+        ),
         Request::ListComponentImpact(args) => (
             serde_json::to_value(
                 project

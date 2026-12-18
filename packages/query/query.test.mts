@@ -21,6 +21,7 @@ const {
   listPackageExportImpact,
   listProjectComponents,
   listStyleImpact,
+  listStyleSelectors,
   listUsedPackageEntrypoints,
   listUsedPackageExports,
   listWorkspaceComponents,
@@ -248,6 +249,23 @@ test("pages CSS selector impact without dropping the selector source", async () 
   });
   expect(missing.rules).toStrictEqual([]);
   expect(missing.rows).toStrictEqual([]);
+});
+
+test("searches stylesheets by selector text", async () => {
+  const root = fixture("css-style-overrides");
+  const exact = await listStyleSelectors({ root, selector: ".root" });
+  expect(exact.rows.map((row) => row.selector)).toStrictEqual([".root"]);
+  const contained = await listStyleSelectors({
+    root,
+    selector: ".root",
+    contains: true,
+    page: 2,
+    pageSize: 1,
+  });
+  expect(contained).toMatchObject({
+    totalRows: 2,
+    rows: [{ path: "Card.module.css", selector: ".root:hover", declarations: [{ value: "gray" }] }],
+  });
 });
 
 test("links a used package export to its transitive component consumers", async () => {

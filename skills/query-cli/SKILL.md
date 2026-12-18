@@ -68,6 +68,7 @@ npx @joshblack/query-cli --version       # not installed
 | Which components are reused the most?                        | `query component reuse list`                                            |
 | Who renders a component, or passes a prop to it?             | `query component impact list <Name> [--package <pkg>] [--prop <prop>]`  |
 | What does changing a CSS Modules rule affect?                | `query style impact <file.module.css> '<selector>' [--property <prop>]` |
+| Where is a CSS selector defined?                             | `query style selectors '<selector>' [--contains] [--path <dir>]`        |
 | Which external packages and versions does the project use?   | `query package list`, `query workspace package list <workspace>`        |
 | Which exports of a package does the project use?             | `query package export list <pkg> <version>`                             |
 | Who imports a package export, including through barrels?     | `query package export dependent list <pkg> <version> <subpath> <name>`  |
@@ -101,8 +102,9 @@ npx @joshblack/query-cli --version       # not installed
 - The CLI does not filter rows. Filter with `jq`.
 - `component impact list` matches by name. Pass `--package` for a component
   from a package so local components with the same name do not match.
-- `style impact` reports competing rules in `overrides`. It does not tell
-  which rule wins in the browser.
+- `style impact` reports competing rules in `overrides` and competing
+  `style` prop declarations in `inlineOverrides`. It does not tell which
+  declaration wins in the browser.
 
 ## Resolve IDs to paths
 
