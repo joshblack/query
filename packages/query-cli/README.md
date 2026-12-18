@@ -170,6 +170,7 @@ const workspaces = JSON.parse(
 | [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
 | [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
+| [`query component lookup list`](#query-component-lookup-list)                       | Find public component exports across package versions or a workspace                    |
 | [`query style impact`](#query-style-impact)                                         | Trace a CSS Modules selector to JSX uses and find possible overrides                    |
 | [`query package list`](#query-package-list)                                         | List direct external packages across the project                                        |
 | [`query package entrypoint list`](#query-package-entrypoint-list)                   | List public entrypoints of an installed package                                         |
@@ -177,8 +178,10 @@ const workspaces = JSON.parse(
 | [`query package entrypoint export list`](#query-package-entrypoint-export-list)     | List the exports of a public package entrypoint                                         |
 | [`query package export list`](#query-package-export-list)                           | List package exports detected in project usage                                          |
 | [`query package export dependent list`](#query-package-export-dependent-list)       | List workspaces, modules, and components that use an export, following local re-exports |
+| [`query package export impact list`](#query-package-export-impact-list)             | Report exact-export dependents, JSX impact, sites, and scan coverage                    |
 | [`query package dependent list`](#query-package-dependent-list)                     | List workspaces and modules that depend on a package                                    |
 | [`query package import-dependent list`](#query-package-import-dependent-list)       | List modules and components that reference a package export                             |
+| [`query batch export impact list`](#query-batch-export-impact-list)                   | Run exact-export impact reports across repositories                                     |
 
 ### Workspace commands
 
@@ -1135,6 +1138,50 @@ query component impact list Button --package @fixture/ui --prop size --page 1 --
 
 `degree` is 1 for direct consumers and higher for downstream consumers. `evidence` tells how the consumer was matched, such as `explicit-prop` or `possible-spread`.
 
+#### `query component lookup list`
+
+Find every public package or workspace export with a given name.
+
+```text
+query component lookup list [OPTIONS] <NAME>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<NAME>`                | Public export name                                                                |
+| `--package <PACKAGE>`   | Search matching entrypoints across installed package versions                     |
+| `--workspace <WORKSPACE>` | Search public entrypoints from one workspace                                      |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+Set exactly one of `--package` or `--workspace`. The query returns each
+matching candidate separately, including the public subpath and defining
+selector when it can resolve one.
+
+<!-- fixture: release-impact -->
+
+```bash
+query component lookup list Button --package @fixture/ui --page 1 --per-page 1
+```
+
+```json
+{
+  "rows": [
+    {
+      "package": "@fixture/ui",
+      "version": "1.0.0",
+      "workspace": null,
+      "subpath": "./controls",
+      "exportedName": "Button",
+      "definingSelector": "node_modules/@fixture/ui/button.js#Button"
+    }
+  ],
+  "totalRows": 3,
+  "page": 1,
+  "pageSize": 1
+}
+```
+
 ### Style commands
 
 #### `query style impact`
@@ -1461,6 +1508,155 @@ query package export dependent list @fixture/ui 1.2.0 ./controls Button --page 1
 
 Unlike [`query package import-dependent list`](#query-package-import-dependent-list), this command follows local re-exports, so it also finds modules that import the export through a barrel file.
 
+#### `query package export impact list`
+
+Report dependents, JSX impact, source sites, and coverage for one exact public
+export of a package version.
+
+```text
+query package export impact list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH> <IMPORTED>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<PACKAGE>`             | External package name                                                             |
+| `<VERSION>`             | Exact package version                                                             |
+| `<SUBPATH>`             | Public package subpath (. for the root)                                           |
+| `<IMPORTED>`            | Exported name (not the local import alias)                                        |
+| `--prop <PROP>`         | Only match render sites passing this prop or spreading props                     |
+| `--strict`              | Fail when the target is unresolved or any module is skipped                      |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+The report keeps the exact target and scan coverage with four paginated
+collections: `dependents`, `traceSites`, concise `components`, and every JSX
+`sites` row. An empty result is not complete when `coverage.complete` is false.
+
+<!-- fixture: release-impact -->
+
+```bash
+query package export impact list @fixture/ui 1.0.0 ./controls Button --page 1 --per-page 1
+```
+
+```json
+{
+  "target": {
+    "package": "@fixture/ui",
+    "version": "1.0.0",
+    "subpath": "./controls",
+    "binding": "Button",
+    "resolution": "resolved"
+  },
+  "coverage": {
+    "filesScanned": 8,
+    "filesSkipped": [
+      {
+        "path": "packages/v1/broken.tsx",
+        "reason": "Expected `:` but found `<`"
+      }
+    ],
+    "complete": false
+  },
+  "dependents": {
+    "rows": [
+      {
+        "kind": "workspace",
+        "id": "w_Shj75uzZzPc"
+      }
+    ],
+    "totalRows": 5,
+    "page": 1,
+    "pageSize": 1
+  },
+  "traceSites": {
+    "rows": [
+      {
+        "path": "packages/v1/base.tsx",
+        "localName": "LocalButton",
+        "imported": "Button",
+        "exported": null,
+        "evidence": "import",
+        "span": {
+          "start": {
+            "line": 1,
+            "column": 1
+          },
+          "end": {
+            "line": 1,
+            "column": 62
+          }
+        },
+        "trace": [
+          "@fixture/ui@1.0.0:./controls#Button",
+          "packages/v1/base.tsx"
+        ]
+      }
+    ],
+    "totalRows": 3,
+    "page": 1,
+    "pageSize": 1
+  },
+  "components": {
+    "rows": [
+      {
+        "id": "c_Shj75uzZzPc5xHLICEirKgfe0oM3VA3A0",
+        "moduleId": "m_Shj75uzZzPc5xHLICEirKg",
+        "path": "packages/v1/base.tsx",
+        "binding": "Wrapper",
+        "degree": 1,
+        "evidence": "direct-render",
+        "span": {
+          "start": {
+            "line": 8,
+            "column": 7
+          },
+          "end": {
+            "line": 8,
+            "column": 22
+          }
+        }
+      }
+    ],
+    "totalRows": 3,
+    "page": 1,
+    "pageSize": 1
+  },
+  "sites": {
+    "rows": [
+      {
+        "id": "c_Shj75uzZzPc5xHLICEirKgfe0oM3VA3A0",
+        "moduleId": "m_Shj75uzZzPc5xHLICEirKg",
+        "path": "packages/v1/base.tsx",
+        "binding": "Wrapper",
+        "localName": "LocalButton",
+        "degree": 1,
+        "evidence": "direct-render",
+        "span": {
+          "start": {
+            "line": 8,
+            "column": 7
+          },
+          "end": {
+            "line": 8,
+            "column": 22
+          }
+        },
+        "trace": [
+          {
+            "path": "packages/v1/base.tsx",
+            "binding": "Wrapper",
+            "localName": "LocalButton"
+          }
+        ]
+      }
+    ],
+    "totalRows": 4,
+    "page": 1,
+    "pageSize": 1
+  }
+}
+```
+
 #### `query package dependent list`
 
 List workspaces and modules that depend on a package.
@@ -1554,6 +1750,169 @@ query package import-dependent list @fixture/ui 1.2.0 ./feature t1
 ```
 
 Only direct imports count. Use [`query package export dependent list`](#query-package-export-dependent-list) to follow re-exports.
+
+#### `query batch export impact list`
+
+Run the same exact-export impact workflow for repositories described in a JSON
+manifest. Each result remains nested under its repository name and commit;
+opaque IDs are never combined across roots.
+
+```text
+query batch export impact list [OPTIONS] <MANIFEST>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<MANIFEST>`            | JSON file containing `repositories` with name, root, commit, package, version, subpath, and binding |
+| `--prop <PROP>`         | Only match render sites passing this prop or spreading props                     |
+| `--strict`              | Return failure when any target is unresolved or scan is incomplete                |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+The manifest path is resolved from `--root` (the current directory by
+default). Relative repository roots are resolved from the manifest's
+directory. With `--strict`, each repository still includes its coverage
+report, and the command exits with an error if any target is unresolved or
+report is incomplete.
+
+<!-- fixture: release-impact -->
+
+```bash
+query batch export impact list batch.json --page 1 --per-page 1
+```
+
+```json
+[
+  {
+    "repository": "consumer-v1",
+    "root": ".",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "target": {
+      "package": "@fixture/ui",
+      "version": "1.0.0",
+      "subpath": "./controls",
+      "binding": "Button"
+    },
+    "report": {
+      "target": {
+        "package": "@fixture/ui",
+        "version": "1.0.0",
+        "subpath": "./controls",
+        "binding": "Button",
+        "resolution": "resolved"
+      },
+      "coverage": {
+        "filesScanned": 8,
+        "filesSkipped": [
+          {
+            "path": "packages/v1/broken.tsx",
+            "reason": "Expected `:` but found `<`"
+          }
+        ],
+        "complete": false
+      },
+      "dependents": {
+        "rows": [
+          {
+            "kind": "workspace",
+            "id": "w_Shj75uzZzPc"
+          }
+        ],
+        "totalRows": 5,
+        "page": 1,
+        "pageSize": 1
+      },
+      "traceSites": {
+        "rows": [
+          {
+            "path": "packages/v1/base.tsx",
+            "localName": "LocalButton",
+            "imported": "Button",
+            "exported": null,
+            "evidence": "import",
+            "span": {
+              "start": {
+                "line": 1,
+                "column": 1
+              },
+              "end": {
+                "line": 1,
+                "column": 62
+              }
+            },
+            "trace": [
+              "@fixture/ui@1.0.0:./controls#Button",
+              "packages/v1/base.tsx"
+            ]
+          }
+        ],
+        "totalRows": 3,
+        "page": 1,
+        "pageSize": 1
+      },
+      "components": {
+        "rows": [
+          {
+            "id": "c_Shj75uzZzPc5xHLICEirKgfe0oM3VA3A0",
+            "moduleId": "m_Shj75uzZzPc5xHLICEirKg",
+            "path": "packages/v1/base.tsx",
+            "binding": "Wrapper",
+            "degree": 1,
+            "evidence": "direct-render",
+            "span": {
+              "start": {
+                "line": 8,
+                "column": 7
+              },
+              "end": {
+                "line": 8,
+                "column": 22
+              }
+            }
+          }
+        ],
+        "totalRows": 3,
+        "page": 1,
+        "pageSize": 1
+      },
+      "sites": {
+        "rows": [
+          {
+            "id": "c_Shj75uzZzPc5xHLICEirKgfe0oM3VA3A0",
+            "moduleId": "m_Shj75uzZzPc5xHLICEirKg",
+            "path": "packages/v1/base.tsx",
+            "binding": "Wrapper",
+            "localName": "LocalButton",
+            "degree": 1,
+            "evidence": "direct-render",
+            "span": {
+              "start": {
+                "line": 8,
+                "column": 7
+              },
+              "end": {
+                "line": 8,
+                "column": 22
+              }
+            },
+            "trace": [
+              {
+                "path": "packages/v1/base.tsx",
+                "binding": "Wrapper",
+                "localName": "LocalButton"
+              }
+            ]
+          }
+        ],
+        "totalRows": 4,
+        "page": 1,
+        "pageSize": 1
+      }
+    },
+    "error": null
+  }
+]
+```
 
 ## License
 

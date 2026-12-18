@@ -22,9 +22,16 @@ pub use entrypoints::WorkspaceEntrypoint;
 pub use exports::{Export, ExportKind};
 pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
-pub use insights::{ComponentAnalysis, ComponentImpact, ComponentReuse, ImpactEvidence};
-pub use package_usage::{UsedPackageEntrypoint, UsedPackageExport};
-pub use packages::{PackageDependent, PackageEntrypoint};
+pub use insights::{
+    ComponentAnalysis, ComponentImpact, ComponentImpactSite, ComponentReuse, ImpactCoverage,
+    ImpactEvidence, ImpactTraceStep, PackageExportImpactAnalysis, PackageExportImpactTarget,
+    TargetResolution,
+};
+pub use package_usage::{
+    PackageExportTraceEvidence, PackageExportTraceSite, SkippedModule, UsedPackageEntrypoint,
+    UsedPackageExport,
+};
+pub use packages::{ComponentExportCandidate, PackageDependent, PackageEntrypoint};
 pub use pagination::{ListPage, Pagination};
 pub use project::{
     ModuleSource, Package, Project, Workspace, WorkspaceDependency, WorkspaceModule,

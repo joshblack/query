@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     ComponentId, Export, ListPage, ModuleId, Pagination, Project, WorkspaceId,
     entrypoints::Targets,
-    exports,
+    exports::{self, ExportReader},
     project::{Manifest, normalize},
     syntax::{InvalidModule, import_binding, parse},
 };
@@ -20,6 +20,17 @@ pub struct PackageEntrypoint {
     pub module_id: ModuleId,
     #[serde(skip)]
     pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentExportCandidate {
+    pub package: Option<String>,
+    pub version: Option<String>,
+    pub workspace: Option<WorkspaceId>,
+    pub subpath: String,
+    pub exported_name: String,
+    pub defining_selector: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +52,113 @@ pub enum PackageDependent {
 }
 
 impl Project {
+    /// Finds public export candidates by name across package versions or one workspace.
+    pub fn list_component_export_candidates(
+        &self,
+        package: Option<&str>,
+        workspace: Option<&WorkspaceId>,
+        exported_name: &str,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentExportCandidate>> {
+        ensure!(
+            package.is_some() ^ workspace.is_some(),
+            "select exactly one package or workspace"
+        );
+        ensure!(!exported_name.is_empty(), "expected a public export name");
+        let mut candidates = BTreeMap::new();
+        let mut reader = ExportReader::new(self);
+        if let Some(package) = package {
+            validate_name(package)?;
+            let versions: BTreeSet<_> = self
+                .list_packages(Pagination::default())?
+                .rows
+                .into_iter()
+                .filter(|candidate| candidate.name == package)
+                .map(|candidate| candidate.version)
+                .collect();
+            for version in versions {
+                let entrypoints =
+                    match self.list_package_entrypoints(package, &version, Pagination::default()) {
+                        Ok(entrypoints) => entrypoints,
+                        Err(error) if format!("{error:#}").contains("is not installed") => continue,
+                        Err(error) => return Err(error),
+                    };
+                for entrypoint in entrypoints.rows {
+                    let exports = self.list_package_entrypoint_exports(
+                        package,
+                        &version,
+                        &entrypoint.subpath,
+                        Pagination::default(),
+                    )?;
+                    for export in exports.rows {
+                        if export.binding != exported_name
+                            || export.export_kind != crate::ExportKind::Value
+                        {
+                            continue;
+                        }
+                        let defining_selector = reader
+                            .value_origin(&export.path, &export.binding)?
+                            .map(|(path, binding)| format!("{path}#{binding}"));
+                        let row = ComponentExportCandidate {
+                            package: Some(package.into()),
+                            version: Some(version.clone()),
+                            workspace: None,
+                            subpath: entrypoint.subpath.clone(),
+                            exported_name: export.binding,
+                            defining_selector,
+                        };
+                        candidates.insert(
+                            (
+                                row.package.clone(),
+                                row.version.clone(),
+                                row.subpath.clone(),
+                                row.exported_name.clone(),
+                            ),
+                            row,
+                        );
+                    }
+                }
+            }
+        } else if let Some(workspace) = workspace {
+            for entrypoint in self
+                .list_workspace_entrypoints(workspace, Pagination::default())?
+                .rows
+            {
+                for export in self
+                    .list_workspace_entrypoint_exports(&entrypoint.id, Pagination::default())?
+                    .rows
+                {
+                    if export.binding != exported_name
+                        || export.export_kind != crate::ExportKind::Value
+                    {
+                        continue;
+                    }
+                    let defining_selector = reader
+                        .value_origin(&export.path, &export.binding)?
+                        .map(|(path, binding)| format!("{path}#{binding}"));
+                    let row = ComponentExportCandidate {
+                        package: None,
+                        version: None,
+                        workspace: Some(*workspace),
+                        subpath: entrypoint.subpath.clone(),
+                        exported_name: export.binding,
+                        defining_selector,
+                    };
+                    candidates.insert(
+                        (
+                            row.package.clone(),
+                            row.version.clone(),
+                            row.subpath.clone(),
+                            row.exported_name.clone(),
+                        ),
+                        row,
+                    );
+                }
+            }
+        }
+        Ok(pagination.collect(candidates.into_values()))
+    }
+
     /// Lists public entrypoints of an installed package version.
     pub fn list_package_entrypoints(
         &self,
@@ -84,6 +202,45 @@ impl Project {
             })?;
         let path = self.entrypoint_module(&directory, subpath, &target)?;
         exports::list(self, &path, pagination)
+    }
+
+    pub(crate) fn package_export_is_component(
+        &self,
+        package: &str,
+        version: &str,
+        subpath: &str,
+        binding: &str,
+    ) -> Result<Option<bool>> {
+        validate_name(package)?;
+        crate::package_usage::validate_subpath(subpath)?;
+        let mut directories = vec![".".to_owned()];
+        for workspace in self.manifests() {
+            let (path, _) = workspace?;
+            if path != "." {
+                directories.push(path.to_owned());
+            }
+        }
+        for directory in directories {
+            let Some((package_path, manifest)) = self.installed_package(&directory, package)?
+            else {
+                continue;
+            };
+            if manifest.version.as_deref() != Some(version) {
+                continue;
+            }
+            let Some((Some(target), _)) = Targets::from_manifest(&manifest).find(subpath) else {
+                return Ok(Some(false));
+            };
+            let path = match self.entrypoint_module(&package_path, subpath, &target) {
+                Ok(path) => path,
+                Err(_) => return Ok(Some(false)),
+            };
+            let exports = exports::list(self, &path, Pagination::default())?;
+            return Ok(Some(exports.rows.iter().any(|export| {
+                export.binding == binding && export.export_kind == crate::ExportKind::Value
+            })));
+        }
+        Ok(None)
     }
 
     /// Lists workspaces declaring a package and modules importing that version.

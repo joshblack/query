@@ -222,6 +222,35 @@ fn style_impact_resolves_explicit_local_scope_and_custom_property_blocks() -> Re
 }
 
 #[test]
+fn strict_batch_impact_keeps_incomplete_reports_and_returns_failure() -> Result<()> {
+    let root = fixture("release-impact");
+    let output = Command::new(env!("CARGO_BIN_EXE_query"))
+        .arg("--root")
+        .arg(&root)
+        .args([
+            "batch",
+            "export",
+            "impact",
+            "list",
+            "batch.json",
+            "--strict",
+        ])
+        .output()?;
+    ensure!(
+        !output.status.success(),
+        "strict batch impact unexpectedly succeeded"
+    );
+    let reports: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(reports[0]["report"]["target"]["resolution"], "resolved");
+    assert_eq!(reports[0]["report"]["coverage"]["complete"], false);
+    assert_eq!(
+        reports[0]["error"],
+        "target resolution or scan coverage is incomplete"
+    );
+    Ok(())
+}
+
+#[test]
 fn list_commands_share_pagination() -> Result<()> {
     type Query = fn(&Project, Pagination) -> Result<(Value, usize)>;
     let cases: &[(&str, &[&str], Query)] = &[

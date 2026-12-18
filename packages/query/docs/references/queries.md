@@ -60,6 +60,7 @@ an error.
 | `listComponentDependencies`      | `component`                                  | `DependencyOptions`            | [Components](components.md#listcomponentdependencies)                      |
 | `listComponentReuse`             |                                              | `PageOptions`                  | [Components](components.md#listcomponentreuse)                             |
 | `listComponentImpact`            | `component` (ID, `<path>#<binding>`, or name) | `ComponentImpactOptions`       | [Components](components.md#listcomponentimpact)                            |
+| `listComponentExportCandidates`  | `exportedName`                               | `ComponentExportCandidateOptions` | [Components](components.md#listcomponentexportcandidates)                |
 | `listPackages`                   |                                              | `PageOptions`                  | [Packages](packages.md#listpackages-and-listworkspacepackages)             |
 | `listPackageEntrypoints`         | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listpackageentrypoints)                             |
 | `listPackageEntrypointExports`   | `name`, `version`, `subpath`                 | `PageOptions`                  | [Packages](packages.md#listpackageentrypointexports)                       |
@@ -68,6 +69,7 @@ an error.
 | `listUsedPackageEntrypoints`     | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listusedpackageentrypoints)                         |
 | `listUsedPackageExports`         | `name`, `version`                            | `UsedPackageExportsOptions`    | [Packages](packages.md#listusedpackageexports)                             |
 | `listPackageExportDependents`    | `name`, `version`, `subpath`, `imported`     | `PageOptions`                  | [Packages](packages.md#listpackageexportdependents)                        |
+| `listPackageExportImpact`        | `name`, `version`, `subpath`, `imported`     | `PackageExportImpactOptions`   | [Packages](packages.md#listpackageexportimpact)                            |
 
 Every options type has `page` and `pageSize`. The others add:
 
@@ -75,6 +77,8 @@ Every options type has `page` and `pageSize`. The others add:
 | :-------------------------- | :------------------------------------------------------- |
 | `DependencyOptions`         | `maxDepth`, the deepest `degree` to include              |
 | `ComponentImpactOptions`    | `package` and `prop`, see [Components](components.md#listcomponentimpact) |
+| `ComponentExportCandidateOptions` | `package` or `workspace`, see [Components](components.md#listcomponentexportcandidates) |
+| `PackageExportImpactOptions` | `prop` and `strict`, see [Packages](packages.md#listpackageexportimpact) |
 | `UsedPackageExportsOptions` | `subpath`, to list exports of one entrypoint             |
 
 ## Results

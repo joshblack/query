@@ -382,6 +382,47 @@ Ranks every rendered component by how many project components render it.
   binding.
 - Modules with syntax errors are skipped and reported in `diagnostics`.
 
+## `listComponentExportCandidates`
+
+Find every matching public value export in installed package versions or one
+workspace. The public name can be an alias; `definingSelector` points to the
+local module and binding when Query can resolve it.
+
+```ts
+const candidates = await listComponentExportCandidates(root, "Button", {
+  package: "@fixture/ui",
+});
+
+const workspaceCandidates = await listComponentExportCandidates(
+  root,
+  "PublicButton",
+  { workspace: "packages/ui" },
+);
+```
+
+```json
+{
+  "rows": [
+    {
+      "package": "@fixture/ui",
+      "version": "1.2.0",
+      "subpath": "./controls",
+      "exportedName": "Button",
+      "definingSelector": "node_modules/@fixture/ui/src/button.js#Button"
+    }
+  ],
+  "totalRows": 1,
+  "page": 1,
+  "pageSize": 1,
+  "diagnostics": []
+}
+```
+
+Set exactly one of `package` or `workspace`. Package lookup returns candidates
+for every installed version and public entrypoint that exports the requested
+value name; workspace lookup checks all public entrypoints from that workspace.
+Rows keep each candidate separate rather than selecting one based on name.
+
 ## `listComponentImpact`
 
 Lists project components that render the target, directly or through other
