@@ -18,6 +18,12 @@
     "degree": 1
   },
   {
+    "id": "@listing.tsx#L",
+    "binding": "L",
+    "moduleId": "@listing.tsx",
+    "degree": 1
+  },
+  {
     "id": "@more.tsx#M",
     "binding": "M",
     "moduleId": "@more.tsx",
@@ -27,6 +33,12 @@
     "id": "@pages.tsx#P",
     "binding": "P",
     "moduleId": "@pages.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@shelf.tsx#S",
+    "binding": "S",
+    "moduleId": "@shelf.tsx",
     "degree": 1
   }
 ]

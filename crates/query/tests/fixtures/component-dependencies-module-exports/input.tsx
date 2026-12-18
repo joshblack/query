@@ -1,7 +1,9 @@
 import { A } from './a'
+import { Shelf } from './catalog'
 import * as More from './more'
 
-export { A, More }
+export { A, More, Shelf }
+export { Catalog } from './catalog'
 export { B } from './b'
 export * from './c'
 export * from './c2'
