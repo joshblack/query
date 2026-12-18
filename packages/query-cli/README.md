@@ -1168,8 +1168,8 @@ query component dependency list input.tsx#T1 --max-depth 1
 `degree` is the number of render hops from the selected component.
 
 The binding can be a value that is not a component, such as a route config.
-Pass a module without `#` to start from its exports and top-level statements,
-such as `registerApp("name", () => App)`.
+Pass a module without `#` to start from its exports, including re-exports, and
+top-level statements, such as `registerApp("name", () => App)`.
 
 <!-- fixture: component-dependencies-module -->
 
@@ -1187,15 +1187,27 @@ query component dependency list input.tsx
       "degree": 1
     },
     {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryo7O-nsgpLJqE",
+      "binding": "T4",
+      "moduleId": "m_AAAAAAAAAAAcpV9xO84ryo",
+      "degree": 1
+    },
+    {
       "id": "c_AAAAAAAAAAAMbgzi1gX07kv1H9vYBF33c",
       "binding": "T1",
       "moduleId": "m_AAAAAAAAAAAMbgzi1gX07k",
       "degree": 1
+    },
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryoChM8ACIpjO0",
+      "binding": "T5",
+      "moduleId": "m_AAAAAAAAAAAcpV9xO84ryo",
+      "degree": 2
     }
   ],
-  "totalRows": 2,
+  "totalRows": 4,
   "page": 1,
-  "pageSize": 2
+  "pageSize": 4
 }
 ```
 

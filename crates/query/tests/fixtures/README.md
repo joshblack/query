@@ -201,8 +201,8 @@ that a `.then` callback or a string argument after the loader selects.
 Non-component values, such as maps and wrapper calls, pass references through
 to components without adding a degree.
 The selected binding can be a non-component value. A module placeholder
-without `#`, such as `@input.tsx`, starts from the module's exports and the
-references in its top-level statements.
+without `#`, such as `@input.tsx`, starts from the module's exports, including
+re-exports, and the references in its top-level statements.
 Only components appear in the results, each once, and the starting component
 is excluded. Results sort by degree, then module path and binding, before
 pagination.

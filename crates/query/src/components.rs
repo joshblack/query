@@ -1185,29 +1185,15 @@ impl<'a> Components<'a> {
             .collect();
         let mut references = Symbols::new(self.scoping);
         for statement in &program.body {
-            if !matches!(
-                statement,
-                Statement::ImportDeclaration(_)
-                    | Statement::ExportNamedDeclaration(_)
-                    | Statement::ExportDefaultDeclaration(_)
-                    | Statement::ExportAllDeclaration(_)
-            ) && !statement.is_declaration()
-            {
+            if !statement.is_module_declaration() && !statement.is_declaration() {
                 references.visit_statement(statement);
             }
         }
-        let mut edges = self.edges(&imports, references);
-        edges.extend(
-            self.exports
-                .values()
-                .filter_map(|key| self.definitions.get(key))
-                .map(|definition| ComponentReference::Local(definition.binding.into())),
-        );
         definitions.insert(
             MODULE_NODE.to_owned(),
             GraphNode {
                 component: false,
-                references: edges,
+                references: self.edges(&imports, references),
             },
         );
         let default_binding = self
@@ -1328,8 +1314,9 @@ impl<'a> Value<'a> {
     }
 }
 
-/// The graph node for a module's exports and top-level statements. An empty
-/// name cannot collide with a binding.
+/// The graph node for a module's top-level statements. Its exports are added
+/// while traversing, so re-exports resolve. An empty name cannot collide with a
+/// binding.
 const MODULE_NODE: &str = "";
 
 struct ComponentGraph {
@@ -1423,6 +1410,13 @@ impl ComponentDependencyContext<'_> {
             .references
             .clone();
         let mut neighbors = Vec::new();
+        if binding == MODULE_NODE {
+            for name in self.exports.export_names(path)? {
+                if let Some(target) = self.origin_node(path, &name)? {
+                    neighbors.push(target);
+                }
+            }
+        }
         for reference in references {
             match reference {
                 ComponentReference::Local(binding) => {
@@ -1453,7 +1447,12 @@ impl ComponentDependencyContext<'_> {
         {
             return Ok(None);
         }
-        let Some((target, name)) = self.exports.value_origin(&target, name)? else {
+        self.origin_node(&target, name)
+    }
+
+    /// The graph node that defines export `name` of module `path`.
+    fn origin_node(&mut self, path: &str, name: &str) -> Result<Option<(String, String)>> {
+        let Some((target, name)) = self.exports.value_origin(path, name)? else {
             return Ok(None);
         };
         if self.ignored_modules.contains(&target)

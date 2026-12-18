@@ -1,0 +1,20 @@
+[
+  {
+    "id": "@a.tsx#A",
+    "binding": "A",
+    "moduleId": "@a.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@b.tsx#B",
+    "binding": "B",
+    "moduleId": "@b.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@c.tsx#C",
+    "binding": "C",
+    "moduleId": "@c.tsx",
+    "degree": 1
+  }
+]

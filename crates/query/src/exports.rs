@@ -711,6 +711,53 @@ impl ExportReader<'_> {
             }))
     }
 
+    /// The names a module exports, including names reached through `export * from`.
+    pub(crate) fn export_names(&mut self, path: &str) -> Result<BTreeSet<String>> {
+        let mut names = BTreeSet::new();
+        self.collect_export_names(path, &mut HashSet::new(), &mut names)?;
+        Ok(names)
+    }
+
+    fn collect_export_names(
+        &mut self,
+        path: &str,
+        visited: &mut HashSet<String>,
+        names: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        if !visited.insert(path.to_owned()) {
+            return Ok(());
+        }
+        let module = self.module(path)?;
+        names.extend(module.named.keys().cloned());
+        for (source, type_only) in &module.stars {
+            if *type_only {
+                continue;
+            }
+            let Some(target) = self.resolver.resolve(path, source)? else {
+                continue;
+            };
+            if target.split('/').any(|part| part == "node_modules")
+                || self
+                    .ignored_modules
+                    .is_some_and(|ignored| ignored.contains(&target))
+            {
+                continue;
+            }
+            if !self.modules.contains_key(&target) {
+                let Some(source) = self.reader.read_resolved(&target)? else {
+                    continue;
+                };
+                self.parse_module(&target, &source)?;
+            }
+            // `export * from` does not re-export the default export.
+            let mut star_names = BTreeSet::new();
+            self.collect_export_names(&target, visited, &mut star_names)?;
+            star_names.remove("default");
+            names.extend(star_names);
+        }
+        Ok(())
+    }
+
     pub(crate) fn import_usage_origin(
         &mut self,
         path: &str,
