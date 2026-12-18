@@ -1,4 +1,5 @@
 use std::{
+    cell::LazyCell,
     collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
 };
@@ -15,7 +16,7 @@ use serde::Serialize;
 use crate::{
     ListPage, ModuleId, Pagination, Project, Span,
     resolution::Resolver,
-    syntax::{import_binding, is_type, parse, span_at},
+    syntax::{SourceIndex, import_binding, is_type, parse},
 };
 
 #[derive(Debug, Serialize)]
@@ -55,14 +56,14 @@ enum Binding {
 #[derive(Default)]
 struct Module {
     locals: HashMap<String, Binding>,
-    named: BTreeMap<String, (Binding, Span)>,
+    named: BTreeMap<String, (Binding, oxc_span::Span)>,
     /// Sources of `export * from`, and whether each is `export type *`. They
     /// resolve named lookups but are not listed as the module's own exports.
     stars: Vec<(String, bool)>,
 }
 
 impl Module {
-    fn add_declaration(&mut self, declaration: &Declaration<'_>, source: &str, exported: bool) {
+    fn add_declaration(&mut self, declaration: &Declaration<'_>, exported: bool) {
         let mut add = |name: &str, kind, span| {
             // A type and a value with the same name merge. The value decides
             // the kind and the span, whatever the declaration order.
@@ -76,10 +77,8 @@ impl Module {
             }
             self.locals.insert(name.into(), Binding::Declared(kind));
             if exported {
-                self.named.insert(
-                    name.into(),
-                    (Binding::Declared(kind), span_at(source, span)),
-                );
+                self.named
+                    .insert(name.into(), (Binding::Declared(kind), span));
             }
         };
         match declaration {
@@ -127,7 +126,7 @@ impl Module {
         for statement in &parse(&allocator, source, path)?.body {
             match statement {
                 Statement::ExportDeclaration(node) => {
-                    module.add_declaration(&node.declaration, source, true);
+                    module.add_declaration(&node.declaration, true);
                 }
                 Statement::ExportNamedDeclaration(node) => {
                     for specifier in &node.specifiers {
@@ -138,7 +137,7 @@ impl Module {
                         };
                         module.named.insert(
                             specifier.exported.name().to_string(),
-                            (binding, span_at(source, specifier.span)),
+                            (binding, specifier.span),
                         );
                     }
                 }
@@ -159,7 +158,7 @@ impl Module {
                         };
                         module.named.insert(
                             specifier.exported.name().to_string(),
-                            (binding, span_at(source, specifier.span)),
+                            (binding, specifier.span),
                         );
                     }
                 }
@@ -193,19 +192,20 @@ impl Module {
                         }
                         _ => Binding::Declared(ExportKind::Value),
                     };
-                    module.named.insert(
-                        "default".into(),
-                        (binding, span_at(source, node.declaration.span())),
-                    );
+                    module
+                        .named
+                        .insert("default".into(), (binding, node.declaration.span()));
                 }
                 Statement::ExportAllDeclaration(node) => {
                     let kind =
                         (node.export_kind == ImportOrExportKind::Type).then_some(ExportKind::Type);
-                    let span = span_at(source, node.span);
                     if let Some(name) = &node.exported {
                         module.named.insert(
                             name.name().to_string(),
-                            (Binding::Declared(kind.unwrap_or(ExportKind::Value)), span),
+                            (
+                                Binding::Declared(kind.unwrap_or(ExportKind::Value)),
+                                node.span,
+                            ),
                         );
                     } else {
                         module.stars.push((
@@ -241,7 +241,7 @@ impl Module {
                 }
                 statement => {
                     if let Some(declaration) = statement.as_declaration() {
-                        module.add_declaration(declaration, source, false);
+                        module.add_declaration(declaration, false);
                     }
                 }
             }
@@ -419,7 +419,11 @@ impl ExportReader<'_> {
             return Ok(Rc::clone(module));
         }
         let source = self.project.read_module(path)?;
-        let module = Rc::new(Module::parse(&source, path)?);
+        self.parse_module(path, &source)
+    }
+
+    fn parse_module(&mut self, path: &str, source: &str) -> Result<Rc<Module>> {
+        let module = Rc::new(Module::parse(source, path)?);
         self.modules.insert(path.into(), Rc::clone(&module));
         Ok(module)
     }
@@ -511,13 +515,15 @@ pub(crate) fn list(
     pagination: Pagination,
 ) -> Result<ListPage<Export>> {
     let mut reader = ExportReader::new(project);
-    let module = reader.module(path)?;
+    let source = project.read_module(path)?;
+    let module = reader.parse_module(path, &source)?;
+    let positions = LazyCell::new(|| SourceIndex::new(&source));
     let mut active = HashSet::new();
     pagination.try_collect(module.named.iter().map(|(binding, (_, span))| {
         Ok(Export {
             binding: binding.clone(),
             export_kind: reader.export_kind(path, binding, &mut active)?,
-            span: *span,
+            span: positions.span(span.start as usize, span.end as usize),
             path: path.to_owned(),
         })
     }))

@@ -218,6 +218,11 @@ project = "base-ui"
 args = ["module", "export", "list", "packages/react/src/button/index.ts"]
 
 [[workload]]
+name = "base-ui/barrel-exports-page"
+project = "base-ui"
+args = ["module", "export", "list", "packages/react/src/button/index.ts", "--page", "1", "--per-page", "25"]
+
+[[workload]]
 name = "react-spectrum/component-workflow"
 project = "react-spectrum"
 steps = [
@@ -241,6 +246,11 @@ args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "2
 name = "react-spectrum/barrel-exports"
 project = "react-spectrum"
 args = ["module", "export", "list", "packages/react-aria-components/exports/Button.ts"]
+
+[[workload]]
+name = "react-spectrum/barrel-exports-page"
+project = "react-spectrum"
+args = ["module", "export", "list", "packages/react-aria-components/exports/Button.ts", "--page", "1", "--per-page", "25"]
 
 [[workload]]
 name = "material-ui/component-workflow"
@@ -267,3 +277,18 @@ args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "2
 name = "material-ui/barrel-exports"
 project = "material-ui"
 args = ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs"]
+
+[[workload]]
+name = "material-ui/barrel-exports-page"
+project = "material-ui"
+args = ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs", "--page", "1", "--per-page", "25"]
+
+# Find a package, browse its first page of exports, and inspect one result.
+[[workload]]
+name = "material-ui/icon-export-workflow"
+project = "material-ui"
+steps = [
+  ["workspace", "get", "packages/mui-icons-material"],
+  ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs", "--page", "1", "--per-page", "25"],
+  ["module", "source", "packages/mui-icons-material/lib/Abc.mjs"],
+]
