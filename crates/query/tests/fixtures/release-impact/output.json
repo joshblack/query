@@ -1,0 +1,16 @@
+[
+  {
+    "id": "@.",
+    "path": "."
+  },
+  {
+    "id": "@packages/v1",
+    "path": "packages/v1",
+    "name": "app-v1"
+  },
+  {
+    "id": "@packages/v2",
+    "path": "packages/v2",
+    "name": "app-v2"
+  }
+]

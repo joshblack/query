@@ -148,6 +148,7 @@ impl Project {
             graph,
             styles,
             mut diagnostics,
+            ..
         } = self.component_index(true)?;
         let mut competitors = Competitors {
             project: self,

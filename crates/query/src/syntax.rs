@@ -21,8 +21,8 @@ pub struct Position {
 
 #[derive(Debug)]
 pub(crate) struct InvalidModule {
-    path: String,
-    diagnostic: String,
+    pub(crate) path: String,
+    pub(crate) diagnostic: String,
 }
 
 impl fmt::Display for InvalidModule {

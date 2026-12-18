@@ -108,6 +108,37 @@ const impact = await listStyleImpact("/path/to/project", "src/Button.module.css"
 links both declarations when different classes can set the same property on the
 same element. It does not tell you which declaration wins in the browser.
 
+### Find public component exports and trace release impact
+
+Resolve a public name across all installed package versions, or trace one exact
+package export with coverage and source-site evidence:
+
+```ts
+import {
+  listComponentExportCandidates,
+  listPackageExportImpact,
+} from "@joshblack/query";
+
+const candidates = await listComponentExportCandidates(
+  "/path/to/project",
+  "Button",
+  { package: "@primer/react" },
+);
+const impact = await listPackageExportImpact(
+  "/path/to/project",
+  "@primer/react",
+  "37.0.0",
+  ".",
+  "Button",
+  { strict: true },
+);
+```
+
+Inspect `impact.coverage` before treating an empty result as complete. See the
+[components](./docs/references/components.md#listcomponentexportcandidates)
+and [packages](./docs/references/packages.md#listpackageexportimpact)
+references for options and result shapes.
+
 ### Agent instructions
 
 The package includes [agent docs](./docs/AGENTS.md) for its installed version.

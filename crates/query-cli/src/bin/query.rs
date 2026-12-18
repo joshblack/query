@@ -1,9 +1,12 @@
 use std::{io, num::NonZeroUsize, path::PathBuf, process::ExitCode};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use query::{ComponentId, EntrypointId, ListPage, ModuleId, Pagination, Project, WorkspaceId};
-use serde::Serialize;
+use query::{
+    ComponentId, EntrypointId, ListPage, ModuleId, PackageExportImpactAnalysis, Pagination,
+    Project, WorkspaceId,
+};
+use serde::{Deserialize, Serialize};
 
 mod render_tree;
 
@@ -34,6 +37,9 @@ enum Command {
     /// Query workspaces and their dependencies, entrypoints, modules, components, and packages
     #[command(subcommand)]
     Workspace(WorkspaceCommand),
+    /// Run release-impact queries across multiple repositories
+    #[command(subcommand)]
+    Batch(BatchCommand),
 }
 
 #[derive(Subcommand)]
@@ -88,6 +94,27 @@ enum UsedPackageExportCommand {
     /// Query what uses a package export, following local re-exports
     #[command(subcommand)]
     Dependent(PackageExportDependentCommand),
+    /// Trace the impact of an exact public package export
+    #[command(subcommand)]
+    Impact(PackageExportImpactCommand),
+}
+
+#[derive(Subcommand)]
+enum PackageExportImpactCommand {
+    /// Report dependents, JSX impact, source sites, and scan coverage
+    List(PackageExportImpactArgs),
+}
+
+#[derive(Args)]
+struct PackageExportImpactArgs {
+    #[command(flatten)]
+    package: PackageBindingPage,
+    /// Only match render sites that pass this prop or spread props
+    #[arg(long)]
+    prop: Option<String>,
+    /// Fail when the export cannot be resolved or any module is skipped
+    #[arg(long)]
+    strict: bool,
 }
 
 #[derive(Subcommand)]
@@ -196,6 +223,9 @@ enum ComponentCommand {
     /// Query the JSX consumers of a component or prop
     #[command(subcommand)]
     Impact(ComponentImpactCommand),
+    /// Find public package or workspace exports by name
+    #[command(subcommand)]
+    Lookup(ComponentLookupCommand),
     /// List possible JSX trees returned by a component
     Render {
         /// Component ID, or a module ID or path followed by # and a binding name
@@ -219,6 +249,71 @@ struct ComponentDiffOptions {
     /// Git ref to compare against the merge base
     #[arg(long, default_value = "HEAD")]
     head: String,
+}
+
+#[derive(Subcommand)]
+enum ComponentLookupCommand {
+    /// List matching public export candidates
+    List {
+        /// Public export name
+        name: String,
+        /// Search all installed versions of a package
+        #[arg(long)]
+        package: Option<String>,
+        /// Search public entrypoints from a workspace
+        #[arg(long)]
+        workspace: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
+}
+
+#[derive(Subcommand)]
+enum BatchCommand {
+    /// Run an exact package export impact query for each repository in a manifest
+    #[command(subcommand)]
+    Export(BatchExportCommand),
+}
+
+#[derive(Subcommand)]
+enum BatchExportCommand {
+    /// Produce one isolated report per repository
+    #[command(subcommand)]
+    Impact(BatchImpactCommand),
+}
+
+#[derive(Subcommand)]
+enum BatchImpactCommand {
+    List {
+        /// JSON file containing repositories and exact export targets
+        manifest: PathBuf,
+        /// Only match render sites that pass this prop or spread props
+        #[arg(long)]
+        prop: Option<String>,
+        /// Fail when any repository has an unresolved target or incomplete scan
+        #[arg(long)]
+        strict: bool,
+        #[command(flatten)]
+        page: Page,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchManifest {
+    repositories: Vec<BatchRepository>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BatchRepository {
+    name: String,
+    root: PathBuf,
+    commit: String,
+    package: String,
+    version: String,
+    subpath: String,
+    binding: String,
 }
 
 #[derive(Subcommand)]
@@ -458,11 +553,55 @@ impl Page {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct PackageExportImpactResponse {
+    target: query::PackageExportImpactTarget,
+    coverage: query::ImpactCoverage,
+    dependents: ListResponse<query::PackageDependent>,
+    trace_sites: ListResponse<query::PackageExportTraceSite>,
+    components: ListResponse<query::ComponentImpact>,
+    sites: ListResponse<query::ComponentImpactSite>,
+}
+
+impl PackageExportImpactResponse {
+    fn new(result: PackageExportImpactAnalysis, page: &Page) -> Self {
+        Self {
+            target: result.target,
+            coverage: result.coverage,
+            dependents: page.response(result.dependents),
+            trace_sites: page.response(result.trace_sites),
+            components: page.response(result.components),
+            sites: page.response(result.sites),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ListResponse<T> {
     rows: Vec<T>,
     total_rows: usize,
     page: usize,
     page_size: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchTarget {
+    package: String,
+    version: String,
+    subpath: String,
+    binding: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchRepositoryResult {
+    repository: String,
+    root: String,
+    commit: String,
+    target: BatchTarget,
+    report: Option<PackageExportImpactResponse>,
+    error: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -488,20 +627,28 @@ fn component_selector(component: &str) -> Result<(&str, &str)> {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    if let Command::Component(ComponentCommand::Diff(options)) = cli.command {
-        let diff = query::diff_components(&cli.root, options.base.as_deref(), &options.head)?;
-        for diagnostic in &diff.diagnostics {
-            eprintln!("warning: {diagnostic} (omitted from both revisions)");
+    let Cli { root, command } = cli;
+    match command {
+        Command::Batch(batch) => run_batch(root, batch),
+        Command::Component(ComponentCommand::Diff(options)) => {
+            let diff = query::diff_components(&root, options.base.as_deref(), &options.head)?;
+            for diagnostic in &diff.diagnostics {
+                eprintln!("warning: {diagnostic} (omitted from both revisions)");
+            }
+            write_json(&diff)
         }
-        return write_json(&diff);
+        command => run_project(root, command),
     }
-    let project = Project::open(cli.root)?;
+}
+
+fn run_project(root: PathBuf, command: Command) -> Result<()> {
+    let project = Project::open(root)?;
     let module_id = |module: &str| -> Result<ModuleId> {
         module
             .parse()
             .or_else(|_| project.module_id_for_path(module))
     };
-    match cli.command {
+    match command {
         Command::Style(StyleCommand::Impact {
             stylesheet,
             selector,
@@ -553,6 +700,23 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!("warning: {diagnostic}");
             }
             page.write(result.page)
+        }
+        Command::Component(ComponentCommand::Lookup(ComponentLookupCommand::List {
+            name,
+            package,
+            workspace,
+            page,
+        })) => {
+            let workspace = workspace
+                .as_deref()
+                .map(|workspace| project.lookup_workspace(workspace).map(|result| result.id))
+                .transpose()?;
+            page.write(project.list_component_export_candidates(
+                package.as_deref(),
+                workspace.as_ref(),
+                &name,
+                page.pagination(),
+            )?)
         }
         Command::Component(ComponentCommand::Impact(ComponentImpactCommand::ListMany {
             components,
@@ -723,6 +887,34 @@ fn run(cli: Cli) -> Result<()> {
             &imported,
             page.pagination(),
         )?),
+        Command::Package(PackageCommand::Export(UsedPackageExportCommand::Impact(
+            PackageExportImpactCommand::List(PackageExportImpactArgs {
+                package:
+                    PackageBindingPage {
+                        package:
+                            PackagePage {
+                                package,
+                                version,
+                                page,
+                            },
+                        subpath,
+                        imported,
+                    },
+                prop,
+                strict,
+            }),
+        ))) => {
+            let result = project.list_package_export_impact(
+                &package,
+                &version,
+                &subpath,
+                &imported,
+                prop.as_deref(),
+                strict,
+                page.pagination(),
+            )?;
+            write_json(&PackageExportImpactResponse::new(result, &page))
+        }
         Command::Package(PackageCommand::Entrypoint(PackageEntrypointCommand::Export(
             PackageExportCommand::List {
                 package:
@@ -813,7 +1005,93 @@ fn run(cli: Cli) -> Result<()> {
                 project.list_workspace_packages(&workspace.id(&project)?, page.pagination())?,
             ),
         },
+        Command::Batch(_) => unreachable!("batch commands are dispatched before opening a project"),
     }
+}
+
+fn run_batch(root: PathBuf, batch: BatchCommand) -> Result<()> {
+    let BatchCommand::Export(BatchExportCommand::Impact(BatchImpactCommand::List {
+        manifest,
+        prop,
+        strict,
+        page,
+    })) = batch;
+    let manifest_path = if manifest.is_absolute() {
+        manifest
+    } else {
+        root.join(manifest)
+    };
+    let contents = std::fs::read(&manifest_path)
+        .with_context(|| format!("read batch manifest {}", manifest_path.display()))?;
+    let manifest: BatchManifest = serde_json::from_slice(&contents)
+        .with_context(|| format!("parse batch manifest {}", manifest_path.display()))?;
+    ensure!(
+        !manifest.repositories.is_empty(),
+        "batch manifest must include at least one repository"
+    );
+    let base = manifest_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut reports = Vec::new();
+    for repository in manifest.repositories {
+        ensure!(
+            !repository.name.is_empty() && !repository.commit.is_empty(),
+            "batch repository name and commit must be non-empty"
+        );
+        let target = BatchTarget {
+            package: repository.package.clone(),
+            version: repository.version.clone(),
+            subpath: repository.subpath.clone(),
+            binding: repository.binding.clone(),
+        };
+        let repository_root = if repository.root.is_absolute() {
+            repository.root.clone()
+        } else {
+            base.join(&repository.root)
+        };
+        let report = Project::open(&repository_root)
+            .and_then(|project| {
+                project.list_package_export_impact(
+                    &repository.package,
+                    &repository.version,
+                    &repository.subpath,
+                    &repository.binding,
+                    prop.as_deref(),
+                    false,
+                    page.pagination(),
+                )
+            })
+            .map(|report| {
+                let report = PackageExportImpactResponse::new(report, &page);
+                let unresolved =
+                    !matches!(&report.target.resolution, query::TargetResolution::Resolved);
+                let error = if strict && (unresolved || !report.coverage.complete) {
+                    Some("target resolution or scan coverage is incomplete".to_owned())
+                } else {
+                    None
+                };
+                (report, error)
+            })
+            .map_err(|error| format!("{error:#}"));
+        let (report, error) = match report {
+            Ok((report, error)) => (Some(report), error),
+            Err(error) => (None, Some(error)),
+        };
+        reports.push(BatchRepositoryResult {
+            repository: repository.name,
+            root: repository.root.to_string_lossy().into_owned(),
+            commit: repository.commit,
+            target,
+            report,
+            error,
+        });
+    }
+    write_json(&reports)?;
+    ensure!(
+        reports.iter().all(|report| report.error.is_none()),
+        "one or more batch impact analyses failed"
+    );
+    Ok(())
 }
 
 fn main() -> ExitCode {

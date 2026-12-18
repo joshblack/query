@@ -1,0 +1,590 @@
+use std::{collections::BTreeSet, fs, path::Path};
+
+use anyhow::Result;
+use query::{Pagination, Project, TargetResolution};
+
+fn project() -> Result<Project> {
+    Project::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/release-impact"
+    ))
+}
+
+fn write_files(root: &Path, files: &[(&str, &str)]) -> Result<()> {
+    for (path, contents) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, contents)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn export_lookup_ignores_asset_entrypoints_and_unrelated_exports() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let manifest = r#"{
+        "name": "@fixture/ui",
+        "version": "1.0.0",
+        "exports": {".": "./index.js", "./package.json": "./package.json", "./style": "./style.css"}
+    }"#;
+    let entrypoint = r#"
+        export { Button } from "./button.js";
+        export { EventEmitter } from "node:events";
+    "#;
+    let button = "export function Button() { return null; }";
+    write_files(
+        root.path(),
+        &[
+            ("package.json", r#"{"workspaces":["packages/*"]}"#),
+            ("node_modules/@fixture/ui/package.json", manifest),
+            ("node_modules/@fixture/ui/index.js", entrypoint),
+            ("node_modules/@fixture/ui/button.js", button),
+            ("node_modules/@fixture/ui/style.css", ""),
+            ("packages/ui/package.json", manifest),
+            ("packages/ui/index.js", entrypoint),
+            ("packages/ui/button.js", button),
+            ("packages/ui/style.css", ""),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    let workspace = project.lookup_workspace("packages/ui")?.id;
+    for (package, workspace, expected) in [
+        (
+            Some("@fixture/ui"),
+            None,
+            "node_modules/@fixture/ui/button.js#Button",
+        ),
+        (None, Some(&workspace), "packages/ui/button.js#Button"),
+    ] {
+        let candidates = project.list_component_export_candidates(
+            package,
+            workspace,
+            "Button",
+            Pagination::default(),
+        )?;
+        assert_eq!(candidates.total_rows, 1);
+        assert_eq!(
+            candidates.rows[0].defining_selector.as_deref(),
+            Some(expected)
+        );
+    }
+    let report = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        ".",
+        "Button",
+        None,
+        true,
+        Pagination::default(),
+    )?;
+    assert!(matches!(
+        report.target.resolution,
+        TargetResolution::Resolved
+    ));
+    assert!(report.coverage.complete);
+
+    fs::remove_file(root.path().join("packages/ui/index.js"))?;
+    assert!(
+        project
+            .list_component_export_candidates(
+                None,
+                Some(&workspace),
+                "Button",
+                Pagination::default()
+            )
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn export_impact_resolves_legacy_entrypoints_with_normal_module_rules() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write_files(
+        root.path(),
+        &[
+            (
+                "package.json",
+                r#"{"dependencies":{"@fixture/ui":"1.0.0"}}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/package.json",
+                r#"{"version":"1.0.0","main":"./index"}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/index.js",
+                "export function Button() { return null; }",
+            ),
+            (
+                "node_modules/@fixture/ui/widgets/index.js",
+                "export function Button() { return null; }",
+            ),
+            (
+                "root.tsx",
+                r#"import { Button } from "@fixture/ui"; export const Root = () => <Button />;"#,
+            ),
+            (
+                "deep.tsx",
+                r#"import { Button } from "@fixture/ui/widgets"; export const Deep = () => <Button />;"#,
+            ),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    for (subpath, expected) in [(".", "root.tsx"), ("./widgets", "deep.tsx")] {
+        let report = project.list_package_export_impact(
+            "@fixture/ui",
+            "1.0.0",
+            subpath,
+            "Button",
+            None,
+            true,
+            Pagination::default(),
+        )?;
+        assert_eq!(report.sites.total_rows, 1);
+        assert_eq!(report.sites.rows[0].path, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn export_impact_follows_referenced_barrels_outside_discovery() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join(".git"))?;
+    write_files(
+        root.path(),
+        &[
+            (".gitignore", "dist/\n"),
+            (
+                "package.json",
+                r#"{"dependencies":{"@fixture/ui":"1.0.0"}}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/package.json",
+                r#"{"version":"1.0.0","exports":"./index.js"}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/index.js",
+                "export function Button() { return null; }",
+            ),
+            ("dist/first.js", r#"export * from "./second.js";"#),
+            ("dist/second.js", r#"export { Button } from "@fixture/ui";"#),
+            ("dist/unreferenced.js", "export const ="),
+            (
+                "app.tsx",
+                r#"import { Button } from "./dist/first.js"; export const App = () => <Button />;"#,
+            ),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    let run = |strict| {
+        project.list_package_export_impact(
+            "@fixture/ui",
+            "1.0.0",
+            ".",
+            "Button",
+            None,
+            strict,
+            Pagination::default(),
+        )
+    };
+    let report = run(true)?;
+    assert!(report.coverage.complete);
+    assert_eq!(report.coverage.files_scanned, 3);
+    assert_eq!(report.sites.total_rows, 1);
+    assert_eq!(report.sites.rows[0].path, "app.tsx");
+    assert!(report.dependents.rows.iter().any(|row| matches!(
+        row, query::PackageDependent::Component { path, .. } if path == "app.tsx"
+    )));
+    assert!(report.trace_sites.rows.iter().any(|site| {
+        site.path == "app.tsx" && site.trace.iter().any(|step| step == "dist/second.js")
+    }));
+
+    fs::write(root.path().join("dist/second.js"), "export const =")?;
+    let report = run(false)?;
+    assert!(!report.coverage.complete);
+    assert_eq!(report.coverage.files_skipped[0].path, "dist/second.js");
+    assert!(run(true).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn export_impact_rejects_workspace_linked_targets() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write_files(
+        root.path(),
+        &[
+            (
+                "package.json",
+                r#"{"workspaces":["packages/*"],"dependencies":{"ui":"1.0.0"}}"#,
+            ),
+            (
+                "packages/ui/package.json",
+                r#"{"name":"ui","version":"1.0.0","exports":"./index.tsx"}"#,
+            ),
+            (
+                "packages/ui/index.tsx",
+                "export const Button = () => <button />;",
+            ),
+            (
+                "app.tsx",
+                r#"import { Button } from "ui"; export const App = () => <Button />;"#,
+            ),
+        ],
+    )?;
+    fs::create_dir(root.path().join("node_modules"))?;
+    std::os::unix::fs::symlink("../packages/ui", root.path().join("node_modules/ui"))?;
+    let project = Project::open(root.path())?;
+    for strict in [false, true] {
+        let error = project
+            .list_package_export_impact(
+                "ui",
+                "1.0.0",
+                ".",
+                "Button",
+                None,
+                strict,
+                Pagination::default(),
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("workspace-linked package ui@1.0.0")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn export_impact_scopes_versions_and_entrypoints_and_reports_coverage() -> Result<()> {
+    let project = project()?;
+    let first = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        "./controls",
+        "Button",
+        None,
+        false,
+        Pagination::default(),
+    )?;
+    assert!(matches!(
+        first.target.resolution,
+        TargetResolution::Resolved
+    ));
+    assert!(!first.coverage.complete);
+    assert!(
+        first
+            .coverage
+            .files_skipped
+            .iter()
+            .any(|module| module.path.ends_with("packages/v1/broken.tsx"))
+    );
+    let paths: BTreeSet<_> = first
+        .sites
+        .rows
+        .iter()
+        .map(|site| site.path.as_str())
+        .collect();
+    assert!(paths.contains("packages/v1/base.tsx"));
+    assert!(paths.contains("packages/v1/view.tsx"));
+    assert!(paths.contains("packages/v1/app.tsx"));
+    assert!(!paths.iter().any(|path| path.contains("packages/v2")));
+    assert!(!paths.iter().any(|path| path.ends_with("nested.tsx")));
+    assert!(first.trace_sites.rows.iter().any(|site| {
+        site.path == "packages/v1/base.tsx"
+            && site.local_name == "LocalButton"
+            && site.imported == "Button"
+    }));
+    assert!(first.trace_sites.rows.iter().any(|site| {
+        site.path == "packages/v1/base.tsx"
+            && site.exported.as_deref() == Some("PublicButton")
+            && matches!(site.evidence, query::PackageExportTraceEvidence::Reexport)
+    }));
+    assert!(first.trace_sites.rows.iter().any(|site| {
+        site.path == "packages/v1/view.tsx"
+            && site.local_name == "PublicButton"
+            && site.trace.iter().any(|step| step == "packages/v1/base.tsx")
+    }));
+    assert!(first.sites.rows.iter().any(|site| {
+        site.path == "packages/v1/app.tsx"
+            && site.local_name == "Wrapper"
+            && site.trace.iter().any(|step| step.binding == "Wrapper")
+    }));
+    assert_eq!(
+        first
+            .sites
+            .rows
+            .iter()
+            .filter(|site| {
+                site.path == "packages/v1/base.tsx" && site.local_name == "LocalButton"
+            })
+            .count(),
+        2
+    );
+    assert_eq!(first.sites.total_rows, 4);
+    let page = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        "./controls",
+        "Button",
+        None,
+        false,
+        Pagination::new(0, Some(1)),
+    )?;
+    assert_eq!(page.sites.rows.len(), 1);
+    assert_eq!(page.sites.total_rows, 4);
+
+    let second = project.list_package_export_impact(
+        "@fixture/ui",
+        "2.0.0",
+        "./controls",
+        "Button",
+        None,
+        false,
+        Pagination::default(),
+    )?;
+    assert!(
+        second
+            .sites
+            .rows
+            .iter()
+            .all(|site| site.path.contains("packages/v2"))
+    );
+    Ok(())
+}
+
+#[test]
+fn export_resolution_distinguishes_unused_missing_and_strict_results() -> Result<()> {
+    let project = project()?;
+    let unused = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        "./controls",
+        "KnownUnused",
+        None,
+        false,
+        Pagination::default(),
+    )?;
+    assert!(matches!(
+        unused.target.resolution,
+        TargetResolution::Resolved
+    ));
+    assert!(unused.components.rows.is_empty());
+
+    let missing = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        "./controls",
+        "Typo",
+        None,
+        false,
+        Pagination::default(),
+    )?;
+    assert!(matches!(
+        missing.target.resolution,
+        TargetResolution::MissingExport
+    ));
+    assert!(
+        project
+            .list_package_export_impact(
+                "@fixture/ui",
+                "1.0.0",
+                "./controls",
+                "Typo",
+                None,
+                true,
+                Pagination::default(),
+            )
+            .is_err()
+    );
+
+    assert!(
+        project
+            .list_package_export_impact(
+                "@fixture/ui",
+                "1.0.0",
+                "./controls",
+                "Button",
+                None,
+                true,
+                Pagination::default(),
+            )
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn export_lookup_lists_package_versions_subpaths_aliases_and_workspace_definitions() -> Result<()> {
+    let project = project()?;
+    let package_candidates = project.list_component_export_candidates(
+        Some("@fixture/ui"),
+        None,
+        "Button",
+        Pagination::default(),
+    )?;
+    assert_eq!(package_candidates.total_rows, 3);
+    let versions: BTreeSet<_> = package_candidates
+        .rows
+        .iter()
+        .filter_map(|candidate| candidate.version.as_deref())
+        .collect();
+    assert_eq!(versions, BTreeSet::from(["1.0.0", "2.0.0"]));
+    assert!(
+        package_candidates
+            .rows
+            .iter()
+            .any(|candidate| candidate.subpath == "./nested")
+    );
+
+    let workspace = project.lookup_workspace("packages/v1")?.id;
+    let workspace_candidates = project.list_component_export_candidates(
+        None,
+        Some(&workspace),
+        "PublicButton",
+        Pagination::default(),
+    )?;
+    assert_eq!(workspace_candidates.total_rows, 1);
+    assert_eq!(
+        workspace_candidates.rows[0].defining_selector.as_deref(),
+        Some("packages/v1/button.tsx#Button")
+    );
+    Ok(())
+}
+
+#[test]
+fn export_lookup_resolves_star_exports_from_installed_manifests() -> Result<()> {
+    let project = Project::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/package-export-candidate-star"
+    ))?;
+
+    let package_candidates = project.list_component_export_candidates(
+        Some("@fixture/ui"),
+        None,
+        "Button",
+        Pagination::default(),
+    )?;
+    assert_eq!(package_candidates.total_rows, 1);
+    assert_eq!(package_candidates.rows[0].version.as_deref(), Some("1.2.3"));
+    assert_eq!(
+        package_candidates.rows[0].defining_selector.as_deref(),
+        Some("node_modules/@fixture/ui/button.js#Button")
+    );
+
+    let workspace = project.lookup_workspace("packages/ui")?.id;
+    let workspace_candidates = project.list_component_export_candidates(
+        None,
+        Some(&workspace),
+        "Button",
+        Pagination::default(),
+    )?;
+    assert_eq!(workspace_candidates.total_rows, 1);
+    assert_eq!(
+        workspace_candidates.rows[0].defining_selector.as_deref(),
+        Some("packages/ui/button.js#Button")
+    );
+
+    let impact = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.2.3",
+        ".",
+        "Button",
+        None,
+        true,
+        Pagination::default(),
+    )?;
+    assert!(matches!(
+        impact.target.resolution,
+        TargetResolution::Resolved
+    ));
+    Ok(())
+}
+
+#[test]
+fn export_impact_isolates_bindings_with_different_versions_in_one_file() -> Result<()> {
+    let project = Project::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/release-impact-sites"
+    ))?;
+    let report = |version| {
+        project.list_package_export_impact(
+            "@fixture/ui",
+            version,
+            "./controls",
+            "Button",
+            None,
+            true,
+            Pagination::default(),
+        )
+    };
+    let first = report("1.0.0")?;
+    assert_eq!(first.sites.total_rows, 5);
+    assert!(first.sites.rows.iter().all(|site| {
+        site.path == "mixed.tsx"
+            && matches!(site.local_name.as_str(), "OldButton" | "Button" | "Wrapper")
+    }));
+    assert!(first.trace_sites.rows.iter().any(|site| {
+        site.path == "mixed.tsx" && site.local_name == "OldUI" && site.imported == "Button"
+    }));
+    let second = report("2.0.0")?;
+    assert_eq!(second.sites.total_rows, 2);
+    assert!(second.sites.rows.iter().all(|site| {
+        site.path == "mixed.tsx" && site.local_name == "NewButton" && site.degree == 1
+    }));
+    assert!(second.trace_sites.rows.iter().any(|site| {
+        site.path == "mixed.tsx" && site.local_name == "NewUI" && site.imported == "NewButton"
+    }));
+    Ok(())
+}
+
+#[test]
+fn export_impact_keeps_distinct_spreads_and_wrapper_sites() -> Result<()> {
+    let project = Project::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/release-impact-sites"
+    ))?;
+    let report = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        "./controls",
+        "Button",
+        Some("size"),
+        true,
+        Pagination::default(),
+    )?;
+    assert_eq!(report.sites.total_rows, 4);
+    assert_eq!(report.components.total_rows, 2);
+    assert!(report.components.rows.iter().all(|component| {
+        component.degree == 1 && matches!(component.evidence, query::ImpactEvidence::ExplicitProp)
+    }));
+    assert!(report.sites.rows.iter().any(|site| {
+        site.binding == "Mixed"
+            && site.local_name == "OldButton"
+            && site.degree == 1
+            && matches!(site.evidence, query::ImpactEvidence::PossibleSpread)
+    }));
+    assert!(report.sites.rows.iter().any(|site| {
+        site.binding == "Mixed"
+            && site.local_name == "Wrapper"
+            && site.degree == 2
+            && matches!(site.evidence, query::ImpactEvidence::Downstream)
+    }));
+    let spans: BTreeSet<_> = report
+        .sites
+        .rows
+        .iter()
+        .map(|site| {
+            (
+                &site.path,
+                site.span.start.line,
+                site.span.start.column,
+                site.span.end.line,
+                site.span.end.column,
+            )
+        })
+        .collect();
+    assert_eq!(spans.len(), report.sites.total_rows);
+    Ok(())
+}

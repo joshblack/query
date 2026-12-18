@@ -5,9 +5,10 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::{
-    ComponentId, ListPage, ModuleId, Pagination, Project, Span,
+    ComponentId, ListPage, ModuleId, PackageDependent, Pagination, Project, Span,
     components::{ComponentReference, StyleUse},
     exports::{ExportReader, ValueOrigin},
+    package_usage::UsageMode,
     packages::parent,
     project::ModuleReader,
     syntax::InvalidModule,
@@ -55,6 +56,64 @@ pub struct ComponentImpact {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageExportImpactTarget {
+    pub package: String,
+    pub version: String,
+    pub subpath: String,
+    pub binding: String,
+    pub resolution: TargetResolution,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetResolution {
+    Resolved,
+    MissingExport,
+    NotInstalled,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImpactCoverage {
+    pub files_scanned: usize,
+    pub files_skipped: Vec<crate::SkippedModule>,
+    pub complete: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImpactTraceStep {
+    pub path: String,
+    pub binding: String,
+    pub local_name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentImpactSite {
+    pub id: ComponentId,
+    pub module_id: ModuleId,
+    pub path: String,
+    pub binding: String,
+    pub local_name: String,
+    pub degree: usize,
+    pub evidence: ImpactEvidence,
+    pub span: Span,
+    pub trace: Vec<ImpactTraceStep>,
+}
+
+#[derive(Debug)]
+pub struct PackageExportImpactAnalysis {
+    pub target: PackageExportImpactTarget,
+    pub coverage: ImpactCoverage,
+    pub dependents: ListPage<PackageDependent>,
+    pub trace_sites: ListPage<crate::PackageExportTraceSite>,
+    pub components: ListPage<ComponentImpact>,
+    pub sites: ListPage<ComponentImpactSite>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ImpactEvidence {
     DirectRender,
@@ -72,6 +131,9 @@ pub(crate) struct Sites {
 pub(crate) struct SiteUse {
     props: Vec<String>,
     spread: bool,
+    local_name: String,
+    local_binding: String,
+    imported: Option<String>,
     pub span: Span,
 }
 
@@ -93,6 +155,16 @@ impl Sites {
                     .map(|site| (site.span, true))
             })
     }
+
+    fn matching(&self, prop: Option<&str>) -> Vec<&SiteUse> {
+        let Some(prop) = prop else {
+            return self.uses.iter().collect();
+        };
+        self.uses
+            .iter()
+            .filter(|site| site.spread || site.props.iter().any(|name| name == prop))
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -107,6 +179,8 @@ pub(crate) struct ComponentIndex {
     pub graph: UsageGraph,
     pub styles: BTreeMap<(String, String), Vec<StyleUse>>,
     pub diagnostics: Vec<String>,
+    pub skipped: Vec<crate::SkippedModule>,
+    pub files_scanned: usize,
 }
 
 /// An in-memory view of component impact that does not read later project edits.
@@ -351,6 +425,246 @@ impl Project {
         pagination.collect(rows.into_iter())
     }
 
+    /// Traces one exact package export to its project dependents and JSX sites.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The public API takes the exact export selector and query options separately"
+    )]
+    pub fn list_package_export_impact(
+        &self,
+        package: &str,
+        version: &str,
+        subpath: &str,
+        imported: &str,
+        prop: Option<&str>,
+        strict: bool,
+        pagination: Pagination,
+    ) -> Result<PackageExportImpactAnalysis> {
+        crate::package_usage::validate_subpath(subpath)?;
+        ensure!(!imported.is_empty(), "expected an imported binding");
+        let source = if subpath == "." {
+            package.to_owned()
+        } else {
+            format!("{package}/{}", subpath.strip_prefix("./").unwrap())
+        };
+        let resolution =
+            match self.package_export_is_component(package, version, subpath, imported)? {
+                Some(true) => TargetResolution::Resolved,
+                Some(false) => TargetResolution::MissingExport,
+                None => TargetResolution::NotInstalled,
+            };
+
+        let package_analysis = self.package_usage(package, version, UsageMode::Impact)?;
+        let trace_sites = self.package_export_trace_sites(
+            &package_analysis.index,
+            package,
+            version,
+            subpath,
+            imported,
+        )?;
+        let dependencies = self.package_export_dependents_from_index(
+            &package_analysis.index,
+            subpath,
+            imported,
+            Pagination::default(),
+        )?;
+        let allowed_bindings: BTreeSet<_> = trace_sites
+            .iter()
+            .filter_map(|site| match site.evidence {
+                crate::PackageExportTraceEvidence::Import => Some((
+                    site.path.as_str(),
+                    site.local_name.as_str(),
+                    site.imported.as_str(),
+                )),
+                _ => None,
+            })
+            .collect();
+        let ComponentIndex {
+            graph,
+            skipped: component_skips,
+            files_scanned: component_files_scanned,
+            ..
+        } = self.component_index(false)?;
+
+        let mut skipped = BTreeMap::new();
+        for file in package_analysis.skipped.into_iter().chain(component_skips) {
+            skipped.entry(file.path).or_insert(file.reason);
+        }
+        let files_scanned = package_analysis.files_scanned.max(component_files_scanned);
+        let files_skipped: Vec<_> = skipped
+            .into_iter()
+            .map(|(path, reason)| crate::SkippedModule { path, reason })
+            .collect();
+        let complete = files_skipped.is_empty() && matches!(resolution, TargetResolution::Resolved);
+        if strict {
+            ensure!(
+                matches!(resolution, TargetResolution::Resolved),
+                "cannot resolve component export {package}@{version} {subpath}#{imported}"
+            );
+            ensure!(
+                files_skipped.is_empty(),
+                "incomplete component impact analysis: {} file(s) could not be scanned",
+                files_skipped.len()
+            );
+        }
+
+        let targets: Vec<_> = graph
+            .keys()
+            .filter(|target| {
+                matches!(
+                    target,
+                    ValueOrigin::Package(actual, binding)
+                        if actual == &source && binding == imported
+                )
+            })
+            .cloned()
+            .collect();
+        let mut pending = VecDeque::new();
+        for target in &targets {
+            if let Some(usage) = graph.get(target) {
+                for ((path, binding), sites) in &usage.consumers {
+                    for site in sites.matching(prop) {
+                        if !site.imported.as_deref().is_some_and(|imported| {
+                            allowed_bindings.contains(&(
+                                path.as_str(),
+                                site.local_binding.as_str(),
+                                imported,
+                            ))
+                        }) {
+                            continue;
+                        }
+                        pending.push_back((
+                            ValueOrigin::Module(path.clone(), binding.clone()),
+                            prop.is_some_and(|prop| !site.props.iter().any(|name| name == prop)),
+                            1,
+                            site.span,
+                            site.local_name.clone(),
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        let mut seen = BTreeMap::<(String, String), (usize, bool)>::new();
+        let mut component_rows = BTreeMap::new();
+        let mut site_rows = BTreeMap::new();
+        while let Some((target, possible, degree, span, local_name, trace)) = pending.pop_front() {
+            let ValueOrigin::Module(path, binding) = target else {
+                continue;
+            };
+            let key = (path.clone(), binding.clone());
+            let current = (degree, possible);
+            let is_best = seen.get(&key).is_none_or(|&existing| current < existing);
+            if is_best {
+                seen.insert(key.clone(), current);
+            }
+            let module_id = self.module_id(&path);
+            let evidence = impact_evidence(degree, possible, prop);
+            let mut site_trace = trace;
+            site_trace.push(ImpactTraceStep {
+                path: path.clone(),
+                binding: binding.clone(),
+                local_name: local_name.clone(),
+            });
+            if is_best {
+                component_rows.insert(
+                    key,
+                    ComponentImpact {
+                        id: ComponentId::new(module_id, &binding),
+                        module_id,
+                        path: path.clone(),
+                        binding: binding.clone(),
+                        degree,
+                        evidence,
+                        span,
+                    },
+                );
+            }
+            let site_key = (
+                path.clone(),
+                span.start.line,
+                span.start.column,
+                span.end.line,
+                span.end.column,
+            );
+            let row = ComponentImpactSite {
+                id: ComponentId::new(module_id, &binding),
+                module_id,
+                path: path.clone(),
+                binding: binding.clone(),
+                local_name,
+                degree,
+                evidence,
+                span,
+                trace: site_trace.clone(),
+            };
+            match site_rows.entry(site_key) {
+                Entry::Vacant(entry) => {
+                    entry.insert((current, row));
+                }
+                Entry::Occupied(mut entry) if current < entry.get().0 => {
+                    entry.insert((current, row));
+                }
+                _ => {}
+            }
+            if is_best && let Some(usage) = graph.get(&ValueOrigin::Module(path, binding)) {
+                for ((consumer_path, consumer_binding), sites) in &usage.consumers {
+                    for site in sites.matching(None) {
+                        pending.push_back((
+                            ValueOrigin::Module(consumer_path.clone(), consumer_binding.clone()),
+                            possible,
+                            degree + 1,
+                            site.span,
+                            site.local_name.clone(),
+                            site_trace.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        let mut components: Vec<_> = component_rows.into_values().collect();
+        components.sort_unstable_by(|a, b| {
+            (a.degree, &a.path, &a.binding).cmp(&(b.degree, &b.path, &b.binding))
+        });
+        let mut site_rows: Vec<_> = site_rows.into_values().map(|(_, row)| row).collect();
+        site_rows.sort_unstable_by(|a, b| {
+            (
+                a.degree,
+                &a.path,
+                &a.binding,
+                a.span.start.line,
+                a.span.start.column,
+            )
+                .cmp(&(
+                    b.degree,
+                    &b.path,
+                    &b.binding,
+                    b.span.start.line,
+                    b.span.start.column,
+                ))
+        });
+        let dependents = pagination.collect(dependencies.rows.into_iter());
+        Ok(PackageExportImpactAnalysis {
+            target: PackageExportImpactTarget {
+                package: package.into(),
+                version: version.into(),
+                subpath: subpath.into(),
+                binding: imported.into(),
+                resolution,
+            },
+            coverage: ImpactCoverage {
+                files_scanned,
+                files_skipped,
+                complete,
+            },
+            dependents,
+            trace_sites: pagination.collect(trace_sites.into_iter()),
+            components: pagination.collect(components.into_iter()),
+            sites: pagination.collect(site_rows.into_iter()),
+        })
+    }
+
     pub(crate) fn component_index(&self, include_styles: bool) -> Result<ComponentIndex> {
         let packages: BTreeSet<_> = self
             .list_packages(Pagination::default())?
@@ -360,6 +674,7 @@ impl Project {
             .collect();
         let is_declared = |source: &str| packages.contains(package_name(source));
         let paths: Vec<_> = self.module_files(".")?.into_iter().collect();
+        let files_scanned = paths.len();
         let reader = ModuleReader::new(self);
         let parsed: Vec<_> = paths
             .par_iter()
@@ -367,9 +682,17 @@ impl Project {
             .collect();
         let mut modules = BTreeMap::new();
         let mut diagnostics = Vec::new();
+        let mut skipped = Vec::new();
         for (path, parsed) in paths.iter().zip(parsed) {
             match parsed {
-                Err(error) if error.is::<InvalidModule>() => diagnostics.push(error.to_string()),
+                Err(error) if error.is::<InvalidModule>() => {
+                    diagnostics.push(error.to_string());
+                    let invalid = error.downcast_ref::<InvalidModule>().unwrap();
+                    skipped.push(crate::SkippedModule {
+                        path: invalid.path.clone(),
+                        reason: invalid.diagnostic.clone(),
+                    });
+                }
                 parsed => {
                     modules.insert(path.as_str(), parsed?);
                 }
@@ -431,6 +754,12 @@ impl Project {
                     edge.uses.push(SiteUse {
                         props: site.props.clone(),
                         spread: site.spread,
+                        local_name: site.label.clone(),
+                        local_binding: site.local_binding.clone(),
+                        imported: match &site.target {
+                            ComponentReference::Imported { name, .. } => Some(name.clone()),
+                            ComponentReference::Local(_) => None,
+                        },
                         span: site.span,
                     });
                 }
@@ -449,7 +778,19 @@ impl Project {
             graph,
             styles,
             diagnostics,
+            skipped,
+            files_scanned,
         })
+    }
+}
+
+fn impact_evidence(degree: usize, possible: bool, prop: Option<&str>) -> ImpactEvidence {
+    match (degree, possible, prop) {
+        (1, _, None) => ImpactEvidence::DirectRender,
+        (1, false, Some(_)) => ImpactEvidence::ExplicitProp,
+        (1, true, Some(_)) => ImpactEvidence::PossibleSpread,
+        (_, false, _) => ImpactEvidence::Downstream,
+        (_, true, _) => ImpactEvidence::PossibleDownstream,
     }
 }
 

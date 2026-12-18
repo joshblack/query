@@ -8,8 +8,9 @@ use serde::Serialize;
 use crate::{
     ComponentId, Export, ListPage, ModuleId, Pagination, Project, WorkspaceId,
     entrypoints::Targets,
-    exports,
+    exports::{self, ExportReader},
     project::{Manifest, normalize},
+    resolution::resolve_package_module,
     syntax::{InvalidModule, import_binding, parse},
 };
 
@@ -20,6 +21,17 @@ pub struct PackageEntrypoint {
     pub module_id: ModuleId,
     #[serde(skip)]
     pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentExportCandidate {
+    pub package: Option<String>,
+    pub version: Option<String>,
+    pub workspace: Option<WorkspaceId>,
+    pub subpath: String,
+    pub exported_name: String,
+    pub defining_selector: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -41,6 +53,95 @@ pub enum PackageDependent {
 }
 
 impl Project {
+    /// Finds public export candidates by name across package versions or one workspace.
+    pub fn list_component_export_candidates(
+        &self,
+        package: Option<&str>,
+        workspace: Option<&WorkspaceId>,
+        exported_name: &str,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentExportCandidate>> {
+        ensure!(
+            package.is_some() ^ workspace.is_some(),
+            "select exactly one package or workspace"
+        );
+        ensure!(!exported_name.is_empty(), "expected a public export name");
+        let mut candidates = BTreeMap::new();
+        let mut reader = ExportReader::new(self);
+        if let Some(package) = package {
+            validate_name(package)?;
+            let mut directories = BTreeSet::from([".".to_owned()]);
+            for workspace in self.manifests() {
+                let (path, _) = workspace?;
+                directories.insert(path.to_owned());
+            }
+            let mut versions = BTreeMap::new();
+            for directory in directories {
+                if let Some((path, manifest)) = self.installed_package(&directory, package)?
+                    && let Some(version) = &manifest.version
+                {
+                    versions.entry(version.clone()).or_insert((path, manifest));
+                }
+            }
+            for (version, (directory, manifest)) in versions {
+                for (subpath, path) in self.component_entrypoints(&directory, &manifest)? {
+                    let origin = reader.value_origin(&path, exported_name)?;
+                    if origin.is_none()
+                        && !reader.has_explicit_value_export(&path, exported_name)?
+                    {
+                        continue;
+                    }
+                    let defining_selector =
+                        origin.map(|(path, binding)| format!("{path}#{binding}"));
+                    let row = ComponentExportCandidate {
+                        package: Some(package.into()),
+                        version: Some(version.clone()),
+                        workspace: None,
+                        subpath,
+                        exported_name: exported_name.into(),
+                        defining_selector,
+                    };
+                    candidates.insert(
+                        (
+                            row.package.clone(),
+                            row.version.clone(),
+                            row.subpath.clone(),
+                            row.exported_name.clone(),
+                        ),
+                        row,
+                    );
+                }
+            }
+        } else if let Some(workspace) = workspace {
+            let (directory, manifest) = self.workspace(workspace)?;
+            for (subpath, path) in self.component_entrypoints(directory, manifest)? {
+                let origin = reader.value_origin(&path, exported_name)?;
+                if origin.is_none() && !reader.has_explicit_value_export(&path, exported_name)? {
+                    continue;
+                }
+                let defining_selector = origin.map(|(path, binding)| format!("{path}#{binding}"));
+                let row = ComponentExportCandidate {
+                    package: None,
+                    version: None,
+                    workspace: Some(*workspace),
+                    subpath,
+                    exported_name: exported_name.into(),
+                    defining_selector,
+                };
+                candidates.insert(
+                    (
+                        row.package.clone(),
+                        row.version.clone(),
+                        row.subpath.clone(),
+                        row.exported_name.clone(),
+                    ),
+                    row,
+                );
+            }
+        }
+        Ok(pagination.collect(candidates.into_values()))
+    }
+
     /// Lists public entrypoints of an installed package version.
     pub fn list_package_entrypoints(
         &self,
@@ -84,6 +185,57 @@ impl Project {
             })?;
         let path = self.entrypoint_module(&directory, subpath, &target)?;
         exports::list(self, &path, pagination)
+    }
+
+    pub(crate) fn package_export_is_component(
+        &self,
+        package: &str,
+        version: &str,
+        subpath: &str,
+        binding: &str,
+    ) -> Result<Option<bool>> {
+        validate_name(package)?;
+        crate::package_usage::validate_subpath(subpath)?;
+        let mut directories = vec![".".to_owned()];
+        for workspace in self.manifests() {
+            let (path, _) = workspace?;
+            if path != "." {
+                directories.push(path.to_owned());
+            }
+        }
+        let mut installed = None;
+        let mut checked = BTreeSet::new();
+        for directory in directories {
+            let Some((package_path, manifest)) = self.installed_package(&directory, package)?
+            else {
+                continue;
+            };
+            if manifest.version.as_deref() != Some(version) || !checked.insert(package_path.clone())
+            {
+                continue;
+            }
+            ensure!(
+                self.installed_workspace(&package_path)?.is_none(),
+                "cannot trace workspace-linked package {package}@{version}"
+            );
+            installed.get_or_insert((package_path, manifest));
+        }
+        let Some((directory, manifest)) = installed else {
+            return Ok(None);
+        };
+        let Some(path) =
+            resolve_package_module(self, &directory, &manifest, subpath).and_then(|path| {
+                let target = path.strip_prefix(&directory)?.strip_prefix('/')?;
+                self.entrypoint_module(&directory, subpath, target).ok()
+            })
+        else {
+            return Ok(Some(false));
+        };
+        let mut reader = ExportReader::new(self);
+        Ok(Some(
+            reader.value_origin(&path, binding)?.is_some()
+                || reader.has_explicit_value_export(&path, binding)?,
+        ))
     }
 
     /// Lists workspaces declaring a package and modules importing that version.

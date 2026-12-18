@@ -1,0 +1,13 @@
+{
+  "repositories": [
+    {
+      "name": "consumer-v1",
+      "root": ".",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "package": "@fixture/ui",
+      "version": "1.0.0",
+      "subpath": "./controls",
+      "binding": "Button"
+    }
+  ]
+}

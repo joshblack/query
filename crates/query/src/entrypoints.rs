@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -144,6 +144,30 @@ impl Project {
             label()
         );
         Ok(module)
+    }
+
+    pub(crate) fn component_entrypoints(
+        &self,
+        directory: &str,
+        manifest: &Manifest,
+    ) -> Result<Vec<(String, String)>> {
+        let targets = Targets::from_manifest(manifest);
+        let mut modules = Vec::new();
+        for subpath in self.subpaths(directory, &targets)? {
+            let Some((Some(target), pattern)) = targets.find(&subpath) else {
+                continue;
+            };
+            let target_path = Path::new(&target);
+            if target_path.extension().is_some() && !is_module(target_path) {
+                continue;
+            }
+            match self.entrypoint_module(directory, &subpath, &target) {
+                Ok(path) => modules.push((subpath, path)),
+                Err(_) if pattern => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(modules)
     }
 }
 

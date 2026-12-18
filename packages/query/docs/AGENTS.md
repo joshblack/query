@@ -18,10 +18,10 @@ not a prerequisite for every operation.
 | Work with IDs or find the workspace or module that owns one        | [IDs](references/ids.md)                                                                |
 | List workspaces, their modules, manifests, or public entrypoints   | [Workspaces](references/workspaces.md)                                                  |
 | Read a module's source, imports, exports, or dependency graph      | [Modules](references/modules.md)                                                        |
-| List components, read props or render trees, or measure reuse      | [Components](references/components.md)                                                  |
+| Find public component exports, list components, read props or render trees, or measure reuse | [Components](references/components.md)                                    |
 | Find what to test after changing several components                | [Component impact](references/components.md#listcomponentimpacts)                      |
 | Trace CSS Modules class use or find possible overrides              | [CSS Modules](references/styles.md)                                                      |
-| Find which packages a project uses and where it uses them          | [Packages](references/packages.md)                                                      |
+| Find package versions and exports, or trace exact export impact    | [Packages](references/packages.md)                                                      |
 | Interpret an error or a `diagnostics` entry                        | [Queries](references/queries.md#errors-and-diagnostics)                                 |
 
 ## Execution rules

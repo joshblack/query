@@ -1,0 +1,9 @@
+{
+  "name": "star-export-candidates",
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "@fixture/ui": "^1.0.0"
+  }
+}
