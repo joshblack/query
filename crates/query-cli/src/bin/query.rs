@@ -217,6 +217,19 @@ enum ComponentCommand {
     /// Query the modules and components that a component depends on
     #[command(subcommand)]
     Dependency(ComponentDependencyCommand),
+    /// List the JSX components that render a target
+    Dependents {
+        /// Component name, ID, or project-relative module#binding
+        component: String,
+        /// Limit matching to this package or public import specifier
+        #[arg(long)]
+        package: Option<String>,
+        /// Include indirect renderers
+        #[arg(long)]
+        transitive: bool,
+        #[command(flatten)]
+        page: Page,
+    },
     /// Query how often project components render each component
     #[command(subcommand)]
     Reuse(ComponentReuseCommand),
@@ -677,6 +690,23 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             page.write(result.page)
         }
         Command::Component(ComponentCommand::Diff(_)) => unreachable!(),
+        Command::Component(ComponentCommand::Dependents {
+            component,
+            package,
+            transitive,
+            page,
+        }) => {
+            let result = project.list_component_dependents(
+                &component,
+                package.as_deref(),
+                transitive,
+                page.pagination(),
+            )?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            page.write(result.page)
+        }
         Command::Component(ComponentCommand::Reuse(ComponentReuseCommand::List(page))) => {
             let result = project.list_component_reuse(page.pagination())?;
             for diagnostic in result.diagnostics {

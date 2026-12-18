@@ -205,9 +205,14 @@ impl ComponentImpactSession<'_> {
         pagination: Pagination,
     ) -> Result<ListPage<ComponentImpact>> {
         ensure!(!component.is_empty(), "expected a component name or ID");
-        Ok(self
-            .project
-            .component_impact_page(&self.graph, component, package, prop, pagination))
+        Ok(self.project.component_impact_page(
+            &self.graph,
+            component,
+            package,
+            prop,
+            true,
+            pagination,
+        ))
     }
 }
 
@@ -278,12 +283,36 @@ impl Project {
         prop: Option<&str>,
         pagination: Pagination,
     ) -> Result<ComponentAnalysis<ComponentImpact>> {
+        self.analyze_component_consumers(component, package, prop, true, pagination)
+    }
+
+    /// Lists project components that render the selected component directly
+    /// or, with `transitive`, through other components.
+    pub fn list_component_dependents(
+        &self,
+        component: &str,
+        package: Option<&str>,
+        transitive: bool,
+        pagination: Pagination,
+    ) -> Result<ComponentAnalysis<ComponentImpact>> {
+        self.analyze_component_consumers(component, package, None, transitive, pagination)
+    }
+
+    fn analyze_component_consumers(
+        &self,
+        component: &str,
+        package: Option<&str>,
+        prop: Option<&str>,
+        transitive: bool,
+        pagination: Pagination,
+    ) -> Result<ComponentAnalysis<ComponentImpact>> {
         ensure!(!component.is_empty(), "expected a component name or ID");
         let ComponentIndex {
             graph, diagnostics, ..
         } = self.component_index(false)?;
         Ok(ComponentAnalysis {
-            page: self.component_impact_page(&graph, component, package, prop, pagination),
+            page: self
+                .component_impact_page(&graph, component, package, prop, transitive, pagination),
             diagnostics,
         })
     }
@@ -313,7 +342,14 @@ impl Project {
         let pages = components
             .iter()
             .map(|component| {
-                self.component_impact_page(&graph, component.as_ref(), package, prop, pagination)
+                self.component_impact_page(
+                    &graph,
+                    component.as_ref(),
+                    package,
+                    prop,
+                    true,
+                    pagination,
+                )
             })
             .collect();
         Ok(ComponentImpactBatch { pages, diagnostics })
@@ -325,6 +361,7 @@ impl Project {
         component: &str,
         package: Option<&str>,
         prop: Option<&str>,
+        transitive: bool,
         pagination: Pagination,
     ) -> ListPage<ComponentImpact> {
         let id = component.parse::<ComponentId>().ok();
@@ -382,7 +419,7 @@ impl Project {
                 continue;
             }
             reached.insert(target.clone(), ((degree, possible), span));
-            if let Some(usage) = graph.get(&target) {
+            if transitive && let Some(usage) = graph.get(&target) {
                 for ((path, binding), sites) in &usage.consumers {
                     let Some((span, _)) = sites.evidence(None) else {
                         continue;
