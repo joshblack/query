@@ -1,0 +1,7 @@
+{
+  "name": "css-style-overrides",
+  "private": true,
+  "dependencies": {
+    "@acme/ui": "1.0.0"
+  }
+}

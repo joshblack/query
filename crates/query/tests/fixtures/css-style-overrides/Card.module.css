@@ -1,0 +1,9 @@
+.root {
+  color: black;
+  padding: 8px;
+  opacity: 1;
+}
+
+.root:hover {
+  color: gray;
+}

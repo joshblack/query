@@ -477,18 +477,20 @@ impl Project {
                     }
                     definitions.insert(definition.binding.to_owned(), visitor.sites);
                     if include_styles {
-                        let class_name =
-                            components
-                                .implementation(key, |_, _| {})
-                                .and_then(|implementation| {
-                                    implementation.class_name_binding(components)
-                                });
+                        let implementation = components.implementation(key, |_, _| {});
+                        let class_name = implementation.as_ref().and_then(|implementation| {
+                            implementation.class_name_binding(components)
+                        });
+                        let style = implementation
+                            .as_ref()
+                            .and_then(|implementation| implementation.style_binding(components));
                         let mut visitor = StyleUses {
                             components,
                             imports: &imports,
                             directory: parent(path),
                             source,
                             class_name,
+                            style,
                             sites: Vec::new(),
                         };
                         components.returns(key, |expression| visitor.visit_expression(expression));
@@ -1512,34 +1514,59 @@ pub(crate) struct CssClass {
 pub(crate) struct StyleUse {
     pub classes: BTreeSet<CssClass>,
     pub forwards_class_name: bool,
+    /// Static declarations from a `style` object literal at this JSX site.
+    pub inline: Vec<InlineStyle>,
+    pub forwards_style: bool,
     pub intrinsic: bool,
     pub span: Span,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct InlineStyle {
+    /// The CSS property name, such as `background-color` for `backgroundColor`.
+    pub property: String,
+    /// The CSS value React writes, or `None` when the value is not static.
+    pub value: Option<String>,
+    pub span: Span,
+}
+
 #[derive(Clone, Copy, PartialEq)]
-enum ClassNameBinding {
+enum ForwardedProp {
     Prop(SymbolId),
     Props(SymbolId),
 }
 
 impl<'a> Implementation<'a> {
-    fn class_name_binding(&self, components: &Components<'a>) -> Option<ClassNameBinding> {
+    fn class_name_binding(&self, components: &Components<'a>) -> Option<ForwardedProp> {
+        self.forwarded_prop_binding(components, "className")
+    }
+
+    fn style_binding(&self, components: &Components<'a>) -> Option<ForwardedProp> {
+        self.forwarded_prop_binding(components, "style")
+    }
+
+    fn forwarded_prop_binding(
+        &self,
+        components: &Components<'a>,
+        name: &str,
+    ) -> Option<ForwardedProp> {
         let parameters = match self {
             Self::Function(function) => &function.params,
             Self::Arrow(function) => &function.params,
             Self::Lazy => return None,
         };
-        let binding = class_name_binding(parameters.items.first()?)?;
+        let binding = forwarded_prop(parameters.items.first()?, name)?;
         let symbol = match binding {
-            ClassNameBinding::Prop(symbol) | ClassNameBinding::Props(symbol) => symbol,
+            ForwardedProp::Prop(symbol) | ForwardedProp::Props(symbol) => symbol,
         };
         if components.scoping.symbol_is_mutated(symbol) {
             return None;
         }
-        if matches!(binding, ClassNameBinding::Props(_)) {
-            let mut writes = ClassNameWrites {
+        if matches!(binding, ForwardedProp::Props(_)) {
+            let mut writes = PropWrites {
                 components,
                 symbol,
+                name,
                 found: false,
             };
             match self {
@@ -1559,18 +1586,19 @@ impl<'a> Implementation<'a> {
     }
 }
 
-struct ClassNameWrites<'a, 'b> {
+struct PropWrites<'a, 'b> {
     components: &'b Components<'a>,
     symbol: SymbolId,
+    name: &'b str,
     found: bool,
 }
 
-impl ClassNameWrites<'_, '_> {
+impl PropWrites<'_, '_> {
     fn member_write(&mut self, member: Option<&MemberExpression<'_>>) {
         if let Some(member) = member
             && member
                 .static_property_name()
-                .is_none_or(|name| name == "className")
+                .is_none_or(|name| name == self.name)
             && let Expression::Identifier(reference) = member.object().get_inner_expression()
             && self.components.symbol(reference) == Some(self.symbol)
         {
@@ -1579,7 +1607,7 @@ impl ClassNameWrites<'_, '_> {
     }
 }
 
-impl<'a> Visit<'a> for ClassNameWrites<'a, '_> {
+impl<'a> Visit<'a> for PropWrites<'a, '_> {
     fn visit_simple_assignment_target(&mut self, target: &SimpleAssignmentTarget<'a>) {
         self.member_write(target.as_member_expression());
         walk::walk_simple_assignment_target(self, target);
@@ -1598,7 +1626,7 @@ impl<'a> Visit<'a> for ClassNameWrites<'a, '_> {
     }
 }
 
-fn class_name_binding(parameter: &FormalParameter<'_>) -> Option<ClassNameBinding> {
+fn forwarded_prop(parameter: &FormalParameter<'_>, prop: &str) -> Option<ForwardedProp> {
     let identifier = |pattern: &BindingPattern<'_>| match pattern {
         BindingPattern::BindingIdentifier(binding) => binding.symbol_id.get(),
         BindingPattern::AssignmentPattern(assignment) => match &assignment.left {
@@ -1610,13 +1638,13 @@ fn class_name_binding(parameter: &FormalParameter<'_>) -> Option<ClassNameBindin
     match &parameter.pattern {
         BindingPattern::ObjectPattern(pattern) => pattern.properties.iter().find_map(|property| {
             let name = property.key.static_name()?;
-            if name == "className" {
-                identifier(&property.value).map(ClassNameBinding::Prop)
+            if name == prop {
+                identifier(&property.value).map(ForwardedProp::Prop)
             } else {
                 None
             }
         }),
-        pattern => identifier(pattern).map(ClassNameBinding::Props),
+        pattern => identifier(pattern).map(ForwardedProp::Props),
     }
 }
 
@@ -1625,11 +1653,65 @@ struct StyleUses<'a, 'b> {
     imports: &'b HashMap<SymbolId, ComponentReference>,
     directory: &'b str,
     source: &'a str,
-    class_name: Option<ClassNameBinding>,
+    class_name: Option<ForwardedProp>,
+    style: Option<ForwardedProp>,
     sites: Vec<StyleUse>,
 }
 
 impl StyleUses<'_, '_> {
+    fn read_style(&self, expression: &Expression<'_>, site: &mut StyleUse) {
+        match expression.get_inner_expression() {
+            Expression::Identifier(reference) => {
+                if let Some(symbol) = self.components.symbol(reference)
+                    && self.style == Some(ForwardedProp::Prop(symbol))
+                {
+                    site.forwards_style = true;
+                }
+            }
+            Expression::StaticMemberExpression(member) => {
+                if member.property.name == "style"
+                    && let Expression::Identifier(reference) = member.object.get_inner_expression()
+                    && let Some(symbol) = self.components.symbol(reference)
+                    && self.style == Some(ForwardedProp::Props(symbol))
+                {
+                    site.forwards_style = true;
+                }
+            }
+            Expression::ObjectExpression(object) => {
+                // Later properties win, and a spread or computed key can replace
+                // any property before it.
+                let mut seen = HashSet::new();
+                for property in object.properties.iter().rev() {
+                    let ObjectPropertyKind::ObjectProperty(property) = property else {
+                        break;
+                    };
+                    if property.computed {
+                        break;
+                    }
+                    let Some(name) = property.key.static_name() else {
+                        break;
+                    };
+                    let Some(name) = name.as_str().map(str::to_owned) else {
+                        break;
+                    };
+                    if !seen.insert(name.clone()) {
+                        continue;
+                    }
+                    let Some(value) = inline_style_value(&name, &property.value) else {
+                        continue;
+                    };
+                    site.inline.push(InlineStyle {
+                        property: css_property_name(&name),
+                        value,
+                        span: span_at(self.source, property.span),
+                    });
+                }
+                site.inline.reverse();
+            }
+            _ => {}
+        }
+    }
+
     fn read_expression(&self, expression: &Expression<'_>, site: &mut StyleUse) {
         let member = match expression.get_inner_expression() {
             Expression::StaticMemberExpression(member) => {
@@ -1645,7 +1727,7 @@ impl StyleUses<'_, '_> {
             }
             Expression::Identifier(reference) => {
                 if let Some(symbol) = self.components.symbol(reference)
-                    && self.class_name == Some(ClassNameBinding::Prop(symbol))
+                    && self.class_name == Some(ForwardedProp::Prop(symbol))
                 {
                     site.forwards_class_name = true;
                 }
@@ -1709,7 +1791,7 @@ impl StyleUses<'_, '_> {
         let Some(symbol) = self.components.symbol(reference) else {
             return;
         };
-        if name == "className" && self.class_name == Some(ClassNameBinding::Props(symbol)) {
+        if name == "className" && self.class_name == Some(ForwardedProp::Props(symbol)) {
             site.forwards_class_name = true;
         }
         if let Some(ComponentReference::Imported {
@@ -1757,44 +1839,188 @@ impl<'a> Visit<'a> for StyleUses<'a, '_> {
 
     fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
         let opening = &node.opening_element;
-        for item in opening.attributes.iter().rev() {
-            let attribute = match item {
-                JSXAttributeItem::Attribute(attribute) => attribute,
-                JSXAttributeItem::SpreadAttribute(spread) => {
-                    if let Expression::ObjectExpression(object) =
-                        spread.argument.get_inner_expression()
-                        && object.properties.iter().all(|property| {
-                            matches!(property, ObjectPropertyKind::ObjectProperty(property)
-                                if !property.computed && property.key.static_name().is_some_and(|name| name != "className"))
-                        })
-                    {
-                        continue;
-                    }
-                    break;
-                }
-            };
-            if !matches!(&attribute.name, JSXAttributeName::Identifier(name) if name.name == "className")
-            {
-                continue;
-            }
-            if let Some(JSXAttributeValue::ExpressionContainer(container)) = &attribute.value
-                && let Some(expression) = container.expression.as_expression()
-            {
-                let mut site = StyleUse {
-                    classes: BTreeSet::new(),
-                    forwards_class_name: false,
-                    intrinsic: matches!(opening.name, JSXElementName::Identifier(_)),
-                    span: span_at(self.source, opening.span),
-                };
-                self.read_expression(expression, &mut site);
-                if !site.classes.is_empty() || site.intrinsic && site.forwards_class_name {
-                    self.sites.push(site);
-                }
-            }
-            break;
+        let mut site = StyleUse {
+            classes: BTreeSet::new(),
+            forwards_class_name: false,
+            inline: Vec::new(),
+            forwards_style: false,
+            intrinsic: matches!(opening.name, JSXElementName::Identifier(_)),
+            span: span_at(self.source, opening.span),
+        };
+        if let Some(expression) = last_attribute_expression(opening, "className") {
+            self.read_expression(expression, &mut site);
+        }
+        if let Some(expression) = last_attribute_expression(opening, "style") {
+            self.read_style(expression, &mut site);
+        }
+        if !site.classes.is_empty()
+            || !site.inline.is_empty()
+            || site.intrinsic && (site.forwards_class_name || site.forwards_style)
+        {
+            self.sites.push(site);
         }
         walk::walk_jsx_element(self, node);
     }
+}
+
+/// The expression of the attribute that sets `name` on the element, unless a
+/// later spread can replace it.
+fn last_attribute_expression<'b, 'a>(
+    opening: &'b JSXOpeningElement<'a>,
+    name: &str,
+) -> Option<&'b Expression<'a>> {
+    for item in opening.attributes.iter().rev() {
+        let attribute = match item {
+            JSXAttributeItem::Attribute(attribute) => attribute,
+            JSXAttributeItem::SpreadAttribute(spread) => {
+                if let Expression::ObjectExpression(object) = spread.argument.get_inner_expression()
+                    && object.properties.iter().all(|property| {
+                        matches!(property, ObjectPropertyKind::ObjectProperty(property)
+                            if !property.computed && property.key.static_name().is_some_and(|key| key != name))
+                    })
+                {
+                    continue;
+                }
+                return None;
+            }
+        };
+        if !matches!(&attribute.name, JSXAttributeName::Identifier(identifier) if identifier.name == name)
+        {
+            continue;
+        }
+        return match &attribute.value {
+            Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                container.expression.as_expression()
+            }
+            _ => None,
+        };
+    }
+    None
+}
+
+/// React's CSS name for a `style` key: `backgroundColor` is `background-color`
+/// and `msTransform` is `-ms-transform`. Custom properties keep their name.
+fn css_property_name(key: &str) -> String {
+    if key.starts_with("--") {
+        return key.into();
+    }
+    let mut name = String::with_capacity(key.len() + 4);
+    for character in key.chars() {
+        if character.is_ascii_uppercase() {
+            name.push('-');
+            name.push(character.to_ascii_lowercase());
+        } else {
+            name.push(character);
+        }
+    }
+    if name.starts_with("ms-") {
+        name.insert(0, '-');
+    }
+    name
+}
+
+/// `None` when React does not set the property, such as for `null` or `false`.
+/// `Some(None)` when the property is set to a value Query cannot read.
+fn inline_style_value(key: &str, value: &Expression<'_>) -> Option<Option<String>> {
+    let number = |value: f64| {
+        if value == 0.0 || key.starts_with("--") || unitless_style(key) {
+            format!("{value}")
+        } else {
+            format!("{value}px")
+        }
+    };
+    Some(match value.get_inner_expression() {
+        Expression::NullLiteral(_) | Expression::BooleanLiteral(_) => return None,
+        Expression::Identifier(reference) if reference.name == "undefined" => return None,
+        Expression::StringLiteral(text) => {
+            let text = text.value.as_str()?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            Some(text.into())
+        }
+        Expression::TemplateLiteral(template) if template.expressions.is_empty() => template
+            .quasis
+            .first()
+            .and_then(|quasi| quasi.value.cooked)
+            .and_then(|text| text.as_str())
+            .map(|text| text.trim().to_string()),
+        Expression::NumericLiteral(literal) => Some(number(literal.value)),
+        Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryNegation => {
+            match unary.argument.get_inner_expression() {
+                Expression::NumericLiteral(literal) => Some(number(-literal.value)),
+                _ => None,
+            }
+        }
+        _ => None,
+    })
+}
+
+/// Style keys that React does not suffix with `px` when given a number.
+fn unitless_style(key: &str) -> bool {
+    let key = ["Webkit", "ms", "Moz", "O"]
+        .iter()
+        .find_map(|prefix| {
+            key.strip_prefix(prefix)
+                .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        })
+        .map_or_else(
+            || key.to_string(),
+            |rest| {
+                let mut chars = rest.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_ascii_lowercase().to_string() + chars.as_str())
+                    .unwrap_or_default()
+            },
+        );
+    matches!(
+        key.as_str(),
+        "animationIterationCount"
+            | "aspectRatio"
+            | "borderImageOutset"
+            | "borderImageSlice"
+            | "borderImageWidth"
+            | "boxFlex"
+            | "boxFlexGroup"
+            | "boxOrdinalGroup"
+            | "columnCount"
+            | "columns"
+            | "flex"
+            | "flexGrow"
+            | "flexPositive"
+            | "flexShrink"
+            | "flexNegative"
+            | "flexOrder"
+            | "gridArea"
+            | "gridRow"
+            | "gridRowEnd"
+            | "gridRowSpan"
+            | "gridRowStart"
+            | "gridColumn"
+            | "gridColumnEnd"
+            | "gridColumnSpan"
+            | "gridColumnStart"
+            | "fontWeight"
+            | "lineClamp"
+            | "lineHeight"
+            | "opacity"
+            | "order"
+            | "orphans"
+            | "scale"
+            | "tabSize"
+            | "widows"
+            | "zIndex"
+            | "zoom"
+            | "fillOpacity"
+            | "floodOpacity"
+            | "stopOpacity"
+            | "strokeDasharray"
+            | "strokeDashoffset"
+            | "strokeMiterlimit"
+            | "strokeOpacity"
+            | "strokeWidth"
+    )
 }
 
 fn css_whitespace(character: char) -> bool {

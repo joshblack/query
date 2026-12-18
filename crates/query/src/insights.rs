@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::{
     ComponentId, ListPage, ModuleId, PackageDependent, Pagination, Project, Span,
-    components::{ComponentReference, StyleUse},
+    components::{ComponentReference, ModuleJsxUsage, StyleUse},
     exports::{ExportReader, ValueOrigin},
     package_usage::UsageMode,
     packages::parent,
@@ -841,6 +841,10 @@ impl Project {
 
         let mut exports = ExportReader::new(self);
         let mut origins = BTreeMap::<_, Option<ValueOrigin>>::new();
+        // Style analysis follows imports into installed packages, so a caller's
+        // `className` or `style` can meet the package component's own classes.
+        let mut installed_origins = BTreeMap::<_, Option<ValueOrigin>>::new();
+        let mut installed = BTreeMap::<String, Option<ModuleJsxUsage>>::new();
         let mut graph = UsageGraph::new();
         for (&path, module) in &modules {
             for (binding, sites) in &module.definitions {
@@ -870,8 +874,41 @@ impl Project {
                         }
                     };
                     let Some(mut target) = target else { continue };
+                    if include_styles
+                        && let ComponentReference::Imported { source, name } = &site.target
+                        && !matches!(&target, ValueOrigin::Module(target_path, _)
+                            if modules.contains_key(target_path.as_str()))
+                    {
+                        let key = (parent(path), source.as_str(), name.as_str());
+                        let origin = installed_origins
+                            .entry(key)
+                            .or_insert_with(|| {
+                                // Packages without installed source keep their package edge.
+                                exports
+                                    .import_value_origin(path, source, name)
+                                    .ok()
+                                    .flatten()
+                            })
+                            .clone();
+                        if let Some(ValueOrigin::Module(installed_path, _)) = &origin {
+                            if !modules.contains_key(installed_path.as_str())
+                                && !installed.contains_key(installed_path)
+                            {
+                                let usage =
+                                    Self::jsx_usage_at_path(&reader, installed_path, true, false)
+                                        .map_err(|error| {
+                                            diagnostics.push(error.to_string());
+                                        })
+                                        .ok();
+                                installed.insert(installed_path.clone(), usage);
+                            }
+                            target = origin.expect("matched a module origin");
+                        }
+                    }
                     if let ValueOrigin::Module(target_path, name) = &mut target {
-                        let Some(module) = modules.get(target_path.as_str()) else {
+                        let Some(module) = modules.get(target_path.as_str()).or_else(|| {
+                            installed.get(target_path.as_str()).and_then(Option::as_ref)
+                        }) else {
                             continue;
                         };
                         if name == "default"
@@ -908,11 +945,17 @@ impl Project {
         }
         let styles = modules
             .into_iter()
+            .map(|(path, module)| (path.to_owned(), module))
+            .chain(
+                installed
+                    .into_iter()
+                    .filter_map(|(path, module)| Some((path, module?))),
+            )
             .flat_map(|(path, module)| {
                 module
                     .styles
                     .into_iter()
-                    .map(move |(binding, sites)| ((path.to_owned(), binding), sites))
+                    .map(move |(binding, sites)| ((path.clone(), binding), sites))
             })
             .collect();
         Ok(ComponentIndex {

@@ -1,0 +1,92 @@
+[
+  {
+    "path": "Card.module.css",
+    "selector": ".root",
+    "conditions": [],
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 1
+      },
+      "end": {
+        "line": 1,
+        "column": 6
+      }
+    },
+    "declarations": [
+      {
+        "property": "color",
+        "value": "black",
+        "span": {
+          "start": {
+            "line": 2,
+            "column": 3
+          },
+          "end": {
+            "line": 2,
+            "column": 15
+          }
+        }
+      },
+      {
+        "property": "padding",
+        "value": "8px",
+        "span": {
+          "start": {
+            "line": 3,
+            "column": 3
+          },
+          "end": {
+            "line": 3,
+            "column": 15
+          }
+        }
+      },
+      {
+        "property": "opacity",
+        "value": "1",
+        "span": {
+          "start": {
+            "line": 4,
+            "column": 3
+          },
+          "end": {
+            "line": 4,
+            "column": 13
+          }
+        }
+      }
+    ]
+  },
+  {
+    "path": "Card.module.css",
+    "selector": ".root:hover",
+    "conditions": [],
+    "span": {
+      "start": {
+        "line": 7,
+        "column": 1
+      },
+      "end": {
+        "line": 7,
+        "column": 12
+      }
+    },
+    "declarations": [
+      {
+        "property": "color",
+        "value": "gray",
+        "span": {
+          "start": {
+            "line": 8,
+            "column": 3
+          },
+          "end": {
+            "line": 8,
+            "column": 14
+          }
+        }
+      }
+    ]
+  }
+]

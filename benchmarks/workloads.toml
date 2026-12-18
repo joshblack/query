@@ -164,6 +164,11 @@ name = "primer-react/style-impact"
 project = "primer-react"
 args = ["style", "impact", "packages/react/src/Token/_RemoveTokenButton.module.css", ".TokenButton", "--page", "1", "--per-page", "25"]
 
+[[workload]]
+name = "primer-react/style-selectors"
+project = "primer-react"
+args = ["style", "selectors", "--contains", ".Button", "--page", "1", "--per-page", "25"]
+
 # Props load a TypeScript program for the nearest tsconfig. This input has no
 # node_modules, so package types such as @types/react are not resolved here.
 [[workload]]

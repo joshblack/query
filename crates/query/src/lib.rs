@@ -46,7 +46,8 @@ pub use props::{ComponentProps, Deprecated, JsDoc, JsDocTag, Prop, PropsType, Ty
 pub use render::{RenderAttribute, RenderAttributeValue, RenderNode};
 pub use resolved::{PropOrigin, ResolvedProp, ResolvedProps};
 pub use styles::{
-    CssClassUse, CssClassUseKind, CssDeclaration, CssRule, StyleAnalysis, StyleImpact,
+    CssClassUse, CssClassUseKind, CssDeclaration, CssRule, CssSelector, CssSelectorSearch,
+    InlineStyleDeclaration, InlineStyleOverride, SelectorMatch, StyleAnalysis, StyleImpact,
     StyleLocation, StyleOverride,
 };
 pub use syntax::{Position, Span};

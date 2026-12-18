@@ -714,6 +714,124 @@ fn style_impact_resolves_explicit_local_scope_and_custom_property_blocks() -> Re
     Ok(())
 }
 
+fn row<'a>(rows: &'a Value, binding: &str) -> Result<&'a Value> {
+    rows.as_array()
+        .context("missing style impact rows")?
+        .iter()
+        .find(|row| row["binding"] == binding)
+        .with_context(|| format!("missing {binding}"))
+}
+
+#[test]
+fn style_impact_reports_inline_styles_that_set_a_rule_property_differently() -> Result<()> {
+    let root = fixture("css-style-overrides");
+    let rows = list(&root, &["style", "impact", "Card.module.css", ".root"])?;
+
+    // `padding: 8` and `opacity: 1` write the same values as the rule.
+    let inline = &row(&rows, "InlineCard")?["inlineOverrides"];
+    assert_eq!(inline.as_array().map(Vec::len), Some(1));
+    assert_eq!(inline[0]["declaration"]["value"], "black");
+    assert_eq!(
+        inline[0]["inline"],
+        json!({
+            "path": "Card.tsx",
+            "property": "color",
+            "value": "red",
+            "span": {"start": {"line": 14, "column": 67}, "end": {"line": 14, "column": 79}},
+        })
+    );
+    assert_eq!(inline[0]["forwardedAt"], Value::Null);
+
+    // Card forwards `style`. A spread or `null` can discard the caller's color.
+    let page = row(&rows, "Page")?;
+    assert_eq!(page["degree"], 1);
+    let inline = page["inlineOverrides"]
+        .as_array()
+        .context("missing inline overrides")?;
+    assert_eq!(inline.len(), 1);
+    assert_eq!(inline[0]["inline"]["value"], Value::Null);
+    assert_eq!(inline[0]["element"]["path"], "Card.tsx");
+    assert_eq!(inline[0]["forwardedAt"]["path"], "Page.tsx");
+    assert_eq!(inline[0]["forwardedAt"]["span"]["start"]["line"], 7);
+    Ok(())
+}
+
+#[test]
+fn style_impact_reports_an_elements_own_style_against_a_forwarded_class() -> Result<()> {
+    let root = fixture("css-style-overrides");
+    let rows = list(&root, &["style", "impact", "Theme.module.css", ".accent"])?;
+    let inline = &row(&rows, "Page")?["inlineOverrides"];
+    assert_eq!(inline.as_array().map(Vec::len), Some(1));
+    assert_eq!(inline[0]["inline"]["path"], "Card.tsx");
+    assert_eq!(inline[0]["inline"]["value"], "purple");
+    assert_eq!(inline[0]["forwardedAt"]["span"]["start"]["line"], 10);
+    Ok(())
+}
+
+#[test]
+fn style_impact_follows_components_into_installed_packages() -> Result<()> {
+    let root = fixture("css-style-overrides");
+    let stylesheet = "node_modules/@acme/ui/Button.module.css";
+    let rows = list(&root, &["style", "impact", stylesheet, ".root"])?;
+    let button = row(&rows, "Button")?;
+    assert_eq!(button["path"], "node_modules/@acme/ui/Button.jsx");
+    assert_eq!(button["degree"], 0);
+    let app = row(&rows, "App")?;
+    assert_eq!(app["degree"], 1);
+    assert_eq!(
+        app["overrides"][0]["competingRule"]["path"],
+        "Theme.module.css"
+    );
+    assert_eq!(
+        app["inlineOverrides"][0]["inline"]["property"],
+        "background-color"
+    );
+    assert_eq!(app["inlineOverrides"][0]["declaration"]["value"], "black");
+
+    let rows = list(&root, &["style", "impact", "Theme.module.css", ".accent"])?;
+    let app = row(&rows, "App")?;
+    assert_eq!(app["overrides"][0]["competingRule"]["path"], stylesheet);
+    assert_eq!(
+        app["overrides"][0]["competingDeclaration"]["value"],
+        "white"
+    );
+    Ok(())
+}
+
+#[test]
+fn style_selectors_match_exact_text_or_contained_text() -> Result<()> {
+    let root = fixture("css-style-overrides");
+    let selectors = |args: &[&str]| -> Result<Vec<(String, String)>> {
+        let rows = list(&root, &[&["style", "selectors"], args].concat())?;
+        Ok(rows
+            .as_array()
+            .context("missing selector rows")?
+            .iter()
+            .map(|row| {
+                (
+                    row["path"].as_str().unwrap_or_default().into(),
+                    row["selector"].as_str().unwrap_or_default().into(),
+                )
+            })
+            .collect())
+    };
+    let root_rule = ("Card.module.css".to_string(), ".root".to_string());
+    assert_eq!(selectors(&[".root"])?, std::slice::from_ref(&root_rule));
+    assert_eq!(
+        selectors(&["--contains", ".root"])?,
+        [root_rule, ("Card.module.css".into(), ".root:hover".into())]
+    );
+    assert_eq!(selectors(&["--contains", "acc"])?.len(), 1);
+    assert_eq!(
+        selectors(&["--path", "node_modules/@acme/ui", ".root"])?,
+        [(
+            "node_modules/@acme/ui/Button.module.css".into(),
+            ".root".into()
+        )]
+    );
+    Ok(())
+}
+
 #[test]
 fn strict_batch_impact_keeps_incomplete_reports_and_returns_failure() -> Result<()> {
     let root = fixture("release-impact");

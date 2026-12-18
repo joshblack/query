@@ -22,7 +22,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Trace CSS Modules selectors through JSX
+    /// Search stylesheets and trace CSS Modules selectors through JSX
     #[command(subcommand)]
     Style(StyleCommand),
     /// List, inspect, or compare JSX components
@@ -406,9 +406,22 @@ enum ComponentImpactCommand {
 
 #[derive(Subcommand)]
 enum StyleCommand {
+    /// Find selectors in project .css and .module.css files
+    Selectors {
+        /// Selector text to match as written in the stylesheet
+        selector: String,
+        /// Match selectors that contain this text instead of the exact selector
+        #[arg(long)]
+        contains: bool,
+        /// Only search this project-relative directory
+        #[arg(long)]
+        path: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
     /// List class uses, downstream renders, and possible declaration overrides
     Impact {
-        /// Project-relative .module.css path
+        /// Project-relative .module.css path, including installed packages in node_modules
         stylesheet: String,
         /// One selector as written in the stylesheet
         selector: String,
@@ -728,6 +741,28 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             .or_else(|_| project.module_id_for_path(module))
     };
     match command {
+        Command::Style(StyleCommand::Selectors {
+            selector,
+            contains,
+            path,
+            page,
+        }) => {
+            let mode = if contains {
+                query::SelectorMatch::Contains
+            } else {
+                query::SelectorMatch::Exact
+            };
+            let result = project.list_style_selectors(
+                &selector,
+                mode,
+                path.as_deref(),
+                page.pagination(),
+            )?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            page.write(result.page)
+        }
         Command::Style(StyleCommand::Impact {
             stylesheet,
             selector,

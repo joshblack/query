@@ -1,13 +1,43 @@
-# CSS Modules
+# Styles
 
-**Use when:** finding which components use a local CSS class or where
-another declaration could override a rule on the same element.
+**Use when:** finding rules by selector, finding which components use a
+local CSS class, or finding where another declaration or a `style` prop
+could override a rule on the same element.
+
+## `listStyleSelectors`
+
+Pass `root` and `selector`, the selector text as written in the
+stylesheet. It searches `.css` and `.module.css` files.
+
+```ts
+const exact = await listStyleSelectors({ root, selector: ".root:hover" });
+const related = await listStyleSelectors({ root, selector: ".root", contains: true });
+const installed = await listStyleSelectors({
+  root,
+  selector: ".root",
+  path: "node_modules/@acme/ui",
+});
+```
+
+The CLI equivalent is:
+
+```sh
+query style selectors '.root' --contains --path src
+```
+
+Each row is one selector with its `path`, `span`, enclosing `conditions`,
+and `declarations`. Each selector in a comma-separated list is its own row.
+`contains` matches selector text that contains the input, so `.root` also
+matches `.rootLarge`. `path` limits the search to a project-relative
+directory. The search skips `node_modules` unless `path` points into it.
 
 ## `listStyleImpact`
 
-Pass the project root, a project-relative `.module.css` path, and one
-selector as written in the stylesheet. For a comma-separated selector
-list, pass one selector from the list.
+Pass `root`, `stylesheet` (a project-relative `.module.css` path), and
+`selector` (one selector as written in the stylesheet). For a
+comma-separated selector list, pass one selector from the list. The
+stylesheet can be in an
+installed package, such as `node_modules/@acme/ui/Button.module.css`.
 
 ```ts
 const result = await listStyleImpact({
@@ -47,6 +77,23 @@ points to the JSX site that supplies the `className` prop. For example,
 `Toolbar` may pass a class that `Button` puts on the same `<button>` as its own class.
 Applying the class to a wrapper around `Button` does not count.
 
+### Possible `style` overrides
+
+`inlineOverrides` identifies declarations in a JSX `style` object that set
+a property of a matching rule on the same DOM element. Each candidate
+includes the rule, its declaration, the `inline` declaration, and the
+element. `forwardedAt`, when present, points to the JSX site that supplies
+the `style` or `className` prop. For example, `Page` may pass
+`style={{ color: "red" }}` to a `Card` that puts both `style` and its own
+class on a `<div>`.
+
+`inline.property` is the CSS name, such as `background-color` for
+`backgroundColor`. `inline.value` is the value React writes, such as `8px`
+for `8`. A candidate needs a value that differs from the rule, or a value
+that Query cannot read. In that case `value` is absent. Query skips `null`,
+`undefined`, and boolean values. It also skips properties that a later
+spread or computed key can replace.
+
 Candidates do not establish which rule wins. Query does not determine
 whether pseudo-classes or media conditions match at runtime, how stylesheets
 are ordered, or how shorthands expand. Classes elsewhere in a complex
@@ -61,9 +108,13 @@ Comments and `!important` do not make otherwise identical values compete.
 - Static references such as `styles.root` and `styles["root"]` in JSX
   `className`, including separate class tokens in template strings and
   direct arguments to imported `clsx` or `classnames` helpers.
-- One hop of explicit `className` forwarding into a DOM element in a
-  project component, using a destructured prop or `props.className`. A prop
-  that the component reassigns does not count as forwarding.
+- `style` object literals in JSX with static keys.
+- One hop of explicit `className` or `style` forwarding into a DOM element
+  in a project component, using a destructured prop, `props.className`, or
+  `props.style`. A prop that the component reassigns does not count as
+  forwarding.
+- Components imported from installed packages whose source in
+  `node_modules` uses JSX and imports a relative `.module.css` file.
 
 An explicit `className` before a spread counts only if the spread comes
 from an object literal with no computed keys, nested spreads, or `className`

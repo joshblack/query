@@ -48,7 +48,7 @@ Query a JavaScript or TypeScript project
 Usage: query [OPTIONS] <COMMAND>
 
 Commands:
-  style      Trace CSS Modules selectors through JSX
+  style      Search stylesheets and trace CSS Modules selectors through JSX
   component  List JSX components or query their props and render trees
   module     Query imports, exports, or components of a JavaScript or TypeScript module
   package    Query external packages, their entrypoints and exports, and where the project uses them
@@ -178,6 +178,7 @@ const workspaces = JSON.parse(
 | [`query component lookup list`](#query-component-lookup-list)                       | Find public component exports across package versions or a workspace                    |
 | [`query component impact list-many`](#query-component-impact-list-many)             | List JSX consumers for several components in one analysis                               |
 | [`query component impact session`](#query-component-impact-session)                 | Answer JSX impact queries as they arrive, without rescanning                            |
+| [`query style selectors`](#query-style-selectors)                                   | Find selectors in project `.css` and `.module.css` files                                |
 | [`query style impact`](#query-style-impact)                                         | Trace a CSS Modules selector to JSX uses and find possible overrides                    |
 | [`query package list`](#query-package-list)                                         | List direct external packages across the project                                        |
 | [`query package entrypoint list`](#query-package-entrypoint-list)                   | List public entrypoints of an installed package                                         |
@@ -1570,10 +1571,68 @@ query component impact session --package @fixture/ui --prop size --page 1 --per-
 
 ### Style commands
 
+#### `query style selectors`
+
+Find rules in project `.css` and `.module.css` files by selector, as written
+in the stylesheet.
+
+```text
+query style selectors [OPTIONS] <SELECTOR>
+```
+
+| Argument or option      | Description                                                                                         |
+| :---------------------- | :-------------------------------------------------------------------------------------------------- |
+| `<SELECTOR>`            | Selector text. Quote it if it contains spaces or shell characters.                                  |
+| `--contains`            | Match selectors that contain the text, such as `.root:hover` for `.root`, instead of the exact text. |
+| `--path <PATH>`         | Only search this project-relative directory, such as `src` or `node_modules/@acme/ui`.               |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                                                |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when `--page` is set).                                                 |
+
+<!-- fixture: css-style-overrides -->
+
+```bash
+query style selectors .root --contains --page 2 --per-page 1
+```
+
+```json
+{
+  "rows": [
+    {
+      "path": "Card.module.css",
+      "selector": ".root:hover",
+      "conditions": [],
+      "span": {
+        "start": { "line": 7, "column": 1 },
+        "end": { "line": 7, "column": 12 }
+      },
+      "declarations": [
+        {
+          "property": "color",
+          "value": "gray",
+          "span": {
+            "start": { "line": 8, "column": 3 },
+            "end": { "line": 8, "column": 14 }
+          }
+        }
+      ]
+    }
+  ],
+  "totalRows": 2,
+  "page": 2,
+  "pageSize": 1
+}
+```
+
+Each selector in a comma-separated list is its own row. `conditions` lists
+any enclosing `@media`, `@supports`, `@container`, or `@layer` rules. Rows
+sort by path, then by position in the file. The search skips `node_modules`
+unless `--path` points into it.
+
 #### `query style impact`
 
 Before changing a CSS rule, find which components use a class from its
-selector, which components render them, and where another rule may compete.
+selector, which components render them, and where another rule or a `style`
+prop may compete.
 
 ```text
 query style impact [OPTIONS] <STYLESHEET> <SELECTOR>
@@ -1581,7 +1640,7 @@ query style impact [OPTIONS] <STYLESHEET> <SELECTOR>
 
 | Argument or option      | Description                                                                                  |
 | :---------------------- | :------------------------------------------------------------------------------------------- |
-| `<STYLESHEET>`          | `.module.css` path relative to the project root.                                              |
+| `<STYLESHEET>`          | `.module.css` path relative to the project root, including installed packages in `node_modules`. |
 | `<SELECTOR>`            | One selector as written in the stylesheet. Quote it if it contains spaces or shell characters. |
 | `--property <PROPERTY>` | Limit the query to rules that declare this CSS property.                                      |
 | `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                                         |
@@ -1613,6 +1672,7 @@ query style impact Button.module.css .root:hover --property background-color --p
         }
       ],
       "overrides": [],
+      "inlineOverrides": [],
       "via": null
     }
   ],
@@ -1635,8 +1695,11 @@ query style impact Button.module.css .root:hover --property background-color --p
 
 Degree `0` means the component uses a class from the selector directly.
 Higher degrees count render hops. `overrides` links competing declarations
-that can set the same property on the same element. It does not tell you
-which declaration wins in the browser. Each page keeps the matching `rules`
+that can set the same property on the same element. `inlineOverrides` links
+a rule declaration to a `style` prop declaration on the same element that
+sets the property to a different value, or to a value Query cannot read.
+Neither tells you which declaration wins in the browser. Components from
+installed packages count when their source in `node_modules` uses JSX. Each page keeps the matching `rules`
 and the full `totalRows` count. Warnings print to stderr.
 
 ### Package commands

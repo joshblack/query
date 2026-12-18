@@ -155,6 +155,17 @@ paged_options! {
     }
 }
 
+// `///` comments reach napi as raw strings inside a macro, which leaves a
+// stray `r"` in `index.d.ts`. Plain `#[doc]` strings keep the docs clean.
+paged_options!(StyleSelectorOptions {
+    #[doc = " Selector text as written in the stylesheet."]
+    pub selector: String,
+    #[doc = " Match selectors that contain the text instead of the exact selector."]
+    pub contains: Option<bool>,
+    #[doc = " Only search this project-relative directory."]
+    pub path: Option<String>,
+});
+
 paged_options!(StyleImpactOptions {
     pub stylesheet: String,
     pub selector: String,
@@ -898,6 +909,40 @@ pub struct PackageExportImpactReport {
 }
 
 #[napi(object, object_from_js = false)]
+pub struct CssSelectorPage {
+    pub rows: Vec<CssSelector>,
+    pub total_rows: u32,
+    pub page: u32,
+    pub page_size: u32,
+    pub diagnostics: Vec<String>,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct CssSelector {
+    pub path: String,
+    pub selector: String,
+    pub conditions: Vec<String>,
+    pub span: Span,
+    pub declarations: Vec<CssDeclaration>,
+}
+
+impl From<query::CssSelector> for CssSelector {
+    fn from(rule: query::CssSelector) -> Self {
+        Self {
+            path: rule.path,
+            selector: rule.selector,
+            conditions: rule.conditions,
+            span: rule.span.into(),
+            declarations: rule
+                .declarations
+                .into_iter()
+                .map(CssDeclaration::from)
+                .collect(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
 pub struct StyleImpactPage {
     pub rows: Vec<StyleImpact>,
     pub rules: Vec<CssRule>,
@@ -917,6 +962,7 @@ pub struct StyleImpact {
     pub degree: u32,
     pub uses: Vec<CssClassUse>,
     pub overrides: Vec<StyleOverride>,
+    pub inline_overrides: Vec<InlineStyleOverride>,
     pub via: Option<StyleLocation>,
 }
 
@@ -930,6 +976,11 @@ impl From<query::StyleImpact> for StyleImpact {
             degree: int(row.degree),
             uses: row.uses.into_iter().map(CssClassUse::from).collect(),
             overrides: row.overrides.into_iter().map(StyleOverride::from).collect(),
+            inline_overrides: row
+                .inline_overrides
+                .into_iter()
+                .map(InlineStyleOverride::from)
+                .collect(),
             via: row.via.map(StyleLocation::from),
         }
     }
@@ -1030,6 +1081,48 @@ impl From<query::StyleOverride> for StyleOverride {
             declaration: candidate.declaration.into(),
             competing_rule: candidate.competing_rule.into(),
             competing_declaration: candidate.competing_declaration.into(),
+            element: candidate.element.into(),
+            forwarded_at: candidate.forwarded_at.map(StyleLocation::from),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct InlineStyleDeclaration {
+    pub path: String,
+    /// The CSS property name, such as `background-color` for `backgroundColor`.
+    pub property: String,
+    /// The CSS value React writes. Absent when the value is not static.
+    pub value: Option<String>,
+    pub span: Span,
+}
+
+impl From<query::InlineStyleDeclaration> for InlineStyleDeclaration {
+    fn from(declaration: query::InlineStyleDeclaration) -> Self {
+        Self {
+            path: declaration.path,
+            property: declaration.property,
+            value: declaration.value,
+            span: declaration.span.into(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct InlineStyleOverride {
+    pub rule: CssRule,
+    pub declaration: CssDeclaration,
+    pub inline: InlineStyleDeclaration,
+    pub element: StyleLocation,
+    pub forwarded_at: Option<StyleLocation>,
+}
+
+impl From<query::InlineStyleOverride> for InlineStyleOverride {
+    fn from(candidate: query::InlineStyleOverride) -> Self {
+        Self {
+            rule: candidate.rule.into(),
+            declaration: candidate.declaration.into(),
+            inline: candidate.inline.into(),
             element: candidate.element.into(),
             forwarded_at: candidate.forwarded_at.map(StyleLocation::from),
         }
