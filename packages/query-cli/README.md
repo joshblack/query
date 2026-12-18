@@ -165,6 +165,7 @@ const workspaces = JSON.parse(
 | [`query module dependency list`](#query-module-dependency-list)                     | List a module's static dependencies                                                     |
 | [`query module component list`](#query-module-component-list)                       | List the JSX components defined in a module                                             |
 | [`query component list`](#query-component-list)                                     | List JSX components across the project                                                  |
+| [`query component diff`](#query-component-diff)                                     | Compare JSX component changes between Git revisions                                     |
 | [`query component props`](#query-component-props)                                   | Get a component's props                                                                 |
 | [`query component render`](#query-component-render)                                 | List possible JSX trees returned by a component                                         |
 | [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
@@ -766,6 +767,74 @@ query module component list input.tsx
 ```
 
 ### Component commands
+
+#### `query component diff`
+
+Compare committed JSX component changes on a PR branch. The command compares
+`--head` with its [merge base](https://git-scm.com/docs/git-merge-base) with
+`--base`, so changes made only on the base branch aren't attributed to the PR.
+Git must be installed. Run from the repository root or use `--root` to limit
+the comparison to a project directory inside the repository.
+
+```text
+query component diff [OPTIONS]
+```
+
+| Argument or option | Description |
+| :--- | :--- |
+| `--base <BASE>` | Base Git ref. Defaults to the local `origin/main` ref if present, otherwise `main`. |
+| `--head <HEAD>` | Git ref to compare. Defaults to `HEAD`. |
+
+Results are sorted by project-relative path and binding. A renamed or moved
+component appears as a removal and an addition. A changed component reports
+`sourceChanged` for text edits to its definition and `before`/`after` values for
+any changed render trees, declared props and defaults, or direct local
+component dependencies. Render trees and props are analyzed from source;
+the command does not render components or run the TypeScript checker.
+Local props type origins are compared by project-relative path, so workspace
+ownership changes alone do not count as props changes.
+Only tracked regular files are analyzed; the command does not fetch, install
+packages, or modify the checkout. Source with the same parse error on both
+sides is omitted with a warning. A parse error unique to either side stops
+the comparison rather than reporting false additions or removals.
+
+<!-- fixture: component-diff-example -->
+
+```bash
+query component diff
+```
+
+```json
+{
+  "added": [],
+  "changed": [
+    {
+      "path": "Status.tsx",
+      "binding": "Status",
+      "sourceChanged": true,
+      "render": {
+        "before": [
+          {
+            "kind": "element",
+            "tag": "p",
+            "attributes": [],
+            "children": [{ "kind": "text", "value": "Pending" }]
+          }
+        ],
+        "after": [
+          {
+            "kind": "element",
+            "tag": "p",
+            "attributes": [],
+            "children": [{ "kind": "text", "value": "Ready" }]
+          }
+        ]
+      }
+    }
+  ],
+  "removed": []
+}
+```
 
 #### `query component list`
 

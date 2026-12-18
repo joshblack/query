@@ -25,7 +25,7 @@ enum Command {
     /// Trace CSS Modules selectors through JSX
     #[command(subcommand)]
     Style(StyleCommand),
-    /// List JSX components or query their props and render trees
+    /// List, inspect, or compare JSX components
     #[command(subcommand)]
     Component(ComponentCommand),
     /// Query imports, exports, or components of a JavaScript or TypeScript module
@@ -212,6 +212,8 @@ struct DepthPage {
 enum ComponentCommand {
     /// List JSX components across the project
     List(Page),
+    /// Compare JSX components between Git revisions
+    Diff(ComponentDiffOptions),
     /// Query the modules and components that a component depends on
     #[command(subcommand)]
     Dependency(ComponentDependencyCommand),
@@ -237,6 +239,16 @@ enum ComponentCommand {
         /// Component ID, or a module ID or path followed by # and a binding name
         component: String,
     },
+}
+
+#[derive(Args)]
+struct ComponentDiffOptions {
+    /// Base Git ref (defaults to origin/main when present, otherwise main)
+    #[arg(long)]
+    base: Option<String>,
+    /// Git ref to compare against the merge base
+    #[arg(long, default_value = "HEAD")]
+    head: String,
 }
 
 #[derive(Subcommand)]
@@ -593,6 +605,13 @@ fn run(cli: Cli) -> Result<()> {
     let Cli { root, command } = cli;
     match command {
         Command::Batch(batch) => run_batch(root, batch),
+        Command::Component(ComponentCommand::Diff(options)) => {
+            let diff = query::diff_components(&root, options.base.as_deref(), &options.head)?;
+            for diagnostic in &diff.diagnostics {
+                eprintln!("warning: {diagnostic} (omitted from both revisions)");
+            }
+            write_json(&diff)
+        }
         command => run_project(root, command),
     }
 }
@@ -632,6 +651,7 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             }
             page.write(result.page)
         }
+        Command::Component(ComponentCommand::Diff(_)) => unreachable!(),
         Command::Component(ComponentCommand::Reuse(ComponentReuseCommand::List(page))) => {
             let result = project.list_component_reuse(page.pagination())?;
             for diagnostic in result.diagnostics {
