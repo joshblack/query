@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque, btree_map::Entry, hash_map};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry, hash_map};
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -46,81 +46,145 @@ impl Project {
             ValueOrigin::Module(path, _) if is_installed(path) => Some(path.as_str()),
             _ => None,
         };
-        let mut queue = VecDeque::from([start.clone()]);
+        // Search level by level over components. Non-component definitions,
+        // such as component maps and route arrays, pass the path through
+        // without adding a step, so a component's neighbors include the
+        // components its helpers reference. Each level keeps the frontier's
+        // order and sorts each component's neighbors, which picks the path in
+        // path and binding order when several are equally short.
+        let mut frontier = vec![start.clone()];
         let mut predecessors = BTreeMap::from([(start, None)]);
+        let mut helpers = BTreeSet::new();
         while !predecessors.contains_key(&target) {
-            let Some(node) = queue.pop_front() else {
+            if frontier.is_empty() {
                 return Ok(None);
-            };
-            let ValueOrigin::Module(path, binding) = &node else {
-                continue;
-            };
-            let graph = self.path_graph(&mut graphs, path)?;
-            let Some(references) = graph.definitions.get(binding).cloned() else {
-                continue;
-            };
-            let mut neighbors = Vec::new();
-            for reference in references {
-                let origin = match reference {
-                    ComponentReference::Local(binding) => {
-                        Some(ValueOrigin::Module(path.clone(), binding))
+            }
+            let mut next = Vec::new();
+            for node in std::mem::take(&mut frontier) {
+                // Stop as soon as the target has a predecessor, so the search does
+                // not read modules that cannot shorten the path.
+                if predecessors.contains_key(&target) {
+                    break;
+                }
+                let mut components = Vec::new();
+                let mut pending = vec![node];
+                while let Some(current) = pending.pop() {
+                    if predecessors.contains_key(&target) {
+                        break;
                     }
-                    ComponentReference::Imported { source, name } if installed_target.is_some() => {
-                        match exports.import_value_origin(path, &source, &name) {
-                            Err(error) if error.is::<InvalidModule>() => None,
-                            origin => origin?,
-                        }
-                    }
-                    ComponentReference::Imported { source, name } => match target_specifier {
-                        Some((specifier, export)) => exports
-                            .import_specifier_origin(path, &source, &name, specifier, export)?,
-                        None => exports.import_usage_origin(path, &source, &name, &|_| false)?,
-                    },
-                };
-                match origin {
-                    Some(ValueOrigin::Module(path, binding)) => {
-                        let installed = is_installed(&path);
-                        if installed && installed_target != Some(path.as_str()) {
-                            continue;
-                        }
-                        let binding = if binding == "default" {
-                            self.path_graph(&mut graphs, &path)?
-                                .default_binding
-                                .clone()
-                                .unwrap_or(binding)
-                        } else {
-                            binding
+                    let ValueOrigin::Module(path, binding) = &current else {
+                        continue;
+                    };
+                    let graph = self.path_graph(&mut graphs, path)?;
+                    let Some(references) = graph
+                        .definitions
+                        .get(binding)
+                        .map(|node| node.references.clone())
+                    else {
+                        continue;
+                    };
+                    let mut neighbors = Vec::new();
+                    for reference in references {
+                        let origin = match reference {
+                            ComponentReference::Local(binding) => {
+                                Some(ValueOrigin::Module(path.clone(), binding))
+                            }
+                            ComponentReference::Imported { source, name }
+                                if installed_target.is_some() =>
+                            {
+                                match exports.import_value_origin(path, &source, &name) {
+                                    Err(error) if error.is::<InvalidModule>() => None,
+                                    origin => origin?,
+                                }
+                            }
+                            ComponentReference::Imported { source, name } => match target_specifier
+                            {
+                                Some((specifier, export)) => exports.import_specifier_origin(
+                                    path, &source, &name, specifier, export,
+                                )?,
+                                None => {
+                                    exports.import_usage_origin(path, &source, &name, &|_| false)?
+                                }
+                            },
                         };
-                        let origin = ValueOrigin::Module(path, binding);
-                        if !installed || origin == target {
-                            neighbors.push(origin);
+                        match origin {
+                            Some(ValueOrigin::Module(path, binding)) => {
+                                let installed = is_installed(&path);
+                                if installed && installed_target != Some(path.as_str()) {
+                                    continue;
+                                }
+                                let binding = if binding == "default" {
+                                    self.path_graph(&mut graphs, &path)?
+                                        .default_binding
+                                        .clone()
+                                        .unwrap_or(binding)
+                                } else {
+                                    binding
+                                };
+                                let origin = ValueOrigin::Module(path, binding);
+                                if !installed || origin == target {
+                                    neighbors.push(origin);
+                                }
+                            }
+                            Some(origin) if origin == target => neighbors.push(origin),
+                            _ => {}
                         }
                     }
-                    Some(origin) if origin == target => neighbors.push(origin),
-                    _ => {}
+                    neighbors.sort_unstable();
+                    for neighbor in neighbors {
+                        let Entry::Vacant(entry) = predecessors.entry(neighbor.clone()) else {
+                            continue;
+                        };
+                        entry.insert(Some(current.clone()));
+                        if self.is_helper(&mut graphs, &neighbor)? {
+                            helpers.insert(neighbor.clone());
+                            pending.push(neighbor);
+                        } else {
+                            components.push(neighbor);
+                        }
+                    }
                 }
+                components.sort_unstable();
+                next.extend(components);
             }
-            neighbors.sort_unstable();
-            for neighbor in neighbors {
-                if let Entry::Vacant(entry) = predecessors.entry(neighbor.clone()) {
-                    entry.insert(Some(node.clone()));
-                    queue.push_back(neighbor);
-                }
-            }
+            frontier = next;
         }
         let mut steps = Vec::new();
         let mut current = Some(&target);
         while let Some(origin) = current {
-            steps.push(match origin.clone() {
-                ValueOrigin::Module(path, binding) => ComponentPathStep::Module { path, binding },
-                ValueOrigin::Package(package, binding) => {
-                    ComponentPathStep::Package { package, binding }
-                }
-            });
+            if !helpers.contains(origin) {
+                steps.push(match origin.clone() {
+                    ValueOrigin::Module(path, binding) => {
+                        ComponentPathStep::Module { path, binding }
+                    }
+                    ValueOrigin::Package(package, binding) => {
+                        ComponentPathStep::Package { package, binding }
+                    }
+                });
+            }
             current = predecessors[origin].as_ref();
         }
         steps.reverse();
         Ok(Some(steps))
+    }
+
+    fn is_helper(
+        &self,
+        graphs: &mut HashMap<String, ComponentGraph>,
+        origin: &ValueOrigin,
+    ) -> Result<bool> {
+        let ValueOrigin::Module(path, binding) = origin else {
+            return Ok(false);
+        };
+        match self.path_graph(graphs, path) {
+            Ok(graph) => Ok(graph
+                .definitions
+                .get(binding)
+                .is_some_and(|node| !node.component)),
+            // Report invalid modules only if the search expands them.
+            Err(error) if error.is::<InvalidModule>() => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn path_graph<'a>(

@@ -339,6 +339,15 @@ const data = await listComponentDependencies(root, "indirect.tsx#C");
 - Imported components resolve to their definition, so `binding` is the
   defining name, not the import alias. A namespace member such as
   `<UI.Button />` resolves to the selected export.
+- A literal `import()` references the target module's `default` export, so
+  `lazy(() => import("./Page"))` and `dynamic(() => import("./Page"))` depend
+  on `Page`. `.then((m) => m.Page)`, `.then((m) => ({ default: m.Page }))`,
+  and a string after the loader, as in
+  `lazyRouteComponent(() => import("./page"), "Page")`, select a named export.
+- Values that are not components pass the trace through to the components
+  they reference without adding a `degree`. This includes component maps,
+  route arrays, `Object.assign(Root, { Item })`, and wrapper calls such as
+  `withLayout(Page)`.
 - `maxDepth` caps the traversal, like
   [`listModuleDependencies`](modules.md#listmoduledependencies).
 

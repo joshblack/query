@@ -1229,6 +1229,7 @@ Rows sort by shortest render distance, then by path and binding. Each renderer a
 
 Find one shortest path along static component dependencies from `--from` to `--to`.
 The result includes both endpoints. If the destination is not reachable, the command prints `null`.
+Values that are not components, such as component maps and route arrays, pass the path through without adding a step.
 When several paths are equally short, the command picks one in path and binding order.
 
 `--to` names a project module when it is an ID or an existing file, including a file in `node_modules`. Otherwise it is an import specifier and export, such as `@primer/react#ActionMenu`, `@primer/react/lib/ActionMenu.js#ActionMenu`, or `./header#default`. It matches imports and barrel re-exports of that export from exactly that specifier, even when the specifier resolves to a workspace package or other project source. Other exports of the same specifier are followed to the components that define them. Paths do not pass through installed packages.

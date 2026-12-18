@@ -1,0 +1,7 @@
+{
+  "query": "component_path",
+  "args": {
+    "from": "input.tsx#Root",
+    "to": "input.tsx#Target"
+  }
+}
