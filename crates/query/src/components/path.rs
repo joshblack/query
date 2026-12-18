@@ -61,9 +61,17 @@ impl Project {
             }
             let mut next = Vec::new();
             for node in std::mem::take(&mut frontier) {
+                // Stop as soon as the target has a predecessor, so the search does
+                // not read modules that cannot shorten the path.
+                if predecessors.contains_key(&target) {
+                    break;
+                }
                 let mut components = Vec::new();
                 let mut pending = vec![node];
                 while let Some(current) = pending.pop() {
+                    if predecessors.contains_key(&target) {
+                        break;
+                    }
                     let ValueOrigin::Module(path, binding) = &current else {
                         continue;
                     };

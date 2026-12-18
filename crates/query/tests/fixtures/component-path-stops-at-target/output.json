@@ -1,0 +1,14 @@
+[
+  {
+    "path": "input.tsx",
+    "binding": "Root"
+  },
+  {
+    "path": "input.tsx",
+    "binding": "A"
+  },
+  {
+    "path": "input.tsx",
+    "binding": "Target"
+  }
+]
