@@ -158,3 +158,34 @@ fn component_diff_errors_for_invalid_refs_and_invalid_committed_source() -> Resu
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("Invalid module Status.tsx"));
     Ok(())
 }
+
+#[test]
+fn component_diff_reports_removed_project_directory() -> Result<()> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/component-diff");
+    let repo = support::git_fixture(&fixture)?;
+    let root = repo.path();
+    support::git(root, &["rm", "-r", "ui"])?;
+    support::git(root, &["commit", "-m", "Remove project"])?;
+
+    let result = diff(&root.join("ui"), &[])?;
+    assert_eq!(result["added"], json!([]));
+    assert_eq!(result["changed"], json!([]));
+    assert!(
+        result["removed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row == &json!({"path": "Views.tsx", "binding": "Retired"}))
+    );
+    assert!(!query(&root.join("missing/../ui"), &[])?.status.success());
+
+    fs::write(root.join("ui"), "replacement file")?;
+    support::git(root, &["add", "ui"])?;
+    support::git(root, &["commit", "-m", "Replace project with file"])?;
+    assert_eq!(diff(&root.join("ui"), &[])?, result);
+    assert_eq!(
+        diff(&root.join("ui/nested"), &[])?,
+        json!({"added": [], "changed": [], "removed": []})
+    );
+    Ok(())
+}

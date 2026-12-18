@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use crate::{Pagination, Position, Project, ProjectComponent};
@@ -58,11 +58,43 @@ fn change<T: PartialEq>(before: T, after: T) -> Option<Change<T>> {
 /// the checkout is not modified.
 /// Shared parse diagnostics are returned in [`ComponentDiff::diagnostics`].
 pub fn diff_components(root: &Path, base: Option<&str>, head: &str) -> Result<ComponentDiff> {
-    let root = root
-        .canonicalize()
-        .with_context(|| format!("resolve project root {}", root.display()))?;
-    let repo = snapshot::git_text(&root, &["rev-parse", "--show-toplevel"])?;
+    let requested = std::env::current_dir()?.join(root);
+    let mut existing = requested.as_path();
+    let ancestor = loop {
+        match existing.canonicalize() {
+            Ok(path) if path.is_dir() => break path,
+            Ok(_) => {
+                existing = existing
+                    .parent()
+                    .with_context(|| format!("resolve project root {}", root.display()))?;
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                existing = existing
+                    .parent()
+                    .with_context(|| format!("resolve project root {}", root.display()))?;
+            }
+            Err(error) => {
+                return Err(error)
+                    .with_context(|| format!("resolve project root {}", root.display()));
+            }
+        }
+    };
+    let suffix = requested.strip_prefix(existing)?;
+    anyhow::ensure!(
+        suffix
+            .components()
+            .all(|part| matches!(part, Component::Normal(_))),
+        "invalid project root {}",
+        root.display()
+    );
+    let repo = snapshot::git_text(&ancestor, &["rev-parse", "--show-toplevel"])?;
     let repo = PathBuf::from(repo).canonicalize()?;
+    let root = ancestor.join(suffix);
     let scope = root
         .strip_prefix(&repo)
         .context("project root is outside the Git repository")?;
