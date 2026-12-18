@@ -14,11 +14,11 @@ export function ReadMember(props: Props) {
   return <Button variant={props["tone"]} />;
 }
 
-export function Rest({ label, ...rest }: Props) {
+export function Rest({ label: _label, ...rest }: Props) {
   return <Button {...rest} />;
 }
 
-export function Strip({ variant, ...rest }: Props) {
+export function Strip({ variant: _variant, ...rest }: Props) {
   return <Button {...rest} />;
 }
 
