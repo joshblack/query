@@ -6,10 +6,10 @@ Command chains for common tasks. Each recipe uses `jq` to keep output small.
 
 - [Orient in a project](#orient-in-a-project), L:14
 - [Find where a package export is used](#find-where-a-package-export-is-used), L:30
-- [Find unused package exports](#find-unused-package-exports), L:50
-- [Check the impact of a component or prop change](#check-the-impact-of-a-component-or-prop-change), L:80
-- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:97
-- [Understand a component](#understand-a-component), L:109
+- [Find unused package exports](#find-unused-package-exports), L:52
+- [Check the impact of a component or prop change](#check-the-impact-of-a-component-or-prop-change), L:82
+- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:99
+- [Understand a component](#understand-a-component), L:111
 
 ## Orient in a project
 
@@ -41,7 +41,9 @@ query workspace component list <workspace> | jq -r '.rows[] | "\(.path)#\(.bindi
    ```bash
    query package export dependent list <pkg> <version> <subpath> <name> \
      | jq -r '.rows[] | select(.kind == "module") | .id' \
-     | xargs -n1 query module source | jq -r .path
+     | while IFS= read -r id; do
+         query module source "$id" | jq -r .path
+       done
    ```
 
 Use `package import-dependent list` instead to skip modules that only reach
