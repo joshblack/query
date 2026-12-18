@@ -892,6 +892,7 @@ fn assert_star_diamonds(base: &str) -> Result<()> {
 fn local_export_trace_checks_reexport_sources() -> Result<()> {
     let outside = tempfile::tempdir()?;
     fs::write(outside.path().join("linked.ts"), "export const format = 2;")?;
+    fs::write(outside.path().join("linked.cjs"), "exports.format = 2;")?;
     let root = export_trace_project(&[
         ("source.ts", "export const format = () => '';"),
         ("missing.ts", "export { missing } from './source';"),
@@ -927,6 +928,17 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
         (
             "linked-shadow-user.ts",
             "import { format } from './linked-shadow-barrel'; format();",
+        ),
+        ("linked-namespace.ts", "export * as format from './linked';"),
+        ("linked-common.ts", "export { format } from './linked.cjs';"),
+        ("escaping.ts", "export { format } from '../../outside';"),
+        (
+            "rejected-barrel.ts",
+            "export * from './linked-namespace'; export * from './linked-common'; export * from './escaping'; export * from './source';",
+        ),
+        (
+            "rejected-user.ts",
+            "import { format } from './rejected-barrel'; format();",
         ),
         ("common.cjs", "exports.value = 1;"),
         ("common-forward.ts", "export { value } from './common.cjs';"),
@@ -972,10 +984,11 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
         ),
     ])?;
     #[cfg(unix)]
-    std::os::unix::fs::symlink(
-        outside.path().join("linked.ts"),
-        root.path().join("linked.ts"),
-    )?;
+    for file in ["linked.ts", "linked.cjs"] {
+        std::os::unix::fs::symlink(outside.path().join(file), root.path().join(file))?;
+    }
+    #[cfg(not(unix))]
+    fs::write(root.path().join("linked.ts"), "export const other = 2;")?;
     let project = query::Project::open(root.path())?;
 
     // A name that an inspected source does not export is an error.
@@ -993,7 +1006,9 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
             "linked-barrel.ts",
             "linked-shadow-barrel.ts",
             "linked-shadow-user.ts",
-            "linked-user.ts"
+            "linked-user.ts",
+            "rejected-barrel.ts",
+            "rejected-user.ts"
         ]
     );
     // CommonJS exports are not read, so an explicit re-export still counts.

@@ -577,6 +577,10 @@ impl ExportReader<'_> {
         }
     }
 
+    fn rejected(&mut self, path: &str) -> Result<bool> {
+        Ok(matches!(self.inspect(path)?, Inspection::Rejected))
+    }
+
     fn own_export_origin(
         &mut self,
         path: &str,
@@ -618,12 +622,16 @@ impl ExportReader<'_> {
                     // each module that exports one exports a distinct binding.
                     Binding::Namespace { .. } if local => break,
                     Binding::Namespace { source, .. } => {
-                        return Ok(ExportResolution::Found(
-                            match self.resolver.resolve(path, source)? {
-                                Some(target) => ExportOrigin::Namespace(target),
-                                None => ExportOrigin::unresolved(path, source, "*"),
-                            },
-                        ));
+                        return Ok(match self.resolver.resolve(path, source)? {
+                            Some(target) if self.rejected(&target)? => ExportResolution::Missing,
+                            Some(target) => {
+                                ExportResolution::Found(ExportOrigin::Namespace(target))
+                            }
+                            None if is_relative(source) => ExportResolution::Missing,
+                            None => {
+                                ExportResolution::Found(ExportOrigin::unresolved(path, source, "*"))
+                            }
+                        });
                     }
                     Binding::Remote { source, name } => {
                         return Ok(match self.resolver.resolve(path, source)? {
@@ -637,8 +645,9 @@ impl ExportReader<'_> {
                                     ExportOrigin::Binding(target, name.clone()),
                                 ),
                                 ExportResolution::Missing
-                                    if target.ends_with(".cjs")
-                                        || target.split('/').any(|part| part == "node_modules") =>
+                                    if target.split('/').any(|part| part == "node_modules")
+                                        || (target.ends_with(".cjs")
+                                            && !self.rejected(&target)?) =>
                                 {
                                     ExportResolution::Found(ExportOrigin::Binding(
                                         target,
@@ -647,6 +656,9 @@ impl ExportReader<'_> {
                                 }
                                 resolution => resolution,
                             },
+                            // Discovery skips relative paths that do not
+                            // resolve inside the project too.
+                            None if is_relative(source) => ExportResolution::Missing,
                             None => ExportResolution::Found(ExportOrigin::unresolved(
                                 path, source, name,
                             )),
@@ -996,4 +1008,8 @@ pub(crate) fn list(
             path: path.to_owned(),
         })
     }))
+}
+
+fn is_relative(specifier: &str) -> bool {
+    specifier.starts_with("./") || specifier.starts_with("../") || specifier.starts_with('/')
 }
