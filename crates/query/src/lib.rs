@@ -1,3 +1,4 @@
+mod component_diff;
 mod components;
 mod dependencies;
 mod entrypoints;
@@ -16,6 +17,7 @@ mod resolved;
 mod styles;
 mod syntax;
 
+pub use component_diff::{Change, ChangedComponent, ComponentDiff, DiffComponent, diff_components};
 pub use components::{Component, ComponentDependency, ProjectComponent, ProjectComponents};
 pub use dependencies::ModuleDependency;
 pub use entrypoints::WorkspaceEntrypoint;

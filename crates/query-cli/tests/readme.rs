@@ -3,6 +3,8 @@ use std::{collections::BTreeSet, fs::File, path::Path, process::Command};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
+mod support;
+
 const README: &str = include_str!("../../../packages/query-cli/README.md");
 
 fn query(root: Option<&Path>, args: &[&str], stdin: Option<File>) -> Result<String> {
@@ -159,6 +161,9 @@ fn readme_documents_every_command() -> Result<()> {
 /// after it when run against that fixture.
 #[test]
 fn readme_examples_match_fixture_output() -> Result<()> {
+    if support::isolated_test("readme_examples_match_fixture_output")? {
+        return Ok(());
+    }
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../query/tests/fixtures");
     let lines: Vec<&str> = README.lines().collect();
     let mut examples = 0;
@@ -193,7 +198,13 @@ fn readme_examples_match_fixture_output() -> Result<()> {
             *command_language == "bash",
             "{fixture}: expected a bash block"
         );
-        let root = fixtures.join(fixture);
+        let fixture_path = fixtures.join(fixture);
+        let repo = (fixture == "component-diff-example")
+            .then(|| support::git_fixture(&fixture_path))
+            .transpose()?;
+        let root = repo
+            .as_ref()
+            .map_or(fixture_path.as_path(), |repo| repo.path());
         let (invocation, stdin) = if let Some((invocation, input)) = command.split_once(" < ") {
             let path = root.join(input);
             let file = File::open(&path).with_context(|| format!("open {}", path.display()))?;
@@ -206,7 +217,7 @@ fn readme_examples_match_fixture_output() -> Result<()> {
             .with_context(|| format!("{fixture}: expected a query command, got {command:?}"))?
             .split_whitespace()
             .collect();
-        let actual = query(Some(&root), &args, stdin)?;
+        let actual = query(Some(root), &args, stdin)?;
         match *output_language {
             "json" => {
                 let expected: Value = serde_json::from_str(expected)?;

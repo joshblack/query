@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
 
@@ -237,7 +237,14 @@ struct PnpmWorkspace {
 impl Project {
     /// Discover workspace manifests without scanning source modules.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        let root = root.as_ref();
+        Self::open_with_boundary(root.as_ref(), false)
+    }
+
+    pub(crate) fn open_confined(root: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with_boundary(root.as_ref(), true)
+    }
+
+    fn open_with_boundary(root: &Path, confined: bool) -> Result<Self> {
         let root = root
             .canonicalize()
             .with_context(|| format!("resolve project root {}", root.display()))?;
@@ -254,21 +261,40 @@ impl Project {
                 pnpm.iter()
                     .flat_map(|workspace| workspace.packages.iter().map(String::as_str)),
             );
-        for pattern in patterns {
-            let (pattern, excluded) = match pattern.strip_prefix('!') {
-                Some(pattern) => (pattern, true),
-                None => (pattern, false),
-            };
-            let pattern = pattern
-                .strip_prefix("./")
-                .unwrap_or(pattern)
-                .trim_end_matches('/');
-            let glob = GlobBuilder::new(pattern).literal_separator(true).build()?;
+        let patterns: Vec<_> = patterns
+            .map(|pattern| {
+                let (pattern, excluded) = match pattern.strip_prefix('!') {
+                    Some(pattern) => (pattern, true),
+                    None => (pattern, false),
+                };
+                let pattern = pattern
+                    .strip_prefix("./")
+                    .unwrap_or(pattern)
+                    .trim_end_matches('/');
+                (pattern.to_owned(), excluded)
+            })
+            .collect();
+        if confined {
+            for (pattern, _) in &patterns {
+                ensure!(
+                    confined_pattern(pattern),
+                    "workspace pattern {pattern:?} escapes project root"
+                );
+            }
+        }
+        let patterns = patterns
+            .into_iter()
+            .map(|(pattern, excluded)| {
+                let glob = GlobBuilder::new(&pattern).literal_separator(true).build()?;
+                Ok((pattern, excluded, glob))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (pattern, excluded, glob) in patterns {
             if excluded {
                 excludes.add(glob);
             } else {
                 includes.add(glob);
-                expand_pattern(&root, pattern, &mut candidates)?;
+                expand_pattern(&root, &pattern, &mut candidates, confined)?;
             }
         }
         let includes = includes.build()?;
@@ -279,9 +305,13 @@ impl Project {
         }
         for directory in candidates {
             let path = Path::new(&directory);
+            let manifest = root.join(path).join("package.json");
             if includes.is_match(path)
                 && !excludes.is_match(path)
-                && root.join(path).join("package.json").is_file()
+                && (!confined
+                    || (is_within_root(&root, &root.join(path))?
+                        && is_within_root(&root, &manifest)?))
+                && manifest.is_file()
             {
                 workspaces.insert(directory, OnceLock::new());
             }
@@ -493,13 +523,13 @@ impl Project {
             .filter_map(|directory| normalize(directory, "node_modules"))
             .collect();
         while let Some(modules) = pending.pop() {
-            for child in children(&self.root, &modules)? {
+            for child in children(&self.root, &modules, false)? {
                 if child.name.starts_with('.') {
                     continue;
                 }
                 let path = join(&modules, &child.name);
                 let packages = if child.name.starts_with('@') {
-                    children(&self.root, &path)?
+                    children(&self.root, &path, false)?
                         .into_iter()
                         .map(|package| (join(&path, &package.name), package.symlink))
                         .collect()
@@ -764,14 +794,19 @@ impl Project {
 
 /// Adds directories that may match `pattern`. Each wildcard segment lists one
 /// directory, so discovery does not walk subtrees the pattern cannot reach.
-fn expand_pattern(root: &Path, pattern: &str, candidates: &mut BTreeSet<String>) -> Result<()> {
+fn expand_pattern(
+    root: &Path,
+    pattern: &str,
+    candidates: &mut BTreeSet<String>,
+    confined: bool,
+) -> Result<()> {
     let mut directories = vec![String::new()];
     for segment in pattern.split('/').filter(|segment| !segment.is_empty()) {
         let mut next = Vec::new();
         if segment == "**" || segment.contains(['{', '[', '\\']) {
             // These can match any depth or span separators; the full glob filters later.
             for directory in &directories {
-                descendants(root, directory, &mut next)?;
+                descendants(root, directory, &mut next, confined)?;
             }
             candidates.extend(next);
             return Ok(());
@@ -782,7 +817,7 @@ fn expand_pattern(root: &Path, pattern: &str, candidates: &mut BTreeSet<String>)
                 .build()?
                 .compile_matcher();
             for directory in &directories {
-                for child in children(root, directory)? {
+                for child in children(root, directory, confined)? {
                     if !child.name.starts_with('.') && matcher.is_match(&child.name) {
                         next.push(join(directory, &child.name));
                     }
@@ -791,7 +826,8 @@ fn expand_pattern(root: &Path, pattern: &str, candidates: &mut BTreeSet<String>)
         } else {
             for directory in &directories {
                 let child = join(directory, segment);
-                if root.join(&child).is_dir() {
+                let path = root.join(&child);
+                if (!confined || is_within_root(root, &path)?) && path.is_dir() {
                     next.push(child);
                 }
             }
@@ -806,13 +842,37 @@ fn expand_pattern(root: &Path, pattern: &str, candidates: &mut BTreeSet<String>)
     Ok(())
 }
 
+fn confined_pattern(pattern: &str) -> bool {
+    Path::new(pattern)
+        .components()
+        .all(|component| matches!(component, Component::CurDir | Component::Normal(_)))
+}
+
+fn is_within_root(root: &Path, path: &Path) -> Result<bool> {
+    match path.canonicalize() {
+        Ok(path) => Ok(path.starts_with(root)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error).with_context(|| format!("resolve {}", path.display())),
+    }
+}
+
 struct Child {
     name: String,
     symlink: bool,
 }
 
-fn children(root: &Path, directory: &str) -> Result<Vec<Child>> {
+fn children(root: &Path, directory: &str, confined: bool) -> Result<Vec<Child>> {
     let path = root.join(directory);
+    if confined && !is_within_root(root, &path)? {
+        return Ok(Vec::new());
+    }
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -822,6 +882,9 @@ fn children(root: &Path, directory: &str) -> Result<Vec<Child>> {
     for entry in entries {
         let entry = entry?;
         let kind = entry.file_type()?;
+        if confined && kind.is_symlink() && !is_within_root(root, &entry.path())? {
+            continue;
+        }
         let is_dir = kind.is_dir() || (kind.is_symlink() && entry.path().is_dir());
         let Ok(name) = entry.file_name().into_string() else {
             continue;
@@ -836,11 +899,11 @@ fn children(root: &Path, directory: &str) -> Result<Vec<Child>> {
     Ok(names)
 }
 
-fn descendants(root: &Path, directory: &str, out: &mut Vec<String>) -> Result<()> {
+fn descendants(root: &Path, directory: &str, out: &mut Vec<String>, confined: bool) -> Result<()> {
     if !directory.is_empty() {
         out.push(directory.to_owned());
     }
-    for child in children(root, directory)? {
+    for child in children(root, directory, confined)? {
         if child.name.starts_with('.') {
             continue;
         }
@@ -850,7 +913,7 @@ fn descendants(root: &Path, directory: &str, out: &mut Vec<String>) -> Result<()
         if child.symlink {
             out.push(path);
         } else {
-            descendants(root, &path, out)?;
+            descendants(root, &path, out, confined)?;
         }
     }
     Ok(())
@@ -1121,6 +1184,39 @@ mod tests {
     }
 
     #[test]
+    fn confined_open_rejects_escaping_workspace_patterns_without_changing_open() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let project_root = directory.path().join("project");
+        let sibling = directory.path().join("sibling");
+        fs::create_dir_all(project_root.join("packages/inside"))?;
+        fs::create_dir_all(&sibling)?;
+        fs::write(
+            project_root.join("package.json"),
+            r#"{"workspaces":["packages/*","../sibling"]}"#,
+        )?;
+        fs::write(project_root.join("packages/inside/package.json"), "{}")?;
+        fs::write(sibling.join("package.json"), "{}")?;
+
+        let project = Project::open(&project_root)?;
+        let paths = project
+            .workspaces()
+            .map(|workspace| workspace.map(|workspace| workspace.path))
+            .collect::<Result<Vec<_>>>()?;
+        assert_eq!(paths, [".", "../sibling", "packages/inside"]);
+
+        let error = match Project::open_confined(&project_root) {
+            Ok(_) => anyhow::bail!("confined open accepted an escaping workspace pattern"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("workspace pattern \"../sibling\" escapes project root")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn multi_document_pnpm_lockfile_uses_project_dependencies() -> Result<()> {
         let source = "\
 ---
@@ -1152,6 +1248,32 @@ importers:
             Resolution::Missing
         ));
         assert!(PnpmLockfile::parse(&format!("{source}---\n{{}}\n")).is_err());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confined_open_does_not_follow_external_workspace_symlinks() -> Result<()> {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir()?;
+        let project_root = directory.path().join("project");
+        let outside = directory.path().join("outside");
+        fs::create_dir_all(&project_root)?;
+        fs::create_dir_all(outside.join("nested"))?;
+        fs::write(outside.join("nested/package.json"), "{}")?;
+        fs::write(
+            project_root.join("package.json"),
+            r#"{"workspaces":["link/*"]}"#,
+        )?;
+        symlink(&outside, project_root.join("link"))?;
+
+        let project = Project::open_confined(&project_root)?;
+        let paths = project
+            .workspaces()
+            .map(|workspace| workspace.map(|workspace| workspace.path))
+            .collect::<Result<Vec<_>>>()?;
+        assert_eq!(paths, ["."]);
         Ok(())
     }
 }

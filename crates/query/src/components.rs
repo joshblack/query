@@ -247,18 +247,24 @@ impl Project {
 
     /// Gets the declared props and destructuring defaults of a component.
     pub fn props(&self, module: &ModuleId, binding: &str) -> Result<ComponentProps> {
-        self.props_selected(module, Selection::Binding(binding))
+        self.props_selected(module, Selection::Binding(binding), true)
     }
 
     /// Gets the declared props and defaults for an opaque component ID.
     pub fn props_by_id(&self, id: &ComponentId) -> Result<ComponentProps> {
-        self.props_selected(&id.module(), Selection::Id(*id))
+        self.props_selected(&id.module(), Selection::Id(*id), true)
+    }
+
+    /// Gets declared props and defaults without running the TypeScript checker.
+    pub fn declared_props_by_id(&self, id: &ComponentId) -> Result<ComponentProps> {
+        self.props_selected(&id.module(), Selection::Id(*id), false)
     }
 
     fn props_selected(
         &self,
         module: &ModuleId,
         selection: Selection<'_>,
+        resolve: bool,
     ) -> Result<ComponentProps> {
         let path = self.module_path(module)?;
         self.with_components(&path, |components, program, source| {
@@ -299,7 +305,9 @@ impl Project {
                     cast,
                 },
             )?;
-            props.resolved = resolve_props(self, &path, binding, props.type_span);
+            if resolve {
+                props.resolved = resolve_props(self, &path, binding, props.type_span);
+            }
             Ok(props)
         })
     }
