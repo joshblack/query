@@ -170,6 +170,7 @@ const workspaces = JSON.parse(
 | [`query component render`](#query-component-render)                                 | List possible JSX trees returned by a component                                         |
 | [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
 | [`query component dependents`](#query-component-dependents)                         | List the JSX components that render a target                                             |
+| [`query component path`](#query-component-path)                                     | Find a shortest path between two components                                             |
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
 | [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
 | [`query component lookup list`](#query-component-lookup-list)                       | Find public component exports across package versions or a workspace                    |
@@ -1152,6 +1153,45 @@ query component dependents --transitive --package @primer/react ActionMenu --pag
 ```
 
 Rows sort by shortest render distance, then by path and binding. Each renderer appears once. A `degree` of `1` means the component renders the target directly.
+
+#### `query component path`
+
+Find one shortest path along static component dependencies from `--from` to `--to`.
+The result includes both endpoints. If the destination is not reachable, the command prints `null`.
+When several paths are equally short, the command picks one in path and binding order.
+
+```text
+query component path [OPTIONS] --from <FROM> --to <TO>
+```
+
+| Argument or option  | Description                                                               |
+| :------------------ | :------------------------------------------------------------------------ |
+| `--from <FROM>`     | Component ID, or `module#binding` with a module ID or project-relative path |
+| `--to <TO>`         | Same as `--from`, or `package#export` for an external import specifier      |
+| `--format <FORMAT>` | Output format (only `json`, the default)                                   |
+
+<!-- fixture: component-path -->
+
+```bash
+query component path --from packages/issues/routes.tsx#IssuesIndex --to @primer/react#ActionMenu --format json
+```
+
+```json
+[
+  {
+    "path": "packages/issues/routes.tsx",
+    "binding": "IssuesIndex"
+  },
+  {
+    "path": "packages/issues/menu.tsx",
+    "binding": "IssuesMenu"
+  },
+  {
+    "package": "@primer/react",
+    "binding": "ActionMenu"
+  }
+]
+```
 
 #### `query component reuse list`
 

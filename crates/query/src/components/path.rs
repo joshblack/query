@@ -1,0 +1,167 @@
+use std::{
+    collections::{BTreeMap, HashMap, VecDeque, btree_map::Entry, hash_map},
+    path::Path,
+};
+
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+
+use super::{ComponentGraph, ComponentReference, Selection};
+use crate::{
+    ComponentId, ModuleId, Project,
+    exports::{ExportReader, ValueOrigin},
+    project::is_module,
+};
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ComponentPathStep {
+    Module { path: String, binding: String },
+    Package { package: String, binding: String },
+}
+
+impl Project {
+    /// Finds one shortest path along static component dependencies, including both endpoints.
+    ///
+    /// Select a component with an ID or `module#binding`. The destination may also be
+    /// an external import specifier and export, such as `@primer/react#ActionMenu`.
+    /// Returns `None` when the destination is not reachable.
+    pub fn component_path(&self, from: &str, to: &str) -> Result<Option<Vec<ComponentPathStep>>> {
+        let ((path, binding), graph) = self
+            .path_endpoint(from)
+            .with_context(|| format!("invalid source selector {from:?}"))?;
+        let mut graphs = HashMap::from([(path.clone(), graph)]);
+        let target = self
+            .path_target(to, &mut graphs)
+            .with_context(|| format!("invalid destination selector {to:?}"))?;
+        let start = ValueOrigin::Module(path, binding);
+        let mut exports = ExportReader::new(self);
+        let is_target_package =
+            |source: &str| matches!(&target, ValueOrigin::Package(package, _) if package == source);
+        let mut queue = VecDeque::from([start.clone()]);
+        let mut predecessors = BTreeMap::from([(start, None)]);
+        while !predecessors.contains_key(&target) {
+            let Some(node) = queue.pop_front() else {
+                return Ok(None);
+            };
+            let ValueOrigin::Module(path, binding) = &node else {
+                continue;
+            };
+            let graph = self.path_graph(&mut graphs, path)?;
+            let Some(references) = graph.definitions.get(binding).cloned() else {
+                continue;
+            };
+            let mut neighbors = Vec::new();
+            for reference in references {
+                let origin = match reference {
+                    ComponentReference::Local(binding) => {
+                        Some(ValueOrigin::Module(path.clone(), binding))
+                    }
+                    ComponentReference::Imported { source, name } => {
+                        exports.import_usage_origin(path, &source, &name, &is_target_package)?
+                    }
+                };
+                match origin {
+                    Some(ValueOrigin::Module(path, binding))
+                        if !path.split('/').any(|part| part == "node_modules") =>
+                    {
+                        let binding = if binding == "default" {
+                            self.path_graph(&mut graphs, &path)?
+                                .default_binding
+                                .clone()
+                                .unwrap_or(binding)
+                        } else {
+                            binding
+                        };
+                        neighbors.push(ValueOrigin::Module(path, binding));
+                    }
+                    Some(origin) if origin == target => neighbors.push(origin),
+                    _ => {}
+                }
+            }
+            neighbors.sort_unstable();
+            for neighbor in neighbors {
+                if let Entry::Vacant(entry) = predecessors.entry(neighbor.clone()) {
+                    entry.insert(Some(node.clone()));
+                    queue.push_back(neighbor);
+                }
+            }
+        }
+        let mut steps = Vec::new();
+        let mut current = Some(&target);
+        while let Some(origin) = current {
+            steps.push(match origin.clone() {
+                ValueOrigin::Module(path, binding) => ComponentPathStep::Module { path, binding },
+                ValueOrigin::Package(package, binding) => {
+                    ComponentPathStep::Package { package, binding }
+                }
+            });
+            current = predecessors[origin].as_ref();
+        }
+        steps.reverse();
+        Ok(Some(steps))
+    }
+
+    fn path_graph<'a>(
+        &self,
+        graphs: &'a mut HashMap<String, ComponentGraph>,
+        path: &str,
+    ) -> Result<&'a ComponentGraph> {
+        Ok(match graphs.entry(path.into()) {
+            hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            hash_map::Entry::Vacant(entry) => {
+                entry.insert(self.with_components(path, |components, program, _| {
+                    Ok(components.reference_graph(program))
+                })?)
+            }
+        })
+    }
+
+    fn path_target(
+        &self,
+        text: &str,
+        graphs: &mut HashMap<String, ComponentGraph>,
+    ) -> Result<ValueOrigin> {
+        if text.parse::<ComponentId>().is_err() {
+            let (module, binding) = split_selector(text)?;
+            if module.parse::<ModuleId>().is_err()
+                && !module.starts_with(['.', '/'])
+                && !is_module(Path::new(module))
+            {
+                return Ok(ValueOrigin::Package(module.into(), binding.into()));
+            }
+        }
+        let ((path, binding), graph) = self.path_endpoint(text)?;
+        graphs.insert(path.clone(), graph);
+        Ok(ValueOrigin::Module(path, binding))
+    }
+
+    fn path_endpoint(&self, text: &str) -> Result<((String, String), ComponentGraph)> {
+        let (module, selection) = if let Ok(id) = text.parse::<ComponentId>() {
+            (id.module(), Selection::Id(id))
+        } else {
+            let (module, binding) = split_selector(text)?;
+            let id = module
+                .parse()
+                .or_else(|_| self.module_id_for_path(module))?;
+            (id, Selection::Binding(binding))
+        };
+        let path = self.module_path(&module)?;
+        let (binding, graph) = self.with_components(&path, |components, program, _| {
+            let key = components.component_key(selection)?;
+            let binding = components.definitions[&key].binding;
+            ensure!(
+                components.is_component(key),
+                "{binding:?} is not a JSX component"
+            );
+            Ok((binding.to_owned(), components.reference_graph(program)))
+        })?;
+        Ok(((path, binding), graph))
+    }
+}
+
+fn split_selector(text: &str) -> Result<(&str, &str)> {
+    text.rsplit_once('#')
+        .filter(|(module, binding)| !module.is_empty() && !binding.is_empty())
+        .context("expected a component ID or a module or package followed by # and a binding")
+}
