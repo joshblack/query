@@ -208,9 +208,7 @@ test("finds all matching package versions and workspace public aliases", async (
   const workspaceCandidates = await listComponentExportCandidates(root, "PublicButton", {
     workspace: "packages/v1",
   });
-  expect(workspaceCandidates.rows[0].definingSelector).toBe(
-    "packages/v1/button.tsx#Button",
-  );
+  expect(workspaceCandidates.rows[0].definingSelector).toBe("packages/v1/button.tsx#Button");
 });
 
 test("links a component list to props by opaque ID", async () => {

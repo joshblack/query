@@ -425,6 +425,10 @@ impl Project {
     }
 
     /// Traces one exact package export to its project dependents and JSX sites.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The public API takes the exact export selector and query options separately"
+    )]
     pub fn list_package_export_impact(
         &self,
         package: &str,
