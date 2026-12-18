@@ -5,6 +5,7 @@ import * as Primer from '@primer/react'
 import { SelectPanel } from '@primer/react/experimental'
 import { ActionMenu as DeepMenu } from '@primer/react/lib/ActionMenu.js'
 import { BarrelMenu } from './barrel'
+import { IssuesMenu as StarMenu } from './stars'
 
 export const routeName = 'issues'
 
@@ -64,4 +65,8 @@ export function Deep() {
 
 export function ThroughBarrel() {
   return <BarrelMenu />
+}
+
+export function ThroughStars() {
+  return <StarMenu />
 }
