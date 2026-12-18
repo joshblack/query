@@ -1,0 +1,74 @@
+[
+  {
+    "id": "@direct.tsx#Sidebar",
+    "moduleId": "@direct.tsx",
+    "path": "direct.tsx",
+    "binding": "Sidebar",
+    "degree": 1,
+    "evidence": "direct-render",
+    "span": {
+      "start": {
+        "line": 17,
+        "column": 10
+      },
+      "end": {
+        "line": 17,
+        "column": 31
+      }
+    }
+  },
+  {
+    "id": "@direct.tsx#Toolbar",
+    "moduleId": "@direct.tsx",
+    "path": "direct.tsx",
+    "binding": "Toolbar",
+    "degree": 1,
+    "evidence": "direct-render",
+    "span": {
+      "start": {
+        "line": 9,
+        "column": 7
+      },
+      "end": {
+        "line": 9,
+        "column": 15
+      }
+    }
+  },
+  {
+    "id": "@indirect.tsx#Screen",
+    "moduleId": "@indirect.tsx",
+    "path": "indirect.tsx",
+    "binding": "Screen",
+    "degree": 2,
+    "evidence": "downstream",
+    "span": {
+      "start": {
+        "line": 7,
+        "column": 7
+      },
+      "end": {
+        "line": 7,
+        "column": 18
+      }
+    }
+  },
+  {
+    "id": "@indirect.tsx#App",
+    "moduleId": "@indirect.tsx",
+    "path": "indirect.tsx",
+    "binding": "App",
+    "degree": 3,
+    "evidence": "downstream",
+    "span": {
+      "start": {
+        "line": 13,
+        "column": 10
+      },
+      "end": {
+        "line": 13,
+        "column": 20
+      }
+    }
+  }
+]

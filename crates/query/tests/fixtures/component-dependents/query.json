@@ -1,0 +1,7 @@
+{
+  "query": "list_component_impact",
+  "args": {
+    "component": "ActionMenu",
+    "package": "@primer/react"
+  }
+}
