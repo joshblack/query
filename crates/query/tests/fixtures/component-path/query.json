@@ -1,6 +1,7 @@
 {
-  "query": "list_component_dependencies",
+  "query": "component_path",
   "args": {
-    "component": "@packages/issues/routes.tsx#IssuesIndex"
+    "from": "packages/issues/routes.tsx#IssuesIndex",
+    "to": "@primer/react#ActionMenu"
   }
 }

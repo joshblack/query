@@ -213,6 +213,129 @@ fn component_path_to_the_same_component_contains_one_step() -> Result<()> {
 }
 
 #[test]
+fn component_path_follows_default_imports() -> Result<()> {
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/routes.tsx#WithHeader",
+            "--to",
+            "@primer/react#ActionMenu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "WithHeader"},
+            {"path": "packages/issues/header.tsx", "binding": "Header"},
+            {"package": "@primer/react", "binding": "ActionMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_matches_package_subpaths_exactly() -> Result<()> {
+    let root = fixture("component-path");
+    let path = |to: &str| {
+        query(
+            &root,
+            &[
+                "component",
+                "path",
+                "--from",
+                "packages/issues/routes.tsx#Experimental",
+                "--to",
+                to,
+            ],
+        )
+    };
+    assert_eq!(
+        path("@primer/react/experimental#SelectPanel")?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "Experimental"},
+            {"package": "@primer/react/experimental", "binding": "SelectPanel"}
+        ])
+    );
+    assert_eq!(path("@primer/react#SelectPanel")?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn component_path_accepts_ids_as_the_destination() -> Result<()> {
+    let root = fixture("component-path");
+    let project = Project::open(&root)?;
+    let module = project.module_id_for_path("packages/issues/menu.tsx")?;
+    let component = project
+        .list_components(&module, Pagination::default())?
+        .rows
+        .into_iter()
+        .find(|row| row.binding == "IssuesMenu")
+        .context("missing IssuesMenu component")?
+        .id;
+    let expected = serde_json::json!([
+        {"path": "packages/issues/routes.tsx", "binding": "IssuesIndex"},
+        {"path": "packages/issues/menu.tsx", "binding": "IssuesMenu"}
+    ]);
+    for to in [component.to_string(), format!("{module}#IssuesMenu")] {
+        let response = query(
+            &root,
+            &[
+                "component",
+                "path",
+                "--from",
+                "packages/issues/routes.tsx#IssuesIndex",
+                "--to",
+                &to,
+            ],
+        )?;
+        assert_eq!(response, expected, "{to}");
+    }
+    Ok(())
+}
+
+#[test]
+fn component_path_rejects_invalid_selectors() -> Result<()> {
+    let root = fixture("component-path");
+    let cases = [
+        (
+            "packages/issues/routes.tsx",
+            "@primer/react#ActionMenu",
+            "invalid source selector",
+        ),
+        (
+            "packages/issues/routes.tsx#Missing",
+            "@primer/react#ActionMenu",
+            "unknown component \"Missing\"",
+        ),
+        (
+            "packages/issues/routes.tsx#routeName",
+            "@primer/react#ActionMenu",
+            "\"routeName\" is not a JSX component",
+        ),
+        (
+            "packages/issues/routes.tsx#IssuesIndex",
+            "packages/issues/menu.tsx#Missing",
+            "invalid destination selector",
+        ),
+    ];
+    for (from, to, fragment) in cases {
+        let output = Command::new(env!("CARGO_BIN_EXE_query"))
+            .arg("--root")
+            .arg(&root)
+            .args(["component", "path", "--from", from, "--to", to])
+            .output()?;
+        assert!(!output.status.success(), "{from} -> {to}");
+        assert!(output.stdout.is_empty(), "{from} -> {to}");
+        let message = String::from_utf8(output.stderr)?;
+        assert!(message.contains(fragment), "{from} -> {to}: {message}");
+    }
+    Ok(())
+}
+
+#[test]
 fn component_impact_session_replies_while_input_is_still_open() -> Result<()> {
     let root = fixture("component-splash-zone");
     let page = ["--page", "2", "--per-page", "1"];
