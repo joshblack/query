@@ -421,8 +421,9 @@ const workspaceCandidates = await listComponentExportCandidates(
 Set exactly one of `package` or `workspace`. Package lookup returns candidates
 for every installed version and public entrypoint that exports the requested
 value name; workspace lookup checks all public entrypoints from that workspace.
-Named value bindings exposed through `export *` are included. Package versions
-come from installed manifests, not dependency declaration ranges.
+Named value bindings exposed through `export *` are included. Non-module exports
+such as package manifests and stylesheets are skipped. Package versions come
+from installed manifests, not dependency declaration ranges.
 Rows keep each candidate separate rather than selecting one based on name.
 
 ## `listComponentImpact`

@@ -1227,7 +1227,8 @@ query component lookup list [OPTIONS] <NAME>
 
 Set exactly one of `--package` or `--workspace`. The query returns each
 matching candidate separately, including the public subpath and defining
-selector when it can resolve one.
+selector when it can resolve one. It skips non-module exports such as package
+manifests and stylesheets.
 
 <!-- fixture: release-impact -->
 
@@ -1689,6 +1690,9 @@ query package export impact list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH> <IMPORT
 The report keeps the exact target and scan coverage with four paginated
 collections: `dependents`, `traceSites`, concise `components`, and every JSX
 `sites` row. An empty result is not complete when `coverage.complete` is false.
+The scan follows referenced local re-exports even outside normal discovery.
+Packages without an `exports` map also support legacy root and deep imports.
+The command fails for a package version linked to a workspace.
 
 <!-- fixture: release-impact -->
 
@@ -1928,10 +1932,10 @@ query batch export impact list [OPTIONS] <MANIFEST>
 | `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
 
 The manifest path is resolved from `--root` (the current directory by
-default). Relative repository roots are resolved from the manifest's
-directory. With `--strict`, each repository still includes its coverage
-report, and the command exits with an error if any target is unresolved or
-report is incomplete.
+default). Relative repository roots are resolved from the manifest's directory.
+The command writes a result for each repository, then exits with an error if any
+checkout cannot be opened or any query fails. With `--strict`, an unresolved
+target or incomplete report also causes a nonzero exit.
 
 <!-- fixture: release-impact -->
 

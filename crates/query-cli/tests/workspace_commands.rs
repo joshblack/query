@@ -300,6 +300,47 @@ fn strict_batch_impact_keeps_incomplete_reports_and_returns_failure() -> Result<
 }
 
 #[test]
+fn batch_impact_with_a_query_error_returns_failure_without_strict() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let repository = |root: &Path| {
+        json!({
+            "name": "consumer",
+            "root": root,
+            "commit": "test",
+            "package": "@fixture/ui",
+            "version": "1.0.0",
+            "subpath": "./controls",
+            "binding": "Button"
+        })
+    };
+    std::fs::write(
+        root.path().join("batch.json"),
+        serde_json::to_vec(&json!({
+            "repositories": [
+                repository(&root.path().join("missing")),
+                repository(&fixture("release-impact").canonicalize()?),
+            ]
+        }))?,
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_query"))
+        .arg("--root")
+        .arg(root.path())
+        .args(["batch", "export", "impact", "list", "batch.json"])
+        .output()?;
+    assert!(!output.status.success());
+    let reports: Value = serde_json::from_slice(&output.stdout)?;
+    assert!(reports[0]["report"].is_null());
+    assert!(
+        reports[0]["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("missing"))
+    );
+    assert_eq!(reports[1]["report"]["coverage"]["complete"], false);
+    assert!(reports[1]["error"].is_null());
+    Ok(())
+}
+
+#[test]
 fn list_commands_share_pagination() -> Result<()> {
     type Query = fn(&Project, Pagination) -> Result<(Value, usize)>;
     let cases: &[(&str, &[&str], Query)] = &[

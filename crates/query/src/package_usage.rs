@@ -1,8 +1,12 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, btree_map::Entry};
+use std::{
+    cell::LazyCell,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque, btree_map::Entry},
+};
 
 use anyhow::{Result, ensure};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{ExportDefaultDeclarationKind, Program, Statement};
+use oxc_span::Span as ByteSpan;
 use serde::Serialize;
 
 use crate::{
@@ -10,8 +14,9 @@ use crate::{
     components::namespace_members,
     exports::ExportReader,
     packages::{parent, validate_name},
+    project::ModuleReader,
     resolution::Resolver,
-    syntax::{InvalidModule, import_binding, parse, span_at},
+    syntax::{InvalidModule, SourceIndex, import_binding, parse},
 };
 
 #[derive(Debug, Serialize)]
@@ -58,6 +63,13 @@ pub(crate) struct PackageUsageAnalysis {
     pub skipped: Vec<SkippedModule>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UsageMode {
+    Entrypoints,
+    Dependents,
+    Impact,
+}
+
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Target {
     Package(String),
@@ -69,16 +81,16 @@ enum Usage<'a> {
     Import {
         name: &'a str,
         local: &'a str,
-        exports: Vec<(&'a str, Span)>,
-        span: Span,
+        exports: Vec<(&'a str, Option<Span>)>,
+        span: Option<Span>,
     },
     Forward {
         name: &'a str,
         export: &'a str,
-        span: Span,
+        span: Option<Span>,
     },
     Star {
-        span: Span,
+        span: Option<Span>,
     },
 }
 
@@ -88,16 +100,16 @@ pub(crate) enum Consumer {
         name: String,
         local: String,
         specifier: String,
-        exports: Vec<(String, Span)>,
-        span: Span,
+        exports: Vec<(String, Option<Span>)>,
+        span: Option<Span>,
     },
     Forward {
         name: String,
         export: String,
-        span: Span,
+        span: Option<Span>,
     },
     Star {
-        span: Span,
+        span: Option<Span>,
     },
 }
 
@@ -112,7 +124,9 @@ impl Project {
         version: &str,
         pagination: Pagination,
     ) -> Result<ListPage<UsedPackageEntrypoint>> {
-        let index = self.package_usage(package, version, false)?.index;
+        let index = self
+            .package_usage(package, version, UsageMode::Entrypoints)?
+            .index;
         let rows: Vec<_> = index
             .into_keys()
             .filter_map(|target| match target {
@@ -135,7 +149,9 @@ impl Project {
         if let Some(subpath) = subpath {
             validate_subpath(subpath)?;
         }
-        let index = self.package_usage(package, version, false)?.index;
+        let index = self
+            .package_usage(package, version, UsageMode::Entrypoints)?
+            .index;
         let mut rows = Vec::new();
         for (target, modules) in index {
             let Target::Package(path) = target else {
@@ -172,7 +188,7 @@ impl Project {
     ) -> Result<ListPage<PackageDependent>> {
         validate_subpath(subpath)?;
         ensure!(!imported.is_empty(), "expected an imported binding");
-        let package_analysis = self.package_usage(package, version, true)?;
+        let package_analysis = self.package_usage(package, version, UsageMode::Dependents)?;
         self.package_export_dependents_from_index(
             &package_analysis.index,
             subpath,
@@ -268,7 +284,7 @@ impl Project {
         &self,
         package: &str,
         version: &str,
-        trace: bool,
+        mode: UsageMode,
     ) -> Result<PackageUsageAnalysis> {
         validate_name(package)?;
         let declaring = self.declaring_workspaces(package, version)?;
@@ -277,16 +293,29 @@ impl Project {
             .map(|path| WorkspaceId::from_path(path))
             .collect();
         let mut versions = BTreeMap::new();
-        let mut sources = BTreeMap::<(&str, String), Option<String>>::new();
+        let mut sources = BTreeMap::<String, BTreeMap<String, Option<String>>>::new();
         let files = self.module_files(".")?;
-        let files_scanned = files.len();
+        let mut discovered = files.iter().cloned();
+        let mut referenced = BTreeSet::new();
+        let mut pending = VecDeque::new();
         let mut skipped = Vec::new();
+        let reader = ModuleReader::new(self);
         let mut resolver = Resolver::new(self);
         let mut index = UsageIndex::new();
-        for path in &files {
-            let source = self.read_module(path)?;
+        while let Some(path) = discovered.next().or_else(|| pending.pop_front()) {
+            let source = if files.contains(&path) {
+                self.read_module(&path)?
+            } else if let Some(source) = reader.read_resolved(&path)? {
+                source
+            } else {
+                skipped.push(SkippedModule {
+                    path,
+                    reason: "referenced module is not readable within the project".into(),
+                });
+                continue;
+            };
             let allocator = Allocator::default();
-            let program = match parse(&allocator, &source, path) {
+            let program = match parse(&allocator, &source, &path) {
                 Err(error) if error.is::<InvalidModule>() => {
                     let invalid = error.downcast_ref::<InvalidModule>().unwrap();
                     skipped.push(SkippedModule {
@@ -297,27 +326,40 @@ impl Project {
                 }
                 parsed => parsed?,
             };
-            for (specifier, usage) in references(&program, trace, &source) {
+            let directory = parent(&path);
+            let sources = sources.entry(directory.into()).or_default();
+            for (specifier, usage) in references(&program, mode, &source) {
                 let subpath = package_subpath(package, specifier);
-                if subpath.is_none() && (!trace || matches!(usage, Usage::Entrypoint)) {
+                if subpath.is_none()
+                    && (mode == UsageMode::Entrypoints || matches!(usage, Usage::Entrypoint))
+                {
                     continue;
                 }
-                let directory = parent(path);
-                let resolved = match sources.entry((directory, specifier.into())) {
+                let resolved = match sources.entry(specifier.into()) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => entry.insert(
-                        resolver
-                            .resolve(path, specifier)?
-                            .filter(|path| files.contains(path)),
-                    ),
+                    Entry::Vacant(entry) => {
+                        entry.insert(resolver.resolve(&path, specifier)?.filter(|path| {
+                            files.contains(path)
+                                || (mode == UsageMode::Impact
+                                    && !path
+                                        .split('/')
+                                        .any(|part| matches!(part, "node_modules" | ".git")))
+                        }))
+                    }
                 };
                 let target = if let Some(path) = resolved {
-                    if !trace || matches!(usage, Usage::Entrypoint) {
+                    if mode == UsageMode::Entrypoints || matches!(usage, Usage::Entrypoint) {
                         continue;
+                    }
+                    if mode == UsageMode::Impact
+                        && !files.contains(path)
+                        && referenced.insert(path.clone())
+                    {
+                        pending.push_back(path.clone());
                     }
                     Target::Module(path.clone())
                 } else if let Some(subpath) = subpath {
-                    let installed = match versions.entry(directory) {
+                    let installed = match versions.entry(directory.to_owned()) {
                         Entry::Occupied(entry) => entry.into_mut(),
                         Entry::Vacant(entry) => entry.insert(
                             self.installed_package(directory, package)?
@@ -327,7 +369,7 @@ impl Project {
                     let matched = match installed {
                         Some(installed) => installed.as_deref() == Some(version),
                         None => self
-                            .module_id(path)
+                            .module_id(&path)
                             .workspace()
                             .is_some_and(|id| owners.contains(&id)),
                     };
@@ -372,7 +414,7 @@ impl Project {
         }
         Ok(PackageUsageAnalysis {
             index,
-            files_scanned,
+            files_scanned: files.len() + referenced.len(),
             skipped,
         })
     }
@@ -418,7 +460,7 @@ impl Project {
                                 imported: name.clone(),
                                 exported: None,
                                 evidence: PackageExportTraceEvidence::Import,
-                                span: *span,
+                                span: span.expect("impact reference has a source span"),
                                 trace: route.clone(),
                             });
                             for (export, span) in exports {
@@ -428,7 +470,7 @@ impl Project {
                                     imported: name.clone(),
                                     exported: Some(export.clone()),
                                     evidence: PackageExportTraceEvidence::Reexport,
-                                    span: *span,
+                                    span: span.expect("impact re-export has a source span"),
                                     trace: route.clone(),
                                 });
                                 pending.push_back((
@@ -447,7 +489,7 @@ impl Project {
                                 imported: name.clone(),
                                 exported: Some(export.clone()),
                                 evidence: PackageExportTraceEvidence::Reexport,
-                                span: *span,
+                                span: span.expect("impact reference has a source span"),
                                 trace: route.clone(),
                             });
                             pending.push_back((
@@ -468,7 +510,7 @@ impl Project {
                                 imported: binding.clone(),
                                 exported: Some(binding.clone()),
                                 evidence: PackageExportTraceEvidence::StarReexport,
-                                span: *span,
+                                span: span.expect("impact reference has a source span"),
                                 trace: route.clone(),
                             });
                             pending.push_back((
@@ -502,10 +544,15 @@ impl Project {
 
 fn references<'a>(
     program: &'a Program<'a>,
-    trace: bool,
+    mode: UsageMode,
     source_text: &str,
 ) -> Vec<(&'a str, Usage<'a>)> {
-    let mut local_exports = BTreeMap::<&str, Vec<(&str, Span)>>::new();
+    let positions = LazyCell::new(|| SourceIndex::new(source_text));
+    let span = |span: ByteSpan| {
+        (mode == UsageMode::Impact).then(|| positions.span(span.start as usize, span.end as usize))
+    };
+    let trace = mode != UsageMode::Entrypoints;
+    let mut local_exports = BTreeMap::<&str, Vec<(&str, Option<Span>)>>::new();
     if trace {
         for statement in &program.body {
             match statement {
@@ -514,10 +561,7 @@ fn references<'a>(
                         local_exports
                             .entry(item.local.name().as_str())
                             .or_default()
-                            .push((
-                                item.exported.name().as_str(),
-                                span_at(source_text, item.span),
-                            ));
+                            .push((item.exported.name().as_str(), span(item.span)));
                     }
                 }
                 Statement::ExportDefaultDeclaration(node) => {
@@ -525,23 +569,24 @@ fn references<'a>(
                         local_exports
                             .entry(local.name.as_str())
                             .or_default()
-                            .push(("default", span_at(source_text, node.span)));
+                            .push(("default", span(node.span)));
                     }
                 }
                 _ => {}
             }
         }
     }
-    let has_namespace = program.body.iter().any(|statement| {
-        let Statement::ImportDeclaration(node) = statement else {
-            return false;
-        };
-        node.specifiers
-            .iter()
-            .flatten()
-            .any(|item| import_binding(item).1 == "*")
-    });
-    let namespaces = if trace && has_namespace {
+    let has_namespace = trace
+        && program.body.iter().any(|statement| {
+            let Statement::ImportDeclaration(node) = statement else {
+                return false;
+            };
+            node.specifiers
+                .iter()
+                .flatten()
+                .any(|item| import_binding(item).1 == "*")
+        });
+    let namespaces = if has_namespace {
         namespace_members(program)
     } else {
         HashMap::new()
@@ -570,7 +615,7 @@ fn references<'a>(
                                 name,
                                 local,
                                 exports: local_exports.get(local).cloned().unwrap_or_default(),
-                                span: span_at(source_text, node.span),
+                                span: span(node.span),
                             },
                         ));
                     } else if let Some(members) = namespaces.get(local) {
@@ -581,7 +626,7 @@ fn references<'a>(
                                     name,
                                     local,
                                     exports: Vec::new(),
-                                    span: span_at(source_text, node.span),
+                                    span: span(node.span),
                                 },
                             )
                         }));
@@ -601,7 +646,7 @@ fn references<'a>(
                         Usage::Forward {
                             name: item.local.name().as_str(),
                             export: item.exported.name().as_str(),
-                            span: span_at(source_text, item.span),
+                            span: span(item.span),
                         },
                     ));
                 }
@@ -612,7 +657,7 @@ fn references<'a>(
                         source,
                         if node.exported.is_none() {
                             Usage::Star {
-                                span: span_at(source_text, node.span),
+                                span: span(node.span),
                             }
                         } else {
                             Usage::Entrypoint

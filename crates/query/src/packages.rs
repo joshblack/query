@@ -10,6 +10,7 @@ use crate::{
     entrypoints::Targets,
     exports::{self, ExportReader},
     project::{Manifest, normalize},
+    resolution::resolve_package_module,
     syntax::{InvalidModule, import_binding, parse},
 };
 
@@ -74,34 +75,20 @@ impl Project {
                 let (path, _) = workspace?;
                 directories.insert(path.to_owned());
             }
-            let mut versions = BTreeSet::new();
+            let mut versions = BTreeMap::new();
             for directory in directories {
-                if let Some((_, manifest)) = self.installed_package(&directory, package)?
-                    && let Some(version) = manifest.version
+                if let Some((path, manifest)) = self.installed_package(&directory, package)?
+                    && let Some(version) = &manifest.version
                 {
-                    versions.insert(version);
+                    versions.entry(version.clone()).or_insert((path, manifest));
                 }
             }
-            for version in versions {
-                let entrypoints =
-                    match self.list_package_entrypoints(package, &version, Pagination::default()) {
-                        Ok(entrypoints) => entrypoints,
-                        Err(error) if format!("{error:#}").contains("is not installed") => continue,
-                        Err(error) => return Err(error),
-                    };
-                for entrypoint in entrypoints.rows {
-                    let exports = self.list_package_entrypoint_exports(
-                        package,
-                        &version,
-                        &entrypoint.subpath,
-                        Pagination::default(),
-                    )?;
-                    let listed_as_value = exports.rows.iter().any(|export| {
-                        export.binding == exported_name
-                            && export.export_kind == crate::ExportKind::Value
-                    });
-                    let origin = reader.value_origin(&entrypoint.path, exported_name)?;
-                    if !listed_as_value && origin.is_none() {
+            for (version, (directory, manifest)) in versions {
+                for (subpath, path) in self.component_entrypoints(&directory, &manifest)? {
+                    let origin = reader.value_origin(&path, exported_name)?;
+                    if origin.is_none()
+                        && !reader.has_explicit_value_export(&path, exported_name)?
+                    {
                         continue;
                     }
                     let defining_selector =
@@ -110,7 +97,7 @@ impl Project {
                         package: Some(package.into()),
                         version: Some(version.clone()),
                         workspace: None,
-                        subpath: entrypoint.subpath,
+                        subpath,
                         exported_name: exported_name.into(),
                         defining_selector,
                     };
@@ -126,18 +113,10 @@ impl Project {
                 }
             }
         } else if let Some(workspace) = workspace {
-            for entrypoint in self
-                .list_workspace_entrypoints(workspace, Pagination::default())?
-                .rows
-            {
-                let exports =
-                    self.list_workspace_entrypoint_exports(&entrypoint.id, Pagination::default())?;
-                let listed_as_value = exports.rows.iter().any(|export| {
-                    export.binding == exported_name
-                        && export.export_kind == crate::ExportKind::Value
-                });
-                let origin = reader.value_origin(&entrypoint.path, exported_name)?;
-                if !listed_as_value && origin.is_none() {
+            let (directory, manifest) = self.workspace(workspace)?;
+            for (subpath, path) in self.component_entrypoints(directory, manifest)? {
+                let origin = reader.value_origin(&path, exported_name)?;
+                if origin.is_none() && !reader.has_explicit_value_export(&path, exported_name)? {
                     continue;
                 }
                 let defining_selector = origin.map(|(path, binding)| format!("{path}#{binding}"));
@@ -145,7 +124,7 @@ impl Project {
                     package: None,
                     version: None,
                     workspace: Some(*workspace),
-                    subpath: entrypoint.subpath,
+                    subpath,
                     exported_name: exported_name.into(),
                     defining_selector,
                 };
@@ -224,34 +203,39 @@ impl Project {
                 directories.push(path.to_owned());
             }
         }
+        let mut installed = None;
+        let mut checked = BTreeSet::new();
         for directory in directories {
             let Some((package_path, manifest)) = self.installed_package(&directory, package)?
             else {
                 continue;
             };
-            if manifest.version.as_deref() != Some(version) {
+            if manifest.version.as_deref() != Some(version) || !checked.insert(package_path.clone())
+            {
                 continue;
             }
-            let Some((Some(target), _)) = Targets::from_manifest(&manifest).find(subpath) else {
-                return Ok(Some(false));
-            };
-            let path = match self.entrypoint_module(&package_path, subpath, &target) {
-                Ok(path) => path,
-                Err(_) => return Ok(Some(false)),
-            };
-            let exports = exports::list(self, &path, Pagination::default())?;
-            if exports.rows.iter().any(|export| {
-                export.binding == binding && export.export_kind == crate::ExportKind::Value
-            }) {
-                return Ok(Some(true));
-            }
-            return Ok(Some(
-                ExportReader::new(self)
-                    .value_origin(&path, binding)?
-                    .is_some(),
-            ));
+            ensure!(
+                self.installed_workspace(&package_path)?.is_none(),
+                "cannot trace workspace-linked package {package}@{version}"
+            );
+            installed.get_or_insert((package_path, manifest));
         }
-        Ok(None)
+        let Some((directory, manifest)) = installed else {
+            return Ok(None);
+        };
+        let Some(path) =
+            resolve_package_module(self, &directory, &manifest, subpath).and_then(|path| {
+                let target = path.strip_prefix(&directory)?.strip_prefix('/')?;
+                self.entrypoint_module(&directory, subpath, target).ok()
+            })
+        else {
+            return Ok(Some(false));
+        };
+        let mut reader = ExportReader::new(self);
+        Ok(Some(
+            reader.value_origin(&path, binding)?.is_some()
+                || reader.has_explicit_value_export(&path, binding)?,
+        ))
     }
 
     /// Lists workspaces declaring a package and modules importing that version.

@@ -8,6 +8,7 @@ use crate::{
     ComponentId, ListPage, ModuleId, PackageDependent, Pagination, Project, Span,
     components::{ComponentReference, StyleUse},
     exports::{ExportReader, ValueOrigin},
+    package_usage::UsageMode,
     packages::parent,
     project::ModuleReader,
     syntax::InvalidModule,
@@ -453,7 +454,7 @@ impl Project {
                 None => TargetResolution::NotInstalled,
             };
 
-        let package_analysis = self.package_usage(package, version, true)?;
+        let package_analysis = self.package_usage(package, version, UsageMode::Impact)?;
         let trace_sites = self.package_export_trace_sites(
             &package_analysis.index,
             package,
@@ -502,7 +503,7 @@ impl Project {
             );
             ensure!(
                 files_skipped.is_empty(),
-                "incomplete component impact analysis: {} file(s) could not be parsed",
+                "incomplete component impact analysis: {} file(s) could not be scanned",
                 files_skipped.len()
             );
         }

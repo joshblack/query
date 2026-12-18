@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fs, path::Path};
 
 use anyhow::Result;
 use query::{Pagination, Project, TargetResolution};
@@ -8,6 +8,252 @@ fn project() -> Result<Project> {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/release-impact"
     ))
+}
+
+fn write_files(root: &Path, files: &[(&str, &str)]) -> Result<()> {
+    for (path, contents) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(path, contents)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn export_lookup_ignores_asset_entrypoints_and_unrelated_exports() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let manifest = r#"{
+        "name": "@fixture/ui",
+        "version": "1.0.0",
+        "exports": {".": "./index.js", "./package.json": "./package.json", "./style": "./style.css"}
+    }"#;
+    let entrypoint = r#"
+        export { Button } from "./button.js";
+        export { EventEmitter } from "node:events";
+    "#;
+    let button = "export function Button() { return null; }";
+    write_files(
+        root.path(),
+        &[
+            ("package.json", r#"{"workspaces":["packages/*"]}"#),
+            ("node_modules/@fixture/ui/package.json", manifest),
+            ("node_modules/@fixture/ui/index.js", entrypoint),
+            ("node_modules/@fixture/ui/button.js", button),
+            ("node_modules/@fixture/ui/style.css", ""),
+            ("packages/ui/package.json", manifest),
+            ("packages/ui/index.js", entrypoint),
+            ("packages/ui/button.js", button),
+            ("packages/ui/style.css", ""),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    let workspace = project.lookup_workspace("packages/ui")?.id;
+    for (package, workspace, expected) in [
+        (
+            Some("@fixture/ui"),
+            None,
+            "node_modules/@fixture/ui/button.js#Button",
+        ),
+        (None, Some(&workspace), "packages/ui/button.js#Button"),
+    ] {
+        let candidates = project.list_component_export_candidates(
+            package,
+            workspace,
+            "Button",
+            Pagination::default(),
+        )?;
+        assert_eq!(candidates.total_rows, 1);
+        assert_eq!(
+            candidates.rows[0].defining_selector.as_deref(),
+            Some(expected)
+        );
+    }
+    let report = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        ".",
+        "Button",
+        None,
+        true,
+        Pagination::default(),
+    )?;
+    assert!(matches!(
+        report.target.resolution,
+        TargetResolution::Resolved
+    ));
+    assert!(report.coverage.complete);
+
+    fs::remove_file(root.path().join("packages/ui/index.js"))?;
+    assert!(
+        project
+            .list_component_export_candidates(
+                None,
+                Some(&workspace),
+                "Button",
+                Pagination::default()
+            )
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn export_impact_resolves_legacy_entrypoints_with_normal_module_rules() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write_files(
+        root.path(),
+        &[
+            (
+                "package.json",
+                r#"{"dependencies":{"@fixture/ui":"1.0.0"}}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/package.json",
+                r#"{"version":"1.0.0","main":"./index"}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/index.js",
+                "export function Button() { return null; }",
+            ),
+            (
+                "node_modules/@fixture/ui/widgets/index.js",
+                "export function Button() { return null; }",
+            ),
+            (
+                "root.tsx",
+                r#"import { Button } from "@fixture/ui"; export const Root = () => <Button />;"#,
+            ),
+            (
+                "deep.tsx",
+                r#"import { Button } from "@fixture/ui/widgets"; export const Deep = () => <Button />;"#,
+            ),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    for (subpath, expected) in [(".", "root.tsx"), ("./widgets", "deep.tsx")] {
+        let report = project.list_package_export_impact(
+            "@fixture/ui",
+            "1.0.0",
+            subpath,
+            "Button",
+            None,
+            true,
+            Pagination::default(),
+        )?;
+        assert_eq!(report.sites.total_rows, 1);
+        assert_eq!(report.sites.rows[0].path, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn export_impact_follows_referenced_barrels_outside_discovery() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join(".git"))?;
+    write_files(
+        root.path(),
+        &[
+            (".gitignore", "dist/\n"),
+            (
+                "package.json",
+                r#"{"dependencies":{"@fixture/ui":"1.0.0"}}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/package.json",
+                r#"{"version":"1.0.0","exports":"./index.js"}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/index.js",
+                "export function Button() { return null; }",
+            ),
+            ("dist/first.js", r#"export * from "./second.js";"#),
+            ("dist/second.js", r#"export { Button } from "@fixture/ui";"#),
+            ("dist/unreferenced.js", "export const ="),
+            (
+                "app.tsx",
+                r#"import { Button } from "./dist/first.js"; export const App = () => <Button />;"#,
+            ),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    let run = |strict| {
+        project.list_package_export_impact(
+            "@fixture/ui",
+            "1.0.0",
+            ".",
+            "Button",
+            None,
+            strict,
+            Pagination::default(),
+        )
+    };
+    let report = run(true)?;
+    assert!(report.coverage.complete);
+    assert_eq!(report.coverage.files_scanned, 3);
+    assert_eq!(report.sites.total_rows, 1);
+    assert_eq!(report.sites.rows[0].path, "app.tsx");
+    assert!(report.dependents.rows.iter().any(|row| matches!(
+        row, query::PackageDependent::Component { path, .. } if path == "app.tsx"
+    )));
+    assert!(report.trace_sites.rows.iter().any(|site| {
+        site.path == "app.tsx" && site.trace.iter().any(|step| step == "dist/second.js")
+    }));
+
+    fs::write(root.path().join("dist/second.js"), "export const =")?;
+    let report = run(false)?;
+    assert!(!report.coverage.complete);
+    assert_eq!(report.coverage.files_skipped[0].path, "dist/second.js");
+    assert!(run(true).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn export_impact_rejects_workspace_linked_targets() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write_files(
+        root.path(),
+        &[
+            (
+                "package.json",
+                r#"{"workspaces":["packages/*"],"dependencies":{"ui":"1.0.0"}}"#,
+            ),
+            (
+                "packages/ui/package.json",
+                r#"{"name":"ui","version":"1.0.0","exports":"./index.tsx"}"#,
+            ),
+            (
+                "packages/ui/index.tsx",
+                "export const Button = () => <button />;",
+            ),
+            (
+                "app.tsx",
+                r#"import { Button } from "ui"; export const App = () => <Button />;"#,
+            ),
+        ],
+    )?;
+    fs::create_dir(root.path().join("node_modules"))?;
+    std::os::unix::fs::symlink("../packages/ui", root.path().join("node_modules/ui"))?;
+    let project = Project::open(root.path())?;
+    for strict in [false, true] {
+        let error = project
+            .list_package_export_impact(
+                "ui",
+                "1.0.0",
+                ".",
+                "Button",
+                None,
+                strict,
+                Pagination::default(),
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("workspace-linked package ui@1.0.0")
+        );
+    }
+    Ok(())
 }
 
 #[test]

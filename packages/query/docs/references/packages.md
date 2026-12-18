@@ -476,7 +476,12 @@ summaries and traversal prefer the shortest path and strongest evidence.
 Namespace import trace sites keep the namespace alias in `localName` and the
 selected member in `imported`.
 
-`coverage.filesSkipped` lists project-relative paths and parser reasons. An
-empty `sites` result is not release approval if `coverage.complete` is false.
+The scan follows referenced local re-exports even outside normal discovery.
+`coverage.filesSkipped` lists project-relative paths and why they could not be
+scanned. An empty `sites` result is not release approval if `coverage.complete`
+is false.
 Pass `{ strict: true }` to reject unresolved targets or any skipped module.
 Use strict mode in automation when a partial scan must not pass silently.
+
+Packages without an `exports` map also support legacy root and deep imports.
+The query throws for a package version linked to a workspace.

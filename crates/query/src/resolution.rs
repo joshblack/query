@@ -47,9 +47,7 @@ impl<'a> Resolver<'a> {
         {
             return Ok(Some(file));
         }
-        Ok(self
-            .resolve_package(from, specifier)?
-            .and_then(|candidate| resolve_file(project, &candidate)))
+        self.resolve_package(from, specifier)
     }
 
     fn nearest_config(&mut self, mut directory: &str) -> Result<Option<&TsPaths>> {
@@ -116,12 +114,20 @@ impl<'a> Resolver<'a> {
             {
                 // A link to a workspace resolves to the workspace's own files.
                 if let Some((workspace, manifest)) = self.project.installed_workspace(&package)? {
-                    return Ok(package_target(manifest, &subpath)
-                        .and_then(|target| normalize(workspace, &target)));
+                    return Ok(resolve_package_module(
+                        self.project,
+                        workspace,
+                        manifest,
+                        &subpath,
+                    ));
                 }
                 let manifest = self.project.read_manifest(&package)?;
-                return Ok(package_target(&manifest, &subpath)
-                    .and_then(|target| normalize(&package, &target)));
+                return Ok(resolve_package_module(
+                    self.project,
+                    &package,
+                    &manifest,
+                    &subpath,
+                ));
             }
             if directory == "." {
                 break;
@@ -136,7 +142,7 @@ impl<'a> Resolver<'a> {
             workspace
         };
         Ok(workspace.and_then(|(directory, manifest)| {
-            package_target(manifest, &subpath).and_then(|target| normalize(directory, &target))
+            resolve_package_module(self.project, directory, manifest, &subpath)
         }))
     }
 }
@@ -242,6 +248,16 @@ fn package_target(manifest: &Manifest, subpath: &str) -> Option<String> {
         None if manifest.exports.is_none() => Some("./index".to_owned()),
         None => None,
     }
+}
+
+pub(crate) fn resolve_package_module(
+    project: &Project,
+    directory: &str,
+    manifest: &Manifest,
+    subpath: &str,
+) -> Option<String> {
+    let target = package_target(manifest, subpath)?;
+    resolve_file(project, &normalize(directory, &target)?)
 }
 
 fn parent(path: &str) -> &str {

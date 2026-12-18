@@ -1088,8 +1088,8 @@ fn run_batch(root: PathBuf, batch: BatchCommand) -> Result<()> {
     }
     write_json(&reports)?;
     ensure!(
-        !strict || reports.iter().all(|report| report.error.is_none()),
-        "one or more strict batch impact analyses failed"
+        reports.iter().all(|report| report.error.is_none()),
+        "one or more batch impact analyses failed"
     );
     Ok(())
 }
