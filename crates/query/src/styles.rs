@@ -1,10 +1,11 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
     fs,
 };
 
 use anyhow::{Context, Result, ensure};
-use cssparser::{Delimiter, ParseError, Parser, ParserInput, ToCss, Token};
+use cssparser::{Delimiter, ParseError, Parser, ParserInput, SourcePosition, ToCss, Token};
 use serde::Serialize;
 
 use crate::{
@@ -28,7 +29,9 @@ pub struct CssRule {
 #[derive(Clone, Debug, Serialize)]
 pub struct CssDeclaration {
     pub property: String,
+    /// The value as written, without `!important`.
     pub value: String,
+    pub important: bool,
     pub span: Span,
 }
 
@@ -154,17 +157,22 @@ struct Evidence {
 }
 
 impl Project {
-    /// Searches project stylesheets for selectors as written. Each selector in
-    /// a comma-separated list is its own row.
+    /// Searches project `.css` and `.scss` stylesheets for selectors. Nested
+    /// rules resolve to their full selector, and each selector in a
+    /// comma-separated list is its own row. Without `selector`, it lists every
+    /// rule.
     pub fn list_style_selectors(
         &self,
-        selector: &str,
+        selector: Option<&str>,
         mode: SelectorMatch,
         directory: Option<&str>,
         pagination: Pagination,
     ) -> Result<CssSelectorSearch> {
-        let selector = selector.trim_matches(css_whitespace);
-        ensure!(!selector.is_empty(), "expected a CSS selector");
+        let selector = selector.map(|selector| selector.trim_matches(css_whitespace));
+        ensure!(
+            selector.is_none_or(|selector| !selector.is_empty()),
+            "expected a CSS selector (omit it to list every rule)"
+        );
         let directory = match directory {
             Some(directory) => {
                 normalize(".", directory).context("expected a project-relative directory")?
@@ -174,7 +182,7 @@ impl Project {
         let mut diagnostics = Vec::new();
         let mut rows = Vec::new();
         for path in self.stylesheet_files(&directory)? {
-            let rules = match self.read_style_rules(&path) {
+            let rules = match self.read_style_rules(&path, true, &mut diagnostics) {
                 Ok(rules) => rules,
                 Err(error) => {
                     diagnostics.push(format!("Stylesheet {path}: {error:#}"));
@@ -184,9 +192,12 @@ impl Project {
             rows.extend(
                 rules
                     .into_iter()
-                    .filter(|rule| match mode {
-                        SelectorMatch::Exact => rule.source.selector == selector,
-                        SelectorMatch::Contains => rule.source.selector.contains(selector),
+                    .filter(|rule| match (selector, mode) {
+                        (None, _) => true,
+                        (Some(selector), SelectorMatch::Exact) => rule.source.selector == selector,
+                        (Some(selector), SelectorMatch::Contains) => {
+                            rule.source.selector.contains(selector)
+                        }
                     })
                     .map(|rule| CssSelector {
                         path: rule.source.path,
@@ -225,7 +236,7 @@ impl Project {
             property.as_ref().is_none_or(|name| !name.is_empty()),
             "expected a CSS property name"
         );
-        let rules = self.read_style_rules(&path)?;
+        let rules = self.read_style_rules(&path, false, &mut Vec::new())?;
         let rules: Vec<_> = rules
             .iter()
             .filter(|rule| {
@@ -459,7 +470,15 @@ impl Project {
         })
     }
 
-    fn read_style_rules(&self, path: &str) -> Result<Vec<Rule>> {
+    /// Reads the rules in a stylesheet. With `nesting`, nested rules resolve
+    /// to their full selector. Otherwise only top-level rules and rules inside
+    /// conditional group rules are read, as CSS Modules analysis expects.
+    fn read_style_rules(
+        &self,
+        path: &str,
+        nesting: bool,
+        diagnostics: &mut Vec<String>,
+    ) -> Result<Vec<Rule>> {
         let file = self
             .root
             .join(path)
@@ -470,16 +489,7 @@ impl Project {
             "{path} is not a project stylesheet"
         );
         let source = fs::read_to_string(file).with_context(|| format!("read {path}"))?;
-        let mut input = ParserInput::new(&source);
-        let mut rules = Vec::new();
-        read_rules(
-            &mut Parser::new(&mut input),
-            path,
-            &SourceIndex::new(&source),
-            &[],
-            &mut rules,
-        );
-        Ok(rules)
+        Ok(parse_stylesheet(path, &source, nesting, diagnostics))
     }
 }
 
@@ -577,7 +587,7 @@ impl Competitors<'_> {
                 }
                 let other = self.sheets.entry(class.path.clone()).or_insert_with(|| {
                     self.project
-                        .read_style_rules(&class.path)
+                        .read_style_rules(&class.path, false, &mut Vec::new())
                         .unwrap_or_else(|error| {
                             self.diagnostics
                                 .push(format!("Stylesheet {}: {error:#}", class.path));
@@ -618,16 +628,178 @@ impl Competitors<'_> {
     }
 }
 
+/// A stylesheet being read. `text` is the source with Sass `//` comments
+/// blanked out, and it supplies the text of selectors and values.
+struct Sheet<'a> {
+    path: &'a str,
+    text: &'a str,
+    index: &'a SourceIndex,
+    nesting: bool,
+    scss: bool,
+}
+
+impl Sheet<'_> {
+    fn diagnostic(&self, offset: usize, message: &str) -> String {
+        let line = self.index.span(offset, offset).start.line;
+        format!("Stylesheet {}:{line}: {message}", self.path)
+    }
+}
+
+/// A selector that encloses nested rules.
+struct Parent {
+    selector: String,
+    span: Span,
+}
+
+/// Sass constructs whose blocks can produce rules that Query does not expand.
+const SASS_BLOCKS: [&str; 7] = ["mixin", "if", "else", "each", "for", "while", "at-root"];
+
+fn parse_stylesheet(
+    path: &str,
+    source: &str,
+    nesting: bool,
+    diagnostics: &mut Vec<String>,
+) -> Vec<Rule> {
+    let scss = path.ends_with(".scss");
+    let (text, tokens) = if scss {
+        let (text, tokens) = scss_sources(source);
+        (Cow::Owned(text), Cow::Owned(tokens))
+    } else {
+        (Cow::Borrowed(source), Cow::Borrowed(source))
+    };
+    let index = SourceIndex::new(source);
+    let sheet = Sheet {
+        path,
+        text: &text,
+        index: &index,
+        nesting,
+        scss,
+    };
+    let mut input = ParserInput::new(&tokens);
+    let mut rules = Vec::new();
+    read_rules(
+        &mut Parser::new(&mut input),
+        &sheet,
+        &[],
+        &[],
+        &mut rules,
+        diagnostics,
+    );
+    rules
+}
+
+/// Returns the source with `//` comments blanked, and a copy to tokenize that
+/// also blanks `#{...}` interpolation so it reads as part of an identifier.
+/// Both keep every byte offset, so spans and text slices still line up with
+/// the source.
+fn scss_sources(source: &str) -> (String, String) {
+    let bytes = source.as_bytes();
+    let mut text = bytes.to_vec();
+    let mut interpolations = Vec::new();
+    let skip_string = |mut index: usize| {
+        let quote = bytes[index];
+        index += 1;
+        while index < bytes.len() && bytes[index] != quote && bytes[index] != b'\n' {
+            index += if bytes[index] == b'\\' { 2 } else { 1 };
+        }
+        index + 1
+    };
+    let mut index = 0;
+    while index < bytes.len() {
+        let next = bytes.get(index + 1).copied();
+        index = match (bytes[index], next) {
+            (b'"' | b'\'', _) => skip_string(index),
+            (b'\\', _) => index + 2,
+            (b'/', Some(b'*')) => source[index + 2..]
+                .find("*/")
+                .map_or(bytes.len(), |end| index + end + 4),
+            (b'/', Some(b'/')) => {
+                let end = source[index..]
+                    .find('\n')
+                    .map_or(bytes.len(), |end| index + end);
+                text[index..end].fill(b' ');
+                end
+            }
+            (b'#', Some(b'{')) => {
+                let mut depth = 0;
+                let mut end = index + 1;
+                while end < bytes.len() {
+                    match bytes[end] {
+                        b'"' | b'\'' => {
+                            end = skip_string(end);
+                            continue;
+                        }
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    end += 1;
+                }
+                if end < bytes.len() {
+                    interpolations.push(index..end + 1);
+                }
+                end + 1
+            }
+            (b'u' | b'U', _)
+                if bytes[index..].len() >= 4
+                    && bytes[index..index + 4].eq_ignore_ascii_case(b"url(")
+                    && (index == 0
+                        || !(bytes[index - 1].is_ascii_alphanumeric()
+                            || matches!(bytes[index - 1], b'-' | b'_'))) =>
+            {
+                let start = index + 4;
+                let value = source[start..].trim_start();
+                if value.starts_with(['"', '\'']) {
+                    start
+                } else {
+                    source[start..]
+                        .find(')')
+                        .map_or(bytes.len(), |end| start + end + 1)
+                }
+            }
+            _ => index + 1,
+        };
+    }
+    let mut tokens = text.clone();
+    for range in interpolations {
+        tokens[range].fill(b'_');
+    }
+    let text = String::from_utf8(text).expect("blanking whole characters keeps UTF-8");
+    let tokens = String::from_utf8(tokens).expect("blanking whole characters keeps UTF-8");
+    (text, tokens)
+}
+
+/// Reads rules until the end of `input`. Inside a style rule (`parents` is
+/// not empty), it returns the block's declarations and, with nesting, adds
+/// nested rules with their full selectors.
 fn read_rules(
     input: &mut Parser<'_, '_>,
-    path: &str,
-    source: &SourceIndex,
+    sheet: &Sheet<'_>,
+    parents: &[Parent],
     conditions: &[String],
     rules: &mut Vec<Rule>,
-) {
+    diagnostics: &mut Vec<String>,
+) -> Vec<Declaration> {
+    let mut declarations = Vec::new();
     while !input.is_exhausted() {
         input.skip_whitespace();
         let start = input.position();
+        if !parents.is_empty() {
+            let state = input.state();
+            match read_declaration(input, sheet) {
+                Some(declaration) => {
+                    declarations.extend(declaration);
+                    continue;
+                }
+                None if sheet.nesting => input.reset(&state),
+                None => continue,
+            }
+        }
         let prelude = input.parse_until_before(
             Delimiter::CurlyBracketBlock | Delimiter::Semicolon,
             |input| {
@@ -644,7 +816,7 @@ fn read_rules(
                     while !input.is_exhausted() {
                         let selector = input.parse_until_after(Delimiter::Comma, |input| {
                             Ok::<_, cssparser::ParseError<'_, ()>>(read_selector(
-                                input, path, source, conditions,
+                                input, sheet, conditions,
                             ))
                         })?;
                         selectors.push(selector);
@@ -660,29 +832,157 @@ fn read_rules(
         let Ok((at_rule, selectors)) = prelude else {
             continue;
         };
+        let prelude = sheet.text[start.byte_index()..end.byte_index()].trim();
         if let Some(at_rule) = at_rule {
             if matches!(
                 at_rule.as_str(),
                 "media" | "supports" | "container" | "layer"
-            ) {
+            ) || (sheet.scss && at_rule == "include")
+            {
                 let mut nested = conditions.to_vec();
-                nested.push(input.slice(start..end).trim().into());
-                let _ = input.parse_nested_block(|input| {
-                    read_rules(input, path, source, &nested, rules);
-                    Ok::<_, cssparser::ParseError<'_, ()>>(())
-                });
+                nested.push(prelude.into());
+                let mut nested_rules = Vec::new();
+                let declarations = input
+                    .parse_nested_block(|input| {
+                        Ok::<_, cssparser::ParseError<'_, ()>>(read_rules(
+                            input,
+                            sheet,
+                            parents,
+                            &nested,
+                            &mut nested_rules,
+                            diagnostics,
+                        ))
+                    })
+                    .unwrap_or_default();
+                if !declarations.is_empty() {
+                    rules.extend(parents.iter().map(|parent| {
+                        let mut rule =
+                            nested_rule(sheet.path, &parent.selector, parent.span, &nested);
+                        rule.declarations.clone_from(&declarations);
+                        rule
+                    }));
+                }
+                rules.extend(nested_rules);
+            } else if sheet.scss && SASS_BLOCKS.contains(&at_rule.as_str()) {
+                diagnostics.push(sheet.diagnostic(
+                    start.byte_index(),
+                    &format!(
+                        "skipped @{at_rule} block (Sass mixins and control flow are not expanded)"
+                    ),
+                ));
             }
             continue;
         }
+        if sheet.scss && !parents.is_empty() && nested_property(prelude) {
+            diagnostics.push(sheet.diagnostic(
+                start.byte_index(),
+                "skipped nested property block (Sass nested properties are not supported)",
+            ));
+            continue;
+        }
+        let selectors: Vec<Rule> = if parents.is_empty() {
+            selectors
+        } else {
+            selectors
+                .iter()
+                .flat_map(|child| {
+                    parents.iter().map(|parent| {
+                        nested_rule(
+                            sheet.path,
+                            &nest_selector(&parent.selector, &child.source.selector),
+                            child.source.span,
+                            conditions,
+                        )
+                    })
+                })
+                .collect()
+        };
+        let enclosing: Vec<_> = selectors
+            .iter()
+            .map(|rule| Parent {
+                selector: rule.source.selector.clone(),
+                span: rule.source.span,
+            })
+            .collect();
+        let mut nested_rules = Vec::new();
         let declarations = input
             .parse_nested_block(|input| {
-                Ok::<_, cssparser::ParseError<'_, ()>>(read_declarations(input, source))
+                Ok::<_, cssparser::ParseError<'_, ()>>(read_rules(
+                    input,
+                    sheet,
+                    &enclosing,
+                    conditions,
+                    &mut nested_rules,
+                    diagnostics,
+                ))
             })
             .unwrap_or_default();
         rules.extend(selectors.into_iter().map(|mut rule| {
             rule.declarations.clone_from(&declarations);
             rule
         }));
+        rules.extend(nested_rules);
+    }
+    declarations
+}
+
+/// Whether a nested prelude is a Sass nested property, such as `font: {`.
+fn nested_property(prelude: &str) -> bool {
+    prelude.split_once(':').is_some_and(|(name, rest)| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|character| character.is_alphanumeric() || matches!(character, '-' | '_'))
+            && rest.chars().next().is_none_or(char::is_whitespace)
+    })
+}
+
+/// Resolves a nested selector against its parent. `&` refers to the parent,
+/// and a selector without `&` is a descendant of the parent.
+fn nest_selector(parent: &str, child: &str) -> String {
+    let child = child.replace("#{&}", "&");
+    let mut selector = String::new();
+    let mut quote = None;
+    let mut escaped = false;
+    let mut replaced = false;
+    for character in child.chars() {
+        match (quote, character) {
+            _ if escaped => escaped = false,
+            (_, '\\') => escaped = true,
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), _) if open == character => quote = None,
+            (None, '&') => {
+                selector.push_str(parent);
+                replaced = true;
+                continue;
+            }
+            _ => {}
+        }
+        selector.push(character);
+    }
+    if replaced {
+        selector
+    } else {
+        format!("{parent} {child}")
+    }
+}
+
+/// Builds a rule from selector text that does not map to one place in the
+/// source, such as a nested selector resolved against its parent.
+fn nested_rule(path: &str, selector: &str, span: Span, conditions: &[String]) -> Rule {
+    let mut input = ParserInput::new(selector);
+    let mut classes = BTreeSet::new();
+    let compound = read_selector_classes(&mut Parser::new(&mut input), true, &mut classes);
+    Rule {
+        source: CssRule {
+            path: path.into(),
+            selector: selector.into(),
+            conditions: conditions.to_vec(),
+            span,
+        },
+        compound: compound && classes.len() == 1,
+        classes,
+        declarations: Vec::new(),
     }
 }
 
@@ -690,21 +990,19 @@ fn css_whitespace(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\n' | '\r' | '\x0c')
 }
 
-fn read_selector(
-    input: &mut Parser<'_, '_>,
-    path: &str,
-    source: &SourceIndex,
-    conditions: &[String],
-) -> Rule {
+fn read_selector(input: &mut Parser<'_, '_>, sheet: &Sheet<'_>, conditions: &[String]) -> Rule {
     input.skip_whitespace();
     let start = input.position();
     let mut classes = BTreeSet::new();
     let compound = read_selector_classes(input, true, &mut classes);
-    let text = input.slice_from(start).trim_end_matches(css_whitespace);
-    let span = source.span(start.byte_index(), start.byte_index() + text.len());
+    let text = sheet.text[start.byte_index()..input.position().byte_index()]
+        .trim_end_matches(css_whitespace);
+    let span = sheet
+        .index
+        .span(start.byte_index(), start.byte_index() + text.len());
     Rule {
         source: CssRule {
-            path: path.into(),
+            path: sheet.path.into(),
             selector: text.into(),
             conditions: conditions.to_vec(),
             span,
@@ -806,58 +1104,74 @@ fn read_selector_classes(
     compound && part == Part::Tail
 }
 
-fn read_declarations(input: &mut Parser<'_, '_>, source: &SourceIndex) -> Vec<Declaration> {
-    let mut declarations = Vec::new();
-    while !input.is_exhausted() {
-        input.skip_whitespace();
-        let start = input.position();
-        let state = input.state();
-        let custom = input
-            .expect_ident()
-            .is_ok_and(|name| name.starts_with("--"))
-            && input.expect_colon().is_ok();
-        input.reset(&state);
-        let delimiter = if custom {
-            Delimiter::Semicolon
+/// Reads one item in a style rule's block. Returns `None` when the item is a
+/// nested rule, leaving the input after its block, or `Some(None)` when the
+/// item is not a declaration Query reports.
+fn read_declaration(input: &mut Parser<'_, '_>, sheet: &Sheet<'_>) -> Option<Option<Declaration>> {
+    let start = input.position();
+    let state = input.state();
+    let custom = input
+        .expect_ident()
+        .is_ok_and(|name| name.starts_with("--"))
+        && input.expect_colon().is_ok();
+    input.reset(&state);
+    let delimiter = if custom {
+        Delimiter::Semicolon
+    } else {
+        Delimiter::Semicolon | Delimiter::CurlyBracketBlock
+    };
+    let result = input.parse_until_before(delimiter, |input| {
+        let name_start = input.position().byte_index();
+        let name = input.expect_ident()?.to_string();
+        let written = &sheet.text[name_start..input.position().byte_index()];
+        let name = property_name(if written.contains("#{") {
+            written
         } else {
-            Delimiter::Semicolon | Delimiter::CurlyBracketBlock
-        };
-        let result = input.parse_until_before(delimiter, |input| {
-            let name = property_name(input.expect_ident()?.as_ref());
-            input.expect_colon()?;
-            input.skip_whitespace();
-            let value = input.position();
-            let mut value_tokens = Vec::new();
-            read_value_tokens(input, true, &mut value_tokens)?;
-            let text = input.slice_from(value).trim();
-            Ok((name, text, value_tokens))
+            &name
         });
-        let end = input.position();
-        let nested = matches!(input.next(), Ok(Token::CurlyBracketBlock));
-        if let Ok((property, value, value_tokens)) = result
-            && !nested
-            && !value.is_empty()
-            && property != "composes"
+        input.expect_colon()?;
+        input.skip_whitespace();
+        let value = input.position().byte_index();
+        let mut value_tokens = Vec::new();
+        let important = read_value_tokens(input, true, &mut value_tokens)?;
+        let end = important.map_or_else(|| input.position().byte_index(), |end| end.byte_index());
+        let text = sheet.text[value..end].trim();
+        Ok((name, text, important.is_some(), value_tokens))
+    });
+    let end = input.position();
+    if matches!(input.next(), Ok(Token::CurlyBracketBlock)) {
+        return None;
+    }
+    Some(match result {
+        Ok((property, value, important, value_tokens))
+            if !value.is_empty() && property != "composes" =>
         {
-            declarations.push(Declaration {
+            Some(Declaration {
                 source: CssDeclaration {
                     property,
                     value: value.into(),
-                    span: source.span(start.byte_index(), end.byte_index()),
+                    important,
+                    span: sheet.index.span(start.byte_index(), end.byte_index()),
                 },
                 value_tokens,
-            });
+            })
         }
-    }
-    declarations
+        _ => None,
+    })
 }
 
+/// Reads value tokens. With `strip_important`, it stops at a trailing
+/// `!important` and returns the position before it.
 fn read_value_tokens<'i>(
     input: &mut Parser<'i, '_>,
     strip_important: bool,
     tokens: &mut Vec<String>,
-) -> Result<(), ParseError<'i, ()>> {
-    while let Ok(token) = input.next().cloned() {
+) -> Result<Option<SourcePosition>, ParseError<'i, ()>> {
+    loop {
+        let before = input.position();
+        let Ok(token) = input.next().cloned() else {
+            return Ok(None);
+        };
         if strip_important
             && token == Token::Delim('!')
             && input
@@ -868,7 +1182,7 @@ fn read_value_tokens<'i>(
                 .is_ok()
         {
             consume(input);
-            break;
+            return Ok(Some(before));
         }
         let close = match token {
             Token::Function(_) | Token::ParenthesisBlock => Some(")"),
@@ -882,7 +1196,6 @@ fn read_value_tokens<'i>(
             tokens.push(close.into());
         }
     }
-    Ok(())
 }
 
 fn value_tokens(value: &str) -> Vec<String> {
@@ -919,15 +1232,7 @@ mod tests {
                 .parent > .child { color: green; }
             }
         "#;
-        let mut input = ParserInput::new(source);
-        let mut rules = Vec::new();
-        read_rules(
-            &mut Parser::new(&mut input),
-            "Styles.module.css",
-            &SourceIndex::new(source),
-            &[],
-            &mut rules,
-        );
+        let rules = parse_stylesheet("Styles.module.css", source, false, &mut Vec::new());
         assert_eq!(rules.len(), 4);
         assert_eq!(
             rules[0].source.selector,
@@ -950,15 +1255,7 @@ mod tests {
     #[test]
     fn selectors_preserve_non_ascii_whitespace_as_identifier_text() {
         let source = "\u{a0}.猫 \t{ color: red }";
-        let mut input = ParserInput::new(source);
-        let mut rules = Vec::new();
-        read_rules(
-            &mut Parser::new(&mut input),
-            "Styles.module.css",
-            &SourceIndex::new(source),
-            &[],
-            &mut rules,
-        );
+        let rules = parse_stylesheet("Styles.module.css", source, false, &mut Vec::new());
         assert_eq!(rules[0].source.selector, "\u{a0}.猫");
         assert_eq!(rules[0].source.span.start.column, 1);
         assert_eq!(rules[0].source.span.end.column, 4);
@@ -967,15 +1264,7 @@ mod tests {
     #[test]
     fn legacy_pseudo_elements_do_not_match_the_host_element() {
         let source = ".root:BEFORE, .root:After, .root:First-Line, .root:First-Letter, .root:hover { color: red }";
-        let mut input = ParserInput::new(source);
-        let mut rules = Vec::new();
-        read_rules(
-            &mut Parser::new(&mut input),
-            "Styles.module.css",
-            &SourceIndex::new(source),
-            &[],
-            &mut rules,
-        );
+        let rules = parse_stylesheet("Styles.module.css", source, false, &mut Vec::new());
         assert_eq!(
             rules.iter().map(|rule| rule.compound).collect::<Vec<_>>(),
             [false, false, false, false, true]
@@ -985,19 +1274,122 @@ mod tests {
     #[test]
     fn stylesheet_locations_count_utf16_columns_after_comments_and_newlines() {
         let source = "/* 🚀 */ .é { --x: { color: red }; }\n  .z { color: blue }";
-        let mut input = ParserInput::new(source);
-        let mut rules = Vec::new();
-        read_rules(
-            &mut Parser::new(&mut input),
-            "Styles.module.css",
-            &SourceIndex::new(source),
-            &[],
-            &mut rules,
-        );
+        let rules = parse_stylesheet("Styles.module.css", source, false, &mut Vec::new());
         assert_eq!(rules[0].source.span.start.column, 10);
         assert_eq!(rules[0].source.span.end.column, 12);
         assert_eq!(rules[0].declarations[0].source.span.start.column, 15);
         assert_eq!(rules[1].source.span.start.line, 2);
         assert_eq!(rules[1].source.span.start.column, 3);
+    }
+
+    fn selectors(rules: &[Rule]) -> Vec<&str> {
+        rules
+            .iter()
+            .map(|rule| rule.source.selector.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn nested_rules_resolve_parent_references_and_descendants() {
+        let source = "
+.wrap, .card {
+  color: red;
+  [data-component='Button'] { color: blue !important; }
+  &:hover, &--large { padding: 0; }
+  .icon & { margin: 0; }
+  > .child { gap: 0; }
+  @media (width > 1px) {
+    color: green;
+    &.active { opacity: 1; }
+  }
+}
+";
+        let rules = parse_stylesheet("Styles.css", source, true, &mut Vec::new());
+        assert_eq!(
+            selectors(&rules),
+            [
+                ".wrap",
+                ".card",
+                ".wrap [data-component='Button']",
+                ".card [data-component='Button']",
+                ".wrap:hover",
+                ".card:hover",
+                ".wrap--large",
+                ".card--large",
+                ".icon .wrap",
+                ".icon .card",
+                ".wrap > .child",
+                ".card > .child",
+                ".wrap",
+                ".card",
+                ".wrap.active",
+                ".card.active",
+            ]
+        );
+        assert_eq!(rules[0].declarations.len(), 1);
+        let button = &rules[2];
+        assert_eq!(button.source.span.start.line, 4);
+        assert_eq!(button.source.span.start.column, 3);
+        assert_eq!(button.declarations[0].source.value, "blue");
+        assert!(button.declarations[0].source.important);
+        assert_eq!(rules[12].source.conditions, ["@media (width > 1px)"]);
+        assert_eq!(rules[12].declarations[0].source.value, "green");
+        assert_eq!(rules[14].source.conditions, ["@media (width > 1px)"]);
+        assert_eq!(
+            rules[14].classes,
+            BTreeSet::from(["active".into(), "wrap".into()])
+        );
+
+        let modules = parse_stylesheet("Styles.module.css", source, false, &mut Vec::new());
+        assert_eq!(selectors(&modules), [".wrap", ".card"]);
+    }
+
+    #[test]
+    fn scss_keeps_comments_interpolation_and_variables_out_of_the_way() {
+        let source = r#"@use "sass:math";
+$gap: 4px; // top-level comment with 'quote
+.icon-#{$name} { // a comment { with braces
+  background: url(http://example.com/a.png);
+  #{$side}-top: $gap; // trailing
+  width: math.div($gap, 2) !important;
+  @include truncate;
+  @include breakpoint(md) { display: none; }
+  font: { family: serif; }
+  @if $dark { color: white; }
+}
+@mixin focus { &:focus { outline: none; } }
+"#;
+        let mut diagnostics = Vec::new();
+        let rules = parse_stylesheet("styles.scss", source, true, &mut diagnostics);
+        assert_eq!(selectors(&rules), [".icon-#{$name}", ".icon-#{$name}"]);
+        let declarations: Vec<_> = rules[0]
+            .declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.source.property.as_str(),
+                    declaration.source.value.as_str(),
+                    declaration.source.important,
+                )
+            })
+            .collect();
+        assert_eq!(
+            declarations,
+            [
+                ("background", "url(http://example.com/a.png)", false),
+                ("#{$side}-top", "$gap", false),
+                ("width", "math.div($gap, 2)", true),
+            ]
+        );
+        assert_eq!(rules[1].source.conditions, ["@include breakpoint(md)"]);
+        assert_eq!(rules[1].declarations[0].source.property, "display");
+        assert_eq!(
+            diagnostics,
+            [
+                "Stylesheet styles.scss:9: skipped nested property block (Sass nested properties are not supported)",
+                "Stylesheet styles.scss:10: skipped @if block (Sass mixins and control flow are not expanded)",
+                "Stylesheet styles.scss:12: skipped @mixin block (Sass mixins and control flow are not expanded)",
+            ]
+        );
     }
 }

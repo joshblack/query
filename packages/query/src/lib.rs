@@ -715,7 +715,7 @@ pub fn list_component_impacts(
     })
 }
 
-/// Find selectors in project `.css` and `.module.css` files.
+/// Find rules in project `.css` and `.scss` files, or list every rule.
 #[napi]
 pub fn list_style_selectors(options: StyleSelectorOptions) -> AsyncTask<CssSelectorPageTask> {
     CssSelectorPageTask::spawn(options.root, move |project| {
@@ -726,7 +726,7 @@ pub fn list_style_selectors(options: StyleSelectorOptions) -> AsyncTask<CssSelec
             query::SelectorMatch::Exact
         };
         let result = project.list_style_selectors(
-            &options.selector,
+            options.selector.as_deref(),
             mode,
             options.path.as_deref(),
             paging.pagination(),

@@ -7,11 +7,13 @@ could override a rule on the same element.
 ## `listStyleSelectors`
 
 Pass `root` and `selector`, the selector text as written in the
-stylesheet. It searches `.css` and `.module.css` files.
+stylesheet. Omit `selector` to list every rule. It searches `.css` and
+`.scss` files, including CSS Modules.
 
 ```ts
 const exact = await listStyleSelectors({ root, selector: ".root:hover" });
 const related = await listStyleSelectors({ root, selector: ".root", contains: true });
+const everything = await listStyleSelectors({ root });
 const installed = await listStyleSelectors({
   root,
   selector: ".root",
@@ -23,6 +25,7 @@ The CLI equivalent is:
 
 ```sh
 query style selectors '.root' --contains --path src
+query style selectors
 ```
 
 Each row is one selector with its `path`, `span`, enclosing `conditions`,
@@ -30,6 +33,58 @@ and `declarations`. Each selector in a comma-separated list is its own row.
 `contains` matches selector text that contains the input, so `.root` also
 matches `.rootLarge`. `path` limits the search to a project-relative
 directory. The search skips `node_modules` unless `path` points into it.
+
+Each declaration has its `property`, `value`, `important`, and `span`.
+`value` leaves out `!important`, and `important` is `true` when the
+declaration had it.
+
+A nested rule matches by its full selector. `&` stands for the parent
+selector, and a selector without `&` is a descendant of it:
+
+```scss
+.wrap {
+  [data-component="Button"] { color: red !important; } // .wrap [data-component="Button"]
+  &:hover { color: blue; }                             // .wrap:hover
+  &--large { padding: 8px; }                           // .wrap--large
+}
+```
+
+Each parent and nested selector pair is its own row. The row's `span`
+points to the nested selector as written. Declarations directly inside a
+nested `@media`, `@supports`, `@container`, or `@layer` rule, or a Sass
+`@include` with a content block, make a row for the parent selector with
+that condition added. This applies to CSS nesting in `.css` files too.
+
+`diagnostics` lists stylesheets that Query can't read and the Sass blocks
+that it skips.
+
+### SCSS
+
+Query reads `.scss` files without compiling them, so selectors and values
+appear as written.
+
+Supported:
+
+- Nested rules, `&` parent references (including suffixes such as
+  `&__icon`), and nested `@media`, `@supports`, `@container`, and `@layer`
+- `//` comments
+- `$variables`, functions such as `math.div()`, and `#{...}` interpolation
+  in selectors, properties, and values, which keep their source text, such
+  as `.icon-#{$name}`
+- `@include` with a content block, which adds the `@include` rule to
+  `conditions`
+- Placeholder selectors such as `%button`, which are listed like other rules
+
+Not supported:
+
+- `@mixin`, `@if`, `@else`, `@each`, `@for`, `@while`, and `@at-root`
+  blocks. Query skips them and adds a diagnostic.
+- Nested properties such as `font: { family: serif; }`. Query skips them and
+  adds a diagnostic.
+- `@include` without a content block, `@extend`, `@use`, `@forward`, and
+  `@import`. Query skips them without a diagnostic, so declarations that a
+  mixin or `@extend` adds don't appear.
+- The indented `.sass` syntax
 
 ## `listStyleImpact`
 

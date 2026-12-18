@@ -44,7 +44,7 @@ enum Request {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StyleSelectorArgs {
-    selector: String,
+    selector: Option<String>,
     #[serde(default)]
     contains: bool,
     path: Option<String>,
@@ -155,7 +155,12 @@ impl Request {
                 Ok(())
             }
             Self::ListStyleSelectors(args) => {
-                ensure!(!args.selector.trim().is_empty(), "expected a selector");
+                ensure!(
+                    args.selector
+                        .as_deref()
+                        .is_none_or(|selector| !selector.trim().is_empty()),
+                    "expected a selector"
+                );
                 ensure!(
                     args.path.as_deref().is_none_or(is_relative_path),
                     "expected a relative path"
@@ -1116,7 +1121,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             serde_json::to_value(
                 project
                     .list_style_selectors(
-                        &args.selector,
+                        args.selector.as_deref(),
                         if args.contains {
                             query::SelectorMatch::Contains
                         } else {

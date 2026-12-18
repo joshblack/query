@@ -638,10 +638,8 @@ fn style_impact_ignores_reassigned_classes_and_equivalent_declaration_values() -
         .as_array()
         .context("missing override candidates")?;
     assert_eq!(candidates.len(), 1);
-    assert_eq!(
-        candidates[0]["competingDeclaration"]["value"],
-        "blue !important /* keep original spelling */"
-    );
+    assert_eq!(candidates[0]["competingDeclaration"]["value"], "blue");
+    assert_eq!(candidates[0]["competingDeclaration"]["important"], true);
     Ok(())
 }
 

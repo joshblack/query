@@ -68,7 +68,7 @@ export async function StyleResults({
   }
   function ruleText(rule: CssRule, declaration?: CssDeclaration) {
     const description = declaration
-      ? `${rule.selector} { ${declaration.property}: ${declaration.value} }`
+      ? `${rule.selector} { ${declaration.property}: ${declaration.value}${declaration.important ? " !important" : ""} }`
       : rule.selector;
     return (
       <>

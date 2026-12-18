@@ -611,7 +611,10 @@ impl Project {
 
     pub(crate) fn stylesheet_files(&self, directory: &str) -> Result<BTreeSet<String>> {
         self.walk_files(directory, true, |path| {
-            path.extension().and_then(|extension| extension.to_str()) == Some("css")
+            matches!(
+                path.extension().and_then(|extension| extension.to_str()),
+                Some("css" | "scss")
+            )
         })
     }
 

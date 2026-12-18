@@ -178,7 +178,7 @@ const workspaces = JSON.parse(
 | [`query component lookup list`](#query-component-lookup-list)                       | Find public component exports across package versions or a workspace                    |
 | [`query component impact list-many`](#query-component-impact-list-many)             | List JSX consumers for several components in one analysis                               |
 | [`query component impact session`](#query-component-impact-session)                 | Answer JSX impact queries as they arrive, without rescanning                            |
-| [`query style selectors`](#query-style-selectors)                                   | Find selectors in project `.css` and `.module.css` files                                |
+| [`query style selectors`](#query-style-selectors)                                   | Find or list rules in project `.css` and `.scss` files                                  |
 | [`query style impact`](#query-style-impact)                                         | Trace a CSS Modules selector to JSX uses and find possible overrides                    |
 | [`query package list`](#query-package-list)                                         | List direct external packages across the project                                        |
 | [`query package entrypoint list`](#query-package-entrypoint-list)                   | List public entrypoints of an installed package                                         |
@@ -1620,16 +1620,17 @@ query component impact session --package @fixture/ui --prop size --page 1 --per-
 
 #### `query style selectors`
 
-Find rules in project `.css` and `.module.css` files by selector, as written
-in the stylesheet.
+Find rules in project `.css` and `.scss` files by selector, or omit the
+selector to list every rule. Nested rules match by their full selector, such
+as `.wrap [data-component='Button']`.
 
 ```text
-query style selectors [OPTIONS] <SELECTOR>
+query style selectors [OPTIONS] [SELECTOR]
 ```
 
 | Argument or option      | Description                                                                                         |
 | :---------------------- | :-------------------------------------------------------------------------------------------------- |
-| `<SELECTOR>`            | Selector text. Quote it if it contains spaces or shell characters.                                  |
+| `[SELECTOR]`            | Selector text. Quote it if it contains spaces or shell characters. Omit it to list every rule.      |
 | `--contains`            | Match selectors that contain the text, such as `.root:hover` for `.root`, instead of the exact text. |
 | `--path <PATH>`         | Only search this project-relative directory, such as `src` or `node_modules/@acme/ui`.               |
 | `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                                                |
@@ -1656,6 +1657,7 @@ query style selectors .root --contains --page 2 --per-page 1
         {
           "property": "color",
           "value": "gray",
+          "important": false,
           "span": {
             "start": { "line": 8, "column": 3 },
             "end": { "line": 8, "column": 14 }
@@ -1671,9 +1673,51 @@ query style selectors .root --contains --page 2 --per-page 1
 ```
 
 Each selector in a comma-separated list is its own row. `conditions` lists
-any enclosing `@media`, `@supports`, `@container`, or `@layer` rules. Rows
-sort by path, then by position in the file. The search skips `node_modules`
-unless `--path` points into it.
+any enclosing `@media`, `@supports`, `@container`, or `@layer` rules, and
+Sass `@include` rules with a content block. Each declaration's `value` leaves
+out `!important`, and `important` reports whether it was there. Rows sort by
+path, then by position in the file, with a rule before the rules nested in
+it. The search skips `node_modules` unless `--path` points into it.
+
+<!-- fixture: style-selectors-scss -->
+
+```bash
+query style selectors --page 1 --per-page 1
+```
+
+```json
+{
+  "rows": [
+    {
+      "path": "styles.scss",
+      "selector": ".wrap",
+      "conditions": [],
+      "span": {
+        "start": { "line": 4, "column": 1 },
+        "end": { "line": 4, "column": 6 }
+      },
+      "declarations": [
+        {
+          "property": "padding",
+          "value": "$gap",
+          "important": false,
+          "span": {
+            "start": { "line": 5, "column": 3 },
+            "end": { "line": 5, "column": 16 }
+          }
+        }
+      ]
+    }
+  ],
+  "totalRows": 4,
+  "page": 1,
+  "pageSize": 1
+}
+```
+
+Stylesheets and Sass blocks that Query skips print a warning on stderr. See
+[Styles](../query/docs/references/styles.md#scss) for the SCSS that Query
+supports.
 
 #### `query style impact`
 

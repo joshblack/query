@@ -17,6 +17,7 @@
       {
         "property": "color",
         "value": "black",
+        "important": false,
         "span": {
           "start": {
             "line": 2,
@@ -31,6 +32,7 @@
       {
         "property": "padding",
         "value": "8px",
+        "important": false,
         "span": {
           "start": {
             "line": 3,
@@ -45,6 +47,7 @@
       {
         "property": "opacity",
         "value": "1",
+        "important": false,
         "span": {
           "start": {
             "line": 4,
@@ -76,6 +79,7 @@
       {
         "property": "color",
         "value": "gray",
+        "important": false,
         "span": {
           "start": {
             "line": 8,

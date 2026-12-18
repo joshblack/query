@@ -406,12 +406,12 @@ enum ComponentImpactCommand {
 
 #[derive(Subcommand)]
 enum StyleCommand {
-    /// Find selectors in project .css and .module.css files
+    /// Find rules in project .css and .scss files, or list every rule
     Selectors {
-        /// Selector text to match as written in the stylesheet
-        selector: String,
+        /// Selector text to match, with nested selectors resolved. Omit it to list every rule
+        selector: Option<String>,
         /// Match selectors that contain this text instead of the exact selector
-        #[arg(long)]
+        #[arg(long, requires = "selector")]
         contains: bool,
         /// Only search this project-relative directory
         #[arg(long)]
@@ -753,7 +753,7 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                 query::SelectorMatch::Exact
             };
             let result = project.list_style_selectors(
-                &selector,
+                selector.as_deref(),
                 mode,
                 path.as_deref(),
                 page.pagination(),

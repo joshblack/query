@@ -158,8 +158,8 @@ paged_options! {
 // `///` comments reach napi as raw strings inside a macro, which leaves a
 // stray `r"` in `index.d.ts`. Plain `#[doc]` strings keep the docs clean.
 paged_options!(StyleSelectorOptions {
-    #[doc = " Selector text as written in the stylesheet."]
-    pub selector: String,
+    #[doc = " Selector text as written in the stylesheet, with nested selectors resolved. Omit it to list every rule."]
+    pub selector: Option<String>,
     #[doc = " Match selectors that contain the text instead of the exact selector."]
     pub contains: Option<bool>,
     #[doc = " Only search this project-relative directory."]
@@ -1085,7 +1085,9 @@ impl From<query::CssRule> for CssRule {
 #[napi(object, object_from_js = false)]
 pub struct CssDeclaration {
     pub property: String,
+    /// The value as written, without `!important`.
     pub value: String,
+    pub important: bool,
     pub span: Span,
 }
 
@@ -1094,6 +1096,7 @@ impl From<query::CssDeclaration> for CssDeclaration {
         Self {
             property: declaration.property,
             value: declaration.value,
+            important: declaration.important,
             span: declaration.span.into(),
         }
     }
