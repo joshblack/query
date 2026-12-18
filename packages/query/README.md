@@ -156,7 +156,9 @@ const impact = await listPackageExportImpact({
 });
 ```
 
-Inspect `impact.coverage` before treating an empty result as complete. See the
+Each `impact.sites` row includes the JSX `attributes` passed at that site, so
+you can list the values passed to a prop without parsing files again. Inspect
+`impact.coverage` before treating an empty result as complete. See the
 [components](./docs/references/components.md#listcomponentexportcandidates)
 and [packages](./docs/references/packages.md#listpackageexportimpact)
 references for options and result shapes.

@@ -5,7 +5,7 @@ export { LocalButton as PublicButton };
 export function Wrapper() {
   return (
     <>
-      <LocalButton />
+      <LocalButton variant="primary" />
       <LocalButton />
     </>
   );

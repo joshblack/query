@@ -1084,7 +1084,11 @@ query component render input.tsx#T1
       {
         "name": "hidden",
         "value": {
-          "expression": "false"
+          "expression": "false",
+          "literal": {
+            "kind": "boolean",
+            "value": false
+          }
         }
       }
     ],
@@ -1979,7 +1983,7 @@ query package export impact list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH> <IMPORT
 
 The report keeps the exact target and scan coverage with four paginated
 collections: `dependents`, `traceSites`, concise `components`, and every JSX
-`sites` row. An empty result is not complete when `coverage.complete` is false.
+`sites` row with the attributes passed at that site. An empty result is not complete when `coverage.complete` is false.
 The scan follows referenced local re-exports even outside normal discovery.
 Packages without an `exports` map also support legacy root and deep imports.
 The command fails for a package version linked to a workspace.
@@ -2064,7 +2068,7 @@ query package export impact list @fixture/ui 1.0.0 ./controls Button --page 1 --
           },
           "end": {
             "line": 8,
-            "column": 22
+            "column": 40
           }
         }
       }
@@ -2090,9 +2094,25 @@ query package export impact list @fixture/ui 1.0.0 ./controls Button --page 1 --
           },
           "end": {
             "line": 8,
-            "column": 22
+            "column": 40
           }
         },
+        "attributes": [
+          {
+            "name": "variant",
+            "value": "primary",
+            "span": {
+              "start": {
+                "line": 8,
+                "column": 20
+              },
+              "end": {
+                "line": 8,
+                "column": 37
+              }
+            }
+          }
+        ],
         "trace": [
           {
             "path": "packages/v1/base.tsx",
@@ -2318,7 +2338,7 @@ query batch export impact list batch.json --page 1 --per-page 1
               },
               "end": {
                 "line": 8,
-                "column": 22
+                "column": 40
               }
             }
           }
@@ -2344,9 +2364,25 @@ query batch export impact list batch.json --page 1 --per-page 1
               },
               "end": {
                 "line": 8,
-                "column": 22
+                "column": 40
               }
             },
+            "attributes": [
+              {
+                "name": "variant",
+                "value": "primary",
+                "span": {
+                  "start": {
+                    "line": 8,
+                    "column": 20
+                  },
+                  "end": {
+                    "line": 8,
+                    "column": 37
+                  }
+                }
+              }
+            ],
             "trace": [
               {
                 "path": "packages/v1/base.tsx",

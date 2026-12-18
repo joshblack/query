@@ -12,6 +12,7 @@ use crate::{
     packages::parent,
     project::ModuleReader,
     prop_flow::{self, PropAttribute, PropTraceStep},
+    render::SiteAttribute,
     syntax::InvalidModule,
 };
 
@@ -129,6 +130,8 @@ pub struct ComponentImpactSite {
     pub degree: usize,
     pub evidence: ImpactEvidence,
     pub span: Span,
+    /// JSX attributes passed at this site, in source order.
+    pub attributes: Vec<SiteAttribute>,
     pub trace: Vec<ImpactTraceStep>,
 }
 
@@ -163,6 +166,7 @@ pub(crate) struct SiteUse {
     props: Vec<String>,
     spread: bool,
     pub attributes: Vec<PropAttribute>,
+    jsx_attributes: Vec<SiteAttribute>,
     local_name: String,
     local_binding: String,
     imported: Option<String>,
@@ -270,7 +274,7 @@ impl Project {
     pub fn component_impact_session(&self) -> Result<ComponentImpactSession<'_>> {
         let ComponentIndex {
             graph, diagnostics, ..
-        } = self.component_index_with_prop_flow(false, true)?;
+        } = self.component_index_with_prop_flow(false, true, false)?;
         Ok(ComponentImpactSession {
             project: self,
             graph,
@@ -376,6 +380,7 @@ impl Project {
         } = self.component_index_with_prop_flow(
             false,
             filter.is_some_and(ComponentPropFilter::traces_values),
+            false,
         )?;
         Ok(ComponentAnalysis {
             page: self
@@ -424,6 +429,7 @@ impl Project {
         } = self.component_index_with_prop_flow(
             false,
             filter.is_some_and(ComponentPropFilter::traces_values),
+            false,
         )?;
         let pages = components
             .iter()
@@ -615,7 +621,7 @@ impl Project {
             skipped: component_skips,
             files_scanned: component_files_scanned,
             ..
-        } = self.component_index(false)?;
+        } = self.component_index_with_prop_flow(false, false, true)?;
 
         let mut skipped = BTreeMap::new();
         for file in package_analysis.skipped.into_iter().chain(component_skips) {
@@ -669,6 +675,7 @@ impl Project {
                             prop.is_some_and(|prop| !site.props.iter().any(|name| name == prop)),
                             1,
                             site.span,
+                            &site.jsx_attributes,
                             site.local_name.clone(),
                             Vec::new(),
                         ));
@@ -680,7 +687,9 @@ impl Project {
         let mut seen = BTreeMap::<(String, String), (usize, bool)>::new();
         let mut component_rows = BTreeMap::new();
         let mut site_rows = BTreeMap::new();
-        while let Some((target, possible, degree, span, local_name, trace)) = pending.pop_front() {
+        while let Some((target, possible, degree, span, attributes, local_name, trace)) =
+            pending.pop_front()
+        {
             let ValueOrigin::Module(path, binding) = target else {
                 continue;
             };
@@ -729,6 +738,7 @@ impl Project {
                 degree,
                 evidence,
                 span,
+                attributes: attributes.clone(),
                 trace: site_trace.clone(),
             };
             match site_rows.entry(site_key) {
@@ -748,6 +758,7 @@ impl Project {
                             possible,
                             degree + 1,
                             site.span,
+                            &site.jsx_attributes,
                             site.local_name.clone(),
                             site_trace.clone(),
                         ));
@@ -798,13 +809,14 @@ impl Project {
     }
 
     pub(crate) fn component_index(&self, include_styles: bool) -> Result<ComponentIndex> {
-        self.component_index_with_prop_flow(include_styles, false)
+        self.component_index_with_prop_flow(include_styles, false, false)
     }
 
     fn component_index_with_prop_flow(
         &self,
         include_styles: bool,
         include_prop_flow: bool,
+        include_attributes: bool,
     ) -> Result<ComponentIndex> {
         let packages: BTreeSet<_> = self
             .list_packages(Pagination::default())?
@@ -818,7 +830,15 @@ impl Project {
         let reader = ModuleReader::new(self);
         let parsed: Vec<_> = paths
             .par_iter()
-            .map(|path| Self::jsx_usage_at_path(&reader, path, include_styles, include_prop_flow))
+            .map(|path| {
+                Self::jsx_usage_at_path(
+                    &reader,
+                    path,
+                    include_styles,
+                    include_prop_flow,
+                    include_attributes,
+                )
+            })
             .collect();
         let mut modules = BTreeMap::new();
         let mut diagnostics = Vec::new();
@@ -894,12 +914,17 @@ impl Project {
                             if !modules.contains_key(installed_path.as_str())
                                 && !installed.contains_key(installed_path)
                             {
-                                let usage =
-                                    Self::jsx_usage_at_path(&reader, installed_path, true, false)
-                                        .map_err(|error| {
-                                            diagnostics.push(error.to_string());
-                                        })
-                                        .ok();
+                                let usage = Self::jsx_usage_at_path(
+                                    &reader,
+                                    installed_path,
+                                    true,
+                                    false,
+                                    false,
+                                )
+                                .map_err(|error| {
+                                    diagnostics.push(error.to_string());
+                                })
+                                .ok();
                                 installed.insert(installed_path.clone(), usage);
                             }
                             target = origin.expect("matched a module origin");
@@ -932,6 +957,7 @@ impl Project {
                         props: site.props.clone(),
                         spread: site.spread,
                         attributes: site.attributes.clone(),
+                        jsx_attributes: site.jsx_attributes.clone(),
                         local_name: site.label.clone(),
                         local_binding: site.local_binding.clone(),
                         imported: match &site.target {

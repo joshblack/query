@@ -853,6 +853,8 @@ pub struct ComponentImpactSite {
     pub degree: u32,
     pub evidence: ImpactEvidence,
     pub span: Span,
+    /// JSX attributes passed at this site, in source order.
+    pub attributes: Vec<Either<NamedSiteAttribute, SpreadSiteAttribute>>,
     pub trace: Vec<ImpactTraceStep>,
 }
 
@@ -867,6 +869,7 @@ impl From<query::ComponentImpactSite> for ComponentImpactSite {
             degree: int(site.degree),
             evidence: site.evidence.into(),
             span: site.span.into(),
+            attributes: site.attributes.into_iter().map(site_attribute).collect(),
             trace: site.trace.into_iter().map(ImpactTraceStep::from).collect(),
         }
     }
@@ -1437,12 +1440,78 @@ pub struct NamedAttribute {
 #[napi(object, object_from_js = false)]
 pub struct ExpressionValue {
     pub expression: String,
+    /// The value of a string, number, or boolean literal expression, such as
+    /// `{'small'}`, `{3}`, `{false}`, or a template literal without expressions.
+    pub literal: Option<AttributeLiteral>,
+}
+
+/// The value of a literal attribute expression.
+#[napi(
+    discriminant = "kind",
+    discriminant_case = "lowercase",
+    object_from_js = false
+)]
+pub enum AttributeLiteral {
+    String { value: String },
+    Number { value: f64 },
+    Boolean { value: bool },
 }
 
 #[napi(object, object_from_js = false)]
 pub struct SpreadAttribute {
     /// The source of the spread expression.
     pub spread: String,
+}
+
+/// A named JSX attribute at a render site.
+#[napi(object, object_from_js = false)]
+pub struct NamedSiteAttribute {
+    pub name: String,
+    /// `true` for a bare attribute, a string literal, or the source of an expression.
+    pub value: Either3<bool, String, ExpressionValue>,
+    pub span: Span,
+}
+
+/// A spread JSX attribute at a render site.
+#[napi(object, object_from_js = false)]
+pub struct SpreadSiteAttribute {
+    /// The source of the spread expression.
+    pub spread: String,
+    pub span: Span,
+}
+
+fn attribute_value(value: query::RenderAttributeValue) -> Either3<bool, String, ExpressionValue> {
+    match value {
+        query::RenderAttributeValue::Boolean(value) => Either3::A(value),
+        query::RenderAttributeValue::String(value) => Either3::B(value),
+        query::RenderAttributeValue::Expression {
+            expression,
+            literal,
+        } => Either3::C(ExpressionValue {
+            expression,
+            literal: literal.map(|literal| match literal {
+                query::AttributeLiteral::String(value) => AttributeLiteral::String { value },
+                query::AttributeLiteral::Number(value) => AttributeLiteral::Number { value },
+                query::AttributeLiteral::Boolean(value) => AttributeLiteral::Boolean { value },
+            }),
+        }),
+    }
+}
+
+fn site_attribute(
+    attribute: query::SiteAttribute,
+) -> Either<NamedSiteAttribute, SpreadSiteAttribute> {
+    let span = attribute.span.into();
+    match attribute.attribute {
+        query::RenderAttribute::Named { name, value } => Either::A(NamedSiteAttribute {
+            name,
+            value: attribute_value(value),
+            span,
+        }),
+        query::RenderAttribute::Spread { spread } => {
+            Either::B(SpreadSiteAttribute { spread, span })
+        }
+    }
 }
 
 /// A node in a JSX tree that a component may return.
@@ -1484,15 +1553,7 @@ impl From<query::RenderNode> for RenderNode {
                         query::RenderAttribute::Named { name, value } => {
                             Either::A(NamedAttribute {
                                 name,
-                                value: match value {
-                                    query::RenderAttributeValue::Boolean(value) => {
-                                        Either3::A(value)
-                                    }
-                                    query::RenderAttributeValue::String(value) => Either3::B(value),
-                                    query::RenderAttributeValue::Expression { expression } => {
-                                        Either3::C(ExpressionValue { expression })
-                                    }
-                                },
+                                value: attribute_value(value),
                             })
                         }
                         query::RenderAttribute::Spread { spread } => {

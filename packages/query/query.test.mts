@@ -326,6 +326,22 @@ test("reports exact package export impact, trace sites, and skipped files", asyn
   expect(report.coverage.filesSkipped[0].path).toBe("packages/v1/broken.tsx");
   expect(report.sites.totalRows).toBe(4);
   expect(report.sites.rows).toHaveLength(1);
+  expect(report.sites.rows[0].attributes).toStrictEqual([
+    {
+      name: "variant",
+      value: "primary",
+      span: {
+        start: {
+          line: 8,
+          column: 20,
+        },
+        end: {
+          line: 8,
+          column: 37,
+        },
+      },
+    },
+  ]);
   expect(report.traceSites.rows[0]).toMatchObject({
     path: "packages/v1/base.tsx",
     localName: "LocalButton",
@@ -541,5 +557,15 @@ test("returns render trees with nested nodes and every attribute kind", async ()
   });
   expect(nodes).toStrictEqual(
     JSON.parse(readFileSync(fixture("render-attributes/output.json"), "utf8")),
+  );
+});
+
+test("reports literal values for literal attribute expressions", async () => {
+  const nodes = await componentRender({
+    root: fixture("render-literals"),
+    component: "input.tsx#App",
+  });
+  expect(nodes).toStrictEqual(
+    JSON.parse(readFileSync(fixture("render-literals/output.json"), "utf8")),
   );
 });

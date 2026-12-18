@@ -588,3 +588,90 @@ fn export_impact_keeps_distinct_spreads_and_wrapper_sites() -> Result<()> {
     assert_eq!(spans.len(), report.sites.total_rows);
     Ok(())
 }
+
+#[test]
+fn export_impact_sites_include_attributes_in_source_order() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write_files(
+        root.path(),
+        &[
+            (
+                "package.json",
+                r#"{"dependencies":{"@fixture/ui":"1.0.0"}}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/package.json",
+                r#"{"version":"1.0.0","main":"./index.js"}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/index.js",
+                "export function Button() { return null; }",
+            ),
+            (
+                "app.tsx",
+                r#"import {Button} from '@fixture/ui'
+
+const rest = {}
+
+export function App() {
+  return <Button disabled variant="primary" size={'small'} onClick={() => {}} {...rest} />
+}
+
+export function Page() {
+  return <App count={3} />
+}
+"#,
+            ),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    let report = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        ".",
+        "Button",
+        None,
+        true,
+        Pagination::default(),
+    )?;
+    let sites = serde_json::to_value(&report.sites.rows)?;
+    assert_eq!(
+        sites[0]["attributes"],
+        serde_json::json!([
+            {
+                "name": "disabled",
+                "value": true,
+                "span": {"start": {"line": 6, "column": 18}, "end": {"line": 6, "column": 26}}
+            },
+            {
+                "name": "variant",
+                "value": "primary",
+                "span": {"start": {"line": 6, "column": 27}, "end": {"line": 6, "column": 44}}
+            },
+            {
+                "name": "size",
+                "value": {"expression": "'small'", "literal": {"kind": "string", "value": "small"}},
+                "span": {"start": {"line": 6, "column": 45}, "end": {"line": 6, "column": 59}}
+            },
+            {
+                "name": "onClick",
+                "value": {"expression": "() => {}"},
+                "span": {"start": {"line": 6, "column": 60}, "end": {"line": 6, "column": 78}}
+            },
+            {
+                "spread": "rest",
+                "span": {"start": {"line": 6, "column": 79}, "end": {"line": 6, "column": 88}}
+            }
+        ])
+    );
+    assert_eq!(sites[1]["binding"], "Page");
+    assert_eq!(
+        sites[1]["attributes"],
+        serde_json::json!([{
+            "name": "count",
+            "value": {"expression": "3", "literal": {"kind": "number", "value": 3}},
+            "span": {"start": {"line": 10, "column": 15}, "end": {"line": 10, "column": 24}}
+        }])
+    );
+    Ok(())
+}
