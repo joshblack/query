@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@other/ui": "1.0.0",
+    "@primer/react": "1.0.0"
+  }
+}
