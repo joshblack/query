@@ -264,6 +264,56 @@ fn component_path_matches_package_subpaths_exactly() -> Result<()> {
 }
 
 #[test]
+fn component_path_treats_specifiers_with_extensions_as_packages() -> Result<()> {
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/routes.tsx#Deep",
+            "--to",
+            "@primer/react/lib/ActionMenu.js#ActionMenu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "Deep"},
+            {"package": "@primer/react/lib/ActionMenu.js", "binding": "ActionMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_reaches_installed_component_modules() -> Result<()> {
+    let root = fixture("component-path-installed");
+    let path = "node_modules/@primer/react/lib/ActionMenu.jsx";
+    let project = Project::open(&root)?;
+    let id = project
+        .list_components(&project.module_id_for_path(path)?, Pagination::default())?
+        .rows
+        .into_iter()
+        .find(|row| row.binding == "ActionMenu")
+        .context("missing installed ActionMenu component")?
+        .id;
+    let expected = serde_json::json!([
+        {"path": "app.tsx", "binding": "App"},
+        {"path": "app.tsx", "binding": "Toolbar"},
+        {"path": path, "binding": "ActionMenu"}
+    ]);
+    for to in [format!("{path}#ActionMenu"), id.to_string()] {
+        let response = query(
+            &root,
+            &["component", "path", "--from", "app.tsx#App", "--to", &to],
+        )?;
+        assert_eq!(response, expected, "{to}");
+    }
+    Ok(())
+}
+
+#[test]
 fn component_path_accepts_ids_as_the_destination() -> Result<()> {
     let root = fixture("component-path");
     let project = Project::open(&root)?;

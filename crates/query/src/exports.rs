@@ -355,6 +355,16 @@ impl ExportReader<'_> {
         )
     }
 
+    /// The module that defines an imported value, following imports into installed packages.
+    pub(crate) fn import_value_origin(
+        &mut self,
+        path: &str,
+        source: &str,
+        name: &str,
+    ) -> Result<Option<ValueOrigin>> {
+        self.import_origin(path, source, name, None, &mut HashSet::new())
+    }
+
     fn import_origin(
         &mut self,
         path: &str,

@@ -1160,15 +1160,17 @@ Find one shortest path along static component dependencies from `--from` to `--t
 The result includes both endpoints. If the destination is not reachable, the command prints `null`.
 When several paths are equally short, the command picks one in path and binding order.
 
+`--to` names a project module when it is an ID or an existing file, including a file in `node_modules`. Otherwise it is an import specifier, such as `@primer/react` or `@primer/react/lib/ActionMenu.js`, and matches imports of that exact specifier. Paths do not pass through installed packages.
+
 ```text
 query component path [OPTIONS] --from <FROM> --to <TO>
 ```
 
-| Argument or option  | Description                                                               |
-| :------------------ | :------------------------------------------------------------------------ |
+| Argument or option  | Description                                                                 |
+| :------------------ | :-------------------------------------------------------------------------- |
 | `--from <FROM>`     | Component ID, or `module#binding` with a module ID or project-relative path |
-| `--to <TO>`         | Same as `--from`, or `package#export` for an external import specifier      |
-| `--format <FORMAT>` | Output format (only `json`, the default)                                   |
+| `--to <TO>`         | Same as `--from`, or `specifier#export` for an import specifier             |
+| `--format <FORMAT>` | Output format (only `json`, the default)                                    |
 
 <!-- fixture: component-path -->
 

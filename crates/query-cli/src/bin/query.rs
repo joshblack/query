@@ -235,7 +235,7 @@ enum ComponentCommand {
         /// Source component ID or module#binding
         #[arg(long)]
         from: String,
-        /// Destination component ID, module#binding, or package#export
+        /// Destination component ID, module#binding, or import specifier#export
         #[arg(long)]
         to: String,
         /// Output format

@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, HashMap, VecDeque, btree_map::Entry, hash_map},
-    path::Path,
-};
+use std::collections::{BTreeMap, HashMap, VecDeque, btree_map::Entry, hash_map};
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -10,7 +7,7 @@ use super::{ComponentGraph, ComponentReference, Selection};
 use crate::{
     ComponentId, ModuleId, Project,
     exports::{ExportReader, ValueOrigin},
-    project::is_module,
+    syntax::InvalidModule,
 };
 
 #[derive(Debug, Serialize)]
@@ -23,9 +20,9 @@ pub enum ComponentPathStep {
 impl Project {
     /// Finds one shortest path along static component dependencies, including both endpoints.
     ///
-    /// Select a component with an ID or `module#binding`. The destination may also be
-    /// an external import specifier and export, such as `@primer/react#ActionMenu`.
-    /// Returns `None` when the destination is not reachable.
+    /// Select a component with an ID or `module#binding`. A destination that is not an ID
+    /// or an existing project module is an import specifier and export, such as
+    /// `@primer/react#ActionMenu`. Returns `None` when the destination is not reachable.
     pub fn component_path(&self, from: &str, to: &str) -> Result<Option<Vec<ComponentPathStep>>> {
         let ((path, binding), graph) = self
             .path_endpoint(from)
@@ -38,6 +35,12 @@ impl Project {
         let mut exports = ExportReader::new(self);
         let is_target_package =
             |source: &str| matches!(&target, ValueOrigin::Package(package, _) if package == source);
+        // Paths do not pass through installed packages, so an installed module is only
+        // reachable as the destination itself.
+        let installed_target = match &target {
+            ValueOrigin::Module(path, _) if is_installed(path) => Some(path.as_str()),
+            _ => None,
+        };
         let mut queue = VecDeque::from([start.clone()]);
         let mut predecessors = BTreeMap::from([(start, None)]);
         while !predecessors.contains_key(&target) {
@@ -57,14 +60,22 @@ impl Project {
                     ComponentReference::Local(binding) => {
                         Some(ValueOrigin::Module(path.clone(), binding))
                     }
+                    ComponentReference::Imported { source, name } if installed_target.is_some() => {
+                        match exports.import_value_origin(path, &source, &name) {
+                            Err(error) if error.is::<InvalidModule>() => None,
+                            origin => origin?,
+                        }
+                    }
                     ComponentReference::Imported { source, name } => {
                         exports.import_usage_origin(path, &source, &name, &is_target_package)?
                     }
                 };
                 match origin {
-                    Some(ValueOrigin::Module(path, binding))
-                        if !path.split('/').any(|part| part == "node_modules") =>
-                    {
+                    Some(ValueOrigin::Module(path, binding)) => {
+                        let installed = is_installed(&path);
+                        if installed && installed_target != Some(path.as_str()) {
+                            continue;
+                        }
                         let binding = if binding == "default" {
                             self.path_graph(&mut graphs, &path)?
                                 .default_binding
@@ -73,7 +84,10 @@ impl Project {
                         } else {
                             binding
                         };
-                        neighbors.push(ValueOrigin::Module(path, binding));
+                        let origin = ValueOrigin::Module(path, binding);
+                        if !installed || origin == target {
+                            neighbors.push(origin);
+                        }
                     }
                     Some(origin) if origin == target => neighbors.push(origin),
                     _ => {}
@@ -126,7 +140,7 @@ impl Project {
             let (module, binding) = split_selector(text)?;
             if module.parse::<ModuleId>().is_err()
                 && !module.starts_with(['.', '/'])
-                && !is_module(Path::new(module))
+                && self.module_id_for_path(module).is_err()
             {
                 return Ok(ValueOrigin::Package(module.into(), binding.into()));
             }
@@ -158,6 +172,10 @@ impl Project {
         })?;
         Ok(((path, binding), graph))
     }
+}
+
+fn is_installed(path: &str) -> bool {
+    path.split('/').any(|part| part == "node_modules")
 }
 
 fn split_selector(text: &str) -> Result<(&str, &str)> {
