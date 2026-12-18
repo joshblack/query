@@ -27,7 +27,10 @@ not a prerequisite for every operation.
 
 ## Execution rules
 
-- Verify function names, arguments, and options against the installed
+- Pass one object to every function. Include `root` and the required fields
+  for project queries, or only `id` for `nodeParents`. Put optional fields in
+  the same object.
+- Verify function names and fields against the installed
   `node_modules/@joshblack/query/index.d.ts` before using an unfamiliar one.
   Unknown option fields are ignored, not rejected.
 - Results are typed in `index.d.ts`. Use those types instead of declaring your

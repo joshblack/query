@@ -3,7 +3,7 @@
 **Use when:** listing React components, reading a component's props or JSX,
 or finding which components render or depend on another component.
 
-Component functions take a component selector after `root`: a component ID, or
+The `component` field takes a component ID or
 `<module>#<binding>` where `<module>` is a module ID or path
 (`src/button.tsx#Button`). `listComponentImpact` is different: it accepts a
 component ID, `<path>#<binding>`, or a bare binding name, but not
@@ -27,7 +27,9 @@ workspaces, excluding ignored files and `node_modules`). Rows sort by `path`,
 then `binding`.
 
 ```ts
-const { rows, diagnostics } = await listProjectComponents(root);
+const { rows, diagnostics } = await listProjectComponents({
+  root,
+});
 ```
 
 ```json
@@ -60,7 +62,10 @@ Resolves with the component's declared props, its props type, and (when a
 `tsconfig.json` applies) the props as the TypeScript checker sees them.
 
 ```ts
-const data = await componentProps(root, "input.tsx#T");
+const data = await componentProps({
+  root,
+  component: "input.tsx#T",
+});
 ```
 
 For this component:
@@ -306,7 +311,10 @@ counts, not only a JSX tag, so `<Suspense fallback={Spinner} />` makes
 [`listComponentImpact`](#listcomponentimpact) count JSX render sites instead.
 
 ```ts
-const data = await listComponentDependencies(root, "indirect.tsx#C");
+const data = await listComponentDependencies({
+  root,
+  component: "indirect.tsx#C",
+});
 ```
 
 ```json
@@ -403,15 +411,17 @@ workspace. The public name can be an alias; `definingSelector` points to the
 local module and binding when Query can resolve it.
 
 ```ts
-const candidates = await listComponentExportCandidates(root, "Button", {
+const candidates = await listComponentExportCandidates({
+  root,
+  exportedName: "Button",
   package: "@fixture/ui",
 });
 
-const workspaceCandidates = await listComponentExportCandidates(
+const workspaceCandidates = await listComponentExportCandidates({
   root,
-  "PublicButton",
-  { workspace: "packages/ui" },
-);
+  exportedName: "PublicButton",
+  workspace: "packages/v1",
+});
 ```
 
 ```json
@@ -446,7 +456,9 @@ Lists project components that render the target, directly or through other
 components. Use it to find what a change to a component could affect.
 
 ```ts
-const data = await listComponentImpact(root, "Button", {
+const data = await listComponentImpact({
+  root,
+  component: "Button",
   package: "@fixture/ui",
   prop: "size",
 });
@@ -509,7 +521,9 @@ The component argument can be:
 ### Trace a prop value through wrappers
 
 ```ts
-const { rows } = await listComponentImpact(root, "button.tsx#Button", {
+const { rows } = await listComponentImpact({
+  root,
+  component: "button.tsx#Button",
   prop: "variant",
   value: "danger",
 });
@@ -549,7 +563,9 @@ Use one project analysis to find what to test after changing several
 components. Each selector has the same meaning as in `listComponentImpact`.
 
 ```ts
-const { pages, diagnostics } = await listComponentImpacts(root, ["Button", "Checkbox"], {
+const { pages, diagnostics } = await listComponentImpacts({
+  root,
+  components: ["Button", "Checkbox"],
   package: "@fixture/ui",
   page: 1,
   pageSize: 25,

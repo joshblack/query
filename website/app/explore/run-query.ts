@@ -1,5 +1,5 @@
 import type * as Native from "@joshblack/query";
-import type { ComponentProps, PageOptions, Workspace } from "@joshblack/query";
+import type { ComponentProps, ProjectPageOptions, Workspace } from "@joshblack/query";
 import { propRow, resolvedRow } from "./columns";
 import { matchesFilter, parseFilter, type Filter } from "./filter";
 import { sortRows, type Sort } from "./sort";
@@ -63,6 +63,8 @@ interface Page<T> {
   pageSize: number;
   diagnostics: Array<string>;
 }
+
+type PageOptions = Pick<ProjectPageOptions, "page" | "pageSize">;
 
 function required(
   request: QueryRequest,
@@ -171,7 +173,12 @@ function withUsedBy<T extends { id: string }>(
   run: (options: PageOptions) => Promise<Page<T>>,
 ) {
   return async (options: PageOptions): Promise<Page<T & { usedBy: number }>> => {
-    const [page, reuse] = await Promise.all([run(options), native.listComponentReuse(root)]);
+    const [page, reuse] = await Promise.all([
+      run(options),
+      native.listComponentReuse({
+        root,
+      }),
+    ]);
     const counts = new Map(
       reuse.rows.flatMap(({ id, consumers }) => {
         return id ? [[id, consumers] as const] : [];
@@ -214,33 +221,56 @@ export async function runQuery(
   switch (request.query) {
     case "workspace":
       return {
-        data: await native.lookupWorkspace(root, target()),
+        data: await native.lookupWorkspace({
+          root,
+          workspace: target(),
+        }),
         diagnostics: [],
       };
     case "module-source":
       return {
-        data: await native.moduleSource(root, target()),
+        data: await native.moduleSource({
+          root,
+          module: target(),
+        }),
         diagnostics: [],
       };
     case "component-props":
       return {
-        data: filterProps(await native.componentProps(root, target()), filter),
+        data: filterProps(
+          await native.componentProps({
+            root,
+            component: target(),
+          }),
+          filter,
+        ),
         diagnostics: [],
       };
     case "component-render":
       return {
-        data: await native.componentRender(root, target()),
+        data: await native.componentRender({
+          root,
+          component: target(),
+        }),
         diagnostics: [],
       };
     case "workspaces":
       return list(request, filter, (options) => {
-        return native.listWorkspaces(root, options);
+        return native.listWorkspaces({
+          root,
+          ...options,
+        });
       });
     case "workspace-workspaces":
       return list(request, filter, async (options) => {
         const [parent, { rows, diagnostics }] = await Promise.all([
-          native.lookupWorkspace(root, target()),
-          native.listWorkspaces(root),
+          native.lookupWorkspace({
+            root,
+            workspace: target(),
+          }),
+          native.listWorkspaces({
+            root,
+          }),
         ]);
         return {
           ...pageRows(childWorkspaces(parent, rows), options),
@@ -249,43 +279,77 @@ export async function runQuery(
       });
     case "workspace-modules":
       return list(request, filter, (options) => {
-        return native.listWorkspaceModules(root, target(), options);
+        return native.listWorkspaceModules({
+          root,
+          workspace: target(),
+          ...options,
+        });
       });
     case "workspace-components":
       return list(
         request,
         filter,
         withUsedBy(native, root, (options) => {
-          return native.listWorkspaceComponents(root, target(), options);
+          return native.listWorkspaceComponents({
+            root,
+            workspace: target(),
+            ...options,
+          });
         }),
       );
     case "workspace-dependencies":
       return list(request, filter, (options) => {
-        return native.listWorkspaceDependencies(root, target(), options);
+        return native.listWorkspaceDependencies({
+          root,
+          workspace: target(),
+          ...options,
+        });
       });
     case "workspace-packages":
       return list(request, filter, (options) => {
-        return native.listWorkspacePackages(root, target(), options);
+        return native.listWorkspacePackages({
+          root,
+          workspace: target(),
+          ...options,
+        });
       });
     case "workspace-entrypoints":
       return list(request, filter, (options) => {
-        return native.listWorkspaceEntrypoints(root, target(), options);
+        return native.listWorkspaceEntrypoints({
+          root,
+          workspace: target(),
+          ...options,
+        });
       });
     case "workspace-entrypoint-exports":
       return list(request, filter, (options) => {
-        return native.listWorkspaceEntrypointExports(root, target(), options);
+        return native.listWorkspaceEntrypointExports({
+          root,
+          entrypoint: target(),
+          ...options,
+        });
       });
     case "module-imports":
       return list(request, filter, (options) => {
-        return native.listModuleImports(root, target(), options);
+        return native.listModuleImports({
+          root,
+          module: target(),
+          ...options,
+        });
       });
     case "module-exports":
       return list(request, filter, (options) => {
-        return native.listModuleExports(root, target(), options);
+        return native.listModuleExports({
+          root,
+          module: target(),
+          ...options,
+        });
       });
     case "module-dependencies":
       return list(request, filter, (options) => {
-        return native.listModuleDependencies(root, target(), {
+        return native.listModuleDependencies({
+          root,
+          module: target(),
           ...options,
           maxDepth: request.maxDepth,
         });
@@ -295,7 +359,11 @@ export async function runQuery(
         request,
         filter,
         withUsedBy(native, root, (options) => {
-          return native.listModuleComponents(root, target(), options);
+          return native.listModuleComponents({
+            root,
+            module: target(),
+            ...options,
+          });
         }),
       );
     case "components":
@@ -303,7 +371,10 @@ export async function runQuery(
         request,
         filter,
         withUsedBy(native, root, (options) => {
-          return native.listProjectComponents(root, options);
+          return native.listProjectComponents({
+            root,
+            ...options,
+          });
         }),
       );
     case "component-dependencies":
@@ -311,7 +382,9 @@ export async function runQuery(
         request,
         filter,
         withUsedBy(native, root, (options) => {
-          return native.listComponentDependencies(root, target(), {
+          return native.listComponentDependencies({
+            root,
+            component: target(),
             ...options,
             maxDepth: request.maxDepth,
           });
@@ -323,7 +396,10 @@ export async function runQuery(
         filter,
         withUsedBy(native, root, async (options) => {
           // Degree 1 is a direct render. Without a prop, impact lists every renderer.
-          const { rows, diagnostics } = await native.listComponentImpact(root, target());
+          const { rows, diagnostics } = await native.listComponentImpact({
+            root,
+            component: target(),
+          });
           const users = rows
             .filter((row) => {
               return row.degree === 1;
@@ -341,8 +417,12 @@ export async function runQuery(
       return list(request, filter, async (options) => {
         // Reuse leaves out components that nothing renders, so add them with zero counts.
         const [reuse, components] = await Promise.all([
-          native.listComponentReuse(root),
-          native.listProjectComponents(root),
+          native.listComponentReuse({
+            root,
+          }),
+          native.listProjectComponents({
+            root,
+          }),
         ]);
         const listed = new Set(
           reuse.rows.map(({ id }) => {
@@ -370,7 +450,9 @@ export async function runQuery(
       });
     case "component-impact":
       return list(request, filter, (options) => {
-        return native.listComponentImpact(root, target(), {
+        return native.listComponentImpact({
+          root,
+          component: target(),
           ...options,
           package: request.package,
           prop: request.prop,
@@ -378,52 +460,79 @@ export async function runQuery(
       });
     case "packages":
       return list(request, filter, (options) => {
-        return native.listPackages(root, options);
+        return native.listPackages({
+          root,
+          ...options,
+        });
       });
     case "package-entrypoints":
       return list(request, filter, (options) => {
-        return native.listPackageEntrypoints(root, name(), version(), options);
+        return native.listPackageEntrypoints({
+          root,
+          name: name(),
+          version: version(),
+          ...options,
+        });
       });
     case "package-entrypoint-exports":
       return list(request, filter, (options) => {
-        return native.listPackageEntrypointExports(root, name(), version(), subpath(), options);
+        return native.listPackageEntrypointExports({
+          root,
+          name: name(),
+          version: version(),
+          subpath: subpath(),
+          ...options,
+        });
       });
     case "package-dependents":
       return list(request, filter, (options) => {
-        return native.listPackageDependents(root, name(), version(), options);
+        return native.listPackageDependents({
+          root,
+          name: name(),
+          version: version(),
+          ...options,
+        });
       });
     case "package-import-dependents":
       return list(request, filter, (options) => {
-        return native.listPackageImportDependents(
+        return native.listPackageImportDependents({
           root,
-          name(),
-          version(),
-          subpath(),
-          imported(),
-          options,
-        );
+          name: name(),
+          version: version(),
+          subpath: subpath(),
+          imported: imported(),
+          ...options,
+        });
       });
     case "used-package-entrypoints":
       return list(request, filter, (options) => {
-        return native.listUsedPackageEntrypoints(root, name(), version(), options);
+        return native.listUsedPackageEntrypoints({
+          root,
+          name: name(),
+          version: version(),
+          ...options,
+        });
       });
     case "used-package-exports":
       return list(request, filter, (options) => {
-        return native.listUsedPackageExports(root, name(), version(), {
+        return native.listUsedPackageExports({
+          root,
+          name: name(),
+          version: version(),
           ...options,
           subpath: request.subpath,
         });
       });
     case "package-export-dependents":
       return list(request, filter, (options) => {
-        return native.listPackageExportDependents(
+        return native.listPackageExportDependents({
           root,
-          name(),
-          version(),
-          subpath(),
-          imported(),
-          options,
-        );
+          name: name(),
+          version: version(),
+          subpath: subpath(),
+          imported: imported(),
+          ...options,
+        });
       });
   }
 }

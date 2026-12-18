@@ -5,17 +5,24 @@ its result, or paging through rows.
 
 ## API
 
-Each query is its own async function. Required inputs are positional, with the
-project `root` first. Optional inputs go in a trailing options object.
+Every function takes one object. Specify the required inputs and optional
+fields together, without a nested `options` object. Project queries are async.
+[`nodeParents`](ids.md#finding-parents-with-nodeparents) is synchronous and
+takes only `{ id }`.
 
 ```ts
 import { listModuleImports, moduleSource } from "@joshblack/query";
 
-const imports = await listModuleImports(root, "input.ts", {
+const imports = await listModuleImports({
+  root,
+  module: "input.ts",
   page: 1,
   pageSize: 10,
 });
-const source = await moduleSource(root, imports.rows[0].source!);
+const source = await moduleSource({
+  root,
+  module: imports.rows[0].source!,
+});
 ```
 
 - `root` is the project directory. A relative path resolves against
@@ -25,9 +32,12 @@ const source = await moduleSource(root, imports.rows[0].source!);
 - `index.d.ts` declares every function, option, and result type. It is
   generated from the Rust binding, so it matches the installed addon.
 
+When updating a positional call, turn each input into the named field below.
+Move any fields from the former trailing options object into the same object.
+
 ## Functions
 
-The selector arguments accept:
+The selector fields accept:
 
 | Selector   | Accepts                                                                                           |
 | :--------- | :------------------------------------------------------------------------------------------------ |
@@ -39,50 +49,44 @@ The selector arguments accept:
 Workspace IDs and paths take precedence over names, and an ambiguous name is
 an error.
 
-| Function                         | Arguments after `root`                       | Options                        | Reference                                                                  |
-| :------------------------------- | :------------------------------------------- | :----------------------------- | :------------------------------------------------------------------------- |
-| `listWorkspaces`                 |                                              | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaces)                                 |
-| `lookupWorkspace`                | `workspace`                                  |                                | [Workspaces](workspaces.md#lookupworkspace)                                |
-| `listWorkspaceModules`           | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspacemodules)                           |
-| `listWorkspaceComponents`        | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspacecomponents)                        |
-| `listWorkspaceDependencies`      | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspacedependencies)                      |
-| `listWorkspacePackages`          | `workspace`                                  | `PageOptions`                  | [Packages](packages.md#listpackages-and-listworkspacepackages)             |
-| `listWorkspaceEntrypoints`       | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaceentrypoints)                       |
-| `listWorkspaceEntrypointExports` | `entrypoint`                                 | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaceentrypointexports)                 |
-| `listWorkspaceEntrypointExportDependents` | `entrypoint`, `imported` | `PageOptions` | [Workspaces](workspaces.md#listworkspaceentrypointexportdependents) |
-| `moduleSource`                   | `module`                                     |                                | [Modules](modules.md#modulesource)                                         |
-| `listModuleImports`              | `module`                                     | `PageOptions`                  | [Modules](modules.md#listmoduleimports)                                    |
-| `listModuleExports`              | `module`                                     | `PageOptions`                  | [Modules](modules.md#listmoduleexports)                                    |
-| `listModuleExportDependents` | `module`, `imported` | `PageOptions` | [Modules](modules.md#listmoduleexportdependents) |
-| `listModuleDependencies`         | `module`                                     | `DependencyOptions`            | [Modules](modules.md#listmoduledependencies)                               |
-| `listModuleComponents`           | `module`                                     | `PageOptions`                  | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |
-| `listProjectComponents`          |                                              | `PageOptions`                  | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |
-| `componentProps`                 | `component`                                  |                                | [Components](components.md#componentprops)                                 |
-| `componentRender`                | `component`                                  |                                | [Components](components.md#componentrender)                                |
-| `listComponentDependencies`      | `component`                                  | `DependencyOptions`            | [Components](components.md#listcomponentdependencies)                      |
-| `listComponentReuse`             |                                              | `PageOptions`                  | [Components](components.md#listcomponentreuse)                             |
-| `listComponentImpact`            | `component` (ID, `<path>#<binding>`, or name) | `ComponentImpactOptions`       | [Components](components.md#listcomponentimpact)                            |
-| `listComponentExportCandidates`  | `exportedName`                               | `ComponentExportCandidateOptions` | [Components](components.md#listcomponentexportcandidates)                |
-| `listComponentImpacts`           | `components` (array of component selectors)   | `ComponentImpactOptions`       | [Components](components.md#listcomponentimpacts)                            |
-| `listPackages`                   |                                              | `PageOptions`                  | [Packages](packages.md#listpackages-and-listworkspacepackages)             |
-| `listPackageEntrypoints`         | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listpackageentrypoints)                             |
-| `listPackageEntrypointExports`   | `name`, `version`, `subpath`                 | `PageOptions`                  | [Packages](packages.md#listpackageentrypointexports)                       |
-| `listPackageDependents`          | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listpackagedependents)                              |
-| `listPackageImportDependents`    | `name`, `version`, `subpath`, `imported`     | `PageOptions`                  | [Packages](packages.md#listpackageimportdependents)                        |
-| `listUsedPackageEntrypoints`     | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listusedpackageentrypoints)                         |
-| `listUsedPackageExports`         | `name`, `version`                            | `UsedPackageExportsOptions`    | [Packages](packages.md#listusedpackageexports)                             |
-| `listPackageExportDependents`    | `name`, `version`, `subpath`, `imported`     | `PageOptions`                  | [Packages](packages.md#listpackageexportdependents)                        |
-| `listPackageExportImpact`        | `name`, `version`, `subpath`, `imported`     | `PackageExportImpactOptions`   | [Packages](packages.md#listpackageexportimpact)                            |
+Pagination adds the optional `page` and `pageSize` fields.
 
-Every options type has `page` and `pageSize`. The others add:
-
-| Options                     | Adds                                                     |
-| :-------------------------- | :------------------------------------------------------- |
-| `DependencyOptions`         | `maxDepth`, the deepest `degree` to include              |
-| `ComponentImpactOptions`    | `package`, `prop`, and `value`, see [Components](components.md#listcomponentimpact) |
-| `ComponentExportCandidateOptions` | `package` or `workspace`, see [Components](components.md#listcomponentexportcandidates) |
-| `PackageExportImpactOptions` | `prop` and `strict`, see [Packages](packages.md#listpackageexportimpact) |
-| `UsedPackageExportsOptions` | `subpath`, to list exports of one entrypoint             |
+| Function | Required fields | Optional fields | Reference |
+| :------- | :-------------- | :-------------- | :-------- |
+| `listWorkspaces` | `root` | Pagination | [Workspaces](workspaces.md#listworkspaces) |
+| `lookupWorkspace` | `root`, `workspace` | | [Workspaces](workspaces.md#lookupworkspace) |
+| `listWorkspaceModules` | `root`, `workspace` | Pagination | [Workspaces](workspaces.md#listworkspacemodules) |
+| `listWorkspaceComponents` | `root`, `workspace` | Pagination | [Workspaces](workspaces.md#listworkspacecomponents) |
+| `listWorkspaceDependencies` | `root`, `workspace` | Pagination | [Workspaces](workspaces.md#listworkspacedependencies) |
+| `listWorkspacePackages` | `root`, `workspace` | Pagination | [Packages](packages.md#listpackages-and-listworkspacepackages) |
+| `listWorkspaceEntrypoints` | `root`, `workspace` | Pagination | [Workspaces](workspaces.md#listworkspaceentrypoints) |
+| `listWorkspaceEntrypointExports` | `root`, `entrypoint` | Pagination | [Workspaces](workspaces.md#listworkspaceentrypointexports) |
+| `listWorkspaceEntrypointExportDependents` | `root`, `entrypoint`, `imported` | Pagination | [Workspaces](workspaces.md#listworkspaceentrypointexportdependents) |
+| `moduleSource` | `root`, `module` | | [Modules](modules.md#modulesource) |
+| `listModuleImports` | `root`, `module` | Pagination | [Modules](modules.md#listmoduleimports) |
+| `listModuleExports` | `root`, `module` | Pagination | [Modules](modules.md#listmoduleexports) |
+| `listModuleExportDependents` | `root`, `module`, `imported` | Pagination | [Modules](modules.md#listmoduleexportdependents) |
+| `listModuleDependencies` | `root`, `module` | Pagination, `maxDepth` | [Modules](modules.md#listmoduledependencies) |
+| `listModuleComponents` | `root`, `module` | Pagination | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |
+| `listProjectComponents` | `root` | Pagination | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |
+| `componentProps` | `root`, `component` | | [Components](components.md#componentprops) |
+| `componentRender` | `root`, `component` | | [Components](components.md#componentrender) |
+| `listComponentDependencies` | `root`, `component` | Pagination, `maxDepth` | [Components](components.md#listcomponentdependencies) |
+| `listComponentReuse` | `root` | Pagination | [Components](components.md#listcomponentreuse) |
+| `listComponentImpact` | `root`, `component` | Pagination, `package`, `prop`, `value` | [Components](components.md#listcomponentimpact) |
+| `listComponentExportCandidates` | `root`, `exportedName` | Pagination, `package` or `workspace` | [Components](components.md#listcomponentexportcandidates) |
+| `listComponentImpacts` | `root`, `components` | Pagination, `package`, `prop`, `value` | [Components](components.md#listcomponentimpacts) |
+| `listStyleImpact` | `root`, `stylesheet`, `selector` | Pagination, `property` | [CSS Modules](styles.md#liststyleimpact) |
+| `listPackages` | `root` | Pagination | [Packages](packages.md#listpackages-and-listworkspacepackages) |
+| `listPackageEntrypoints` | `root`, `name`, `version` | Pagination | [Packages](packages.md#listpackageentrypoints) |
+| `listPackageEntrypointExports` | `root`, `name`, `version`, `subpath` | Pagination | [Packages](packages.md#listpackageentrypointexports) |
+| `listPackageDependents` | `root`, `name`, `version` | Pagination | [Packages](packages.md#listpackagedependents) |
+| `listPackageImportDependents` | `root`, `name`, `version`, `subpath`, `imported` | Pagination | [Packages](packages.md#listpackageimportdependents) |
+| `listUsedPackageEntrypoints` | `root`, `name`, `version` | Pagination | [Packages](packages.md#listusedpackageentrypoints) |
+| `listUsedPackageExports` | `root`, `name`, `version` | Pagination, `subpath` | [Packages](packages.md#listusedpackageexports) |
+| `listPackageExportDependents` | `root`, `name`, `version`, `subpath`, `imported` | Pagination | [Packages](packages.md#listpackageexportdependents) |
+| `listPackageExportImpact` | `root`, `name`, `version`, `subpath`, `imported` | Pagination, `prop`, `strict` | [Packages](packages.md#listpackageexportimpact) |
+| `nodeParents` | `id` | | [IDs](ids.md#finding-parents-with-nodeparents) |
 
 ## Results
 
@@ -118,7 +122,9 @@ Without `page`, a list query returns every row, and `pageSize` equals
 `totalRows`.
 
 ```ts
-const data = await listModuleImports(root, "input.ts", {
+const data = await listModuleImports({
+  root,
+  module: "input.ts",
   page: 2,
   pageSize: 2,
 });
@@ -152,9 +158,9 @@ For a module with four imports, this resolves with the third and fourth rows
 
 ## Errors and diagnostics
 
-A missing or mistyped required argument throws synchronously, for example
-``Failed to convert JavaScript value `Undefined` into rust type `String` ``.
-Other invalid inputs and failed lookups reject the promise with an `Error`.
+A missing or mistyped required field throws synchronously, for example
+``Missing field `root` ``. Other invalid inputs and failed lookups reject the
+promise with an `Error`.
 The message explains what went wrong, for example:
 
 | Message                                           | Cause                                                          |

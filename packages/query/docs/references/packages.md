@@ -40,7 +40,9 @@ the same package apart in a monorepo.
 workspace's declarations.
 
 ```ts
-const data = await listPackages(root);
+const data = await listPackages({
+  root,
+});
 ```
 
 ```json
@@ -90,7 +92,11 @@ subpath. The package must be installed in `node_modules` with a
 `package <name>@<version> is not installed`.
 
 ```ts
-const data = await listPackageEntrypoints(root, "@fixture/ui", "1.2.0");
+const data = await listPackageEntrypoints({
+  root,
+  name: "@fixture/ui",
+  version: "1.2.0",
+});
 ```
 
 ```json
@@ -125,7 +131,12 @@ Lists the exports of one entrypoint of an installed package. Takes `name`,
 `node_modules`.
 
 ```ts
-const data = await listPackageEntrypointExports(root, "@fixture/ui", "1.2.0", ".");
+const data = await listPackageEntrypointExports({
+  root,
+  name: "@fixture/ui",
+  version: "1.2.0",
+  subpath: ".",
+});
 ```
 
 ## `listPackageDependents`
@@ -172,7 +183,13 @@ components in those modules that use it. Takes `name`, `version`,
 `subpath`, and `imported`.
 
 ```ts
-const data = await listPackageImportDependents(root, "@fixture/ui", "1.2.0", "./feature", "t1");
+const data = await listPackageImportDependents({
+  root,
+  name: "@fixture/ui",
+  version: "1.2.0",
+  subpath: "./feature",
+  imported: "t1",
+});
 ```
 
 ```json
@@ -329,13 +346,13 @@ export function Consumer() {
 ```
 
 ```ts
-const data = await listPackageExportDependents(
+const data = await listPackageExportDependents({
   root,
-  "@fixture/ui",
-  "1.2.0",
-  "./controls",
-  "Button",
-);
+  name: "@fixture/ui",
+  version: "1.2.0",
+  subpath: "./controls",
+  imported: "Button",
+});
 ```
 
 ```json
@@ -406,14 +423,14 @@ coverage for one package version, public subpath, and exported binding. Unlike
 versions.
 
 ```ts
-const report = await listPackageExportImpact(
+const report = await listPackageExportImpact({
   root,
-  "@fixture/ui",
-  "1.2.0",
-  "./controls",
-  "Button",
-  { prop: "size" },
-);
+  name: "@fixture/ui",
+  version: "1.2.0",
+  subpath: "./controls",
+  imported: "Button",
+  prop: "size",
+});
 ```
 
 The report keeps the target and analysis coverage beside paginated evidence:

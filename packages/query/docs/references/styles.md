@@ -10,7 +10,10 @@ selector as written in the stylesheet. For a comma-separated selector
 list, pass one selector from the list.
 
 ```ts
-const result = await listStyleImpact(root, "Button.module.css", ".root:hover", {
+const result = await listStyleImpact({
+  root,
+  stylesheet: "Button.module.css",
+  selector: ".root:hover",
   property: "background-color",
 });
 ```

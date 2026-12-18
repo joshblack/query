@@ -91,7 +91,9 @@ test.runIf(supported)("installs without a local binary and loads the platform pa
 
   const script = `
     const { listWorkspaces } = require("@joshblack/query");
-    listWorkspaces(${JSON.stringify(fixture)}).then((result) => {
+    listWorkspaces({
+      root: ${JSON.stringify(fixture)},
+    }).then((result) => {
       console.log(JSON.stringify(result.rows.length));
     });
   `;
