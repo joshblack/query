@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Query JavaScript and TypeScript projects from Node.js",
   "license": "MIT",
   "repository": {
