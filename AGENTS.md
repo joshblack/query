@@ -28,4 +28,17 @@ Check that the examples you touch still run against our fixtures and that relati
 
 ## Performance
 
-Run `mise run perf:check` before finishing a change to project discovery, parsing, resolution, or query execution. Report the baseline, the workloads, and the time and peak RSS deltas. If the check cannot run, report the result as not measured, not as passed. As the last step before committing such a change, run `mise run perf:record` and commit the appended `benchmarks/results.jsonl` rows with it. See the [benchmark skill](.agents/skills/benchmark/references/regression-check.md).
+Before finishing a change to project discovery, parsing, resolution, or query
+execution, select only the workloads that exercise the affected paths. If no
+existing workload covers an affected path, add a representative workload to
+`benchmarks/workloads.toml` (or `benchmarks/workloads.local.toml` for private
+inputs). See [Add a workload](.agents/skills/benchmark/references/regression-check.md#add-a-workload).
+
+- Run `mise run perf:check --only <workload>`. Repeat `--only` for each relevant
+  workload. Use exact workload names, not project names, and do not run the
+  unfiltered suite.
+- Report the baseline, selected workloads, and time and peak RSS deltas. If
+  the check cannot run, report the result as not measured, not as passed.
+- As the last step before committing, run `mise run perf:record --only <workload>`
+  with the same workload selectors. Commit the appended `benchmarks/results.jsonl`
+  rows with the change. Keep private results in the ignored local log.
