@@ -56,7 +56,11 @@ impl Project {
                 continue;
             };
             let graph = self.path_graph(&mut graphs, path)?;
-            let Some(references) = graph.definitions.get(binding).cloned() else {
+            let Some(references) = graph
+                .definitions
+                .get(binding)
+                .map(|node| node.references.clone())
+            else {
                 continue;
             };
             let mut neighbors = Vec::new();
