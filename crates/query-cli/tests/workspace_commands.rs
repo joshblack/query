@@ -287,6 +287,50 @@ fn component_path_treats_specifiers_with_extensions_as_packages() -> Result<()> 
 }
 
 #[test]
+fn component_path_matches_specifiers_that_resolve_to_project_source() -> Result<()> {
+    let response = query(
+        &fixture("component-dependencies-workspace-link"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/b/input.tsx#T1",
+            "--to",
+            "@fixture/a#T2",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/b/input.tsx", "binding": "T1"},
+            {"package": "@fixture/a", "binding": "T2"}
+        ])
+    );
+
+    let root = fixture("component-path");
+    let path =
+        |from: &str, to: &str| query(&root, &["component", "path", "--from", from, "--to", to]);
+    assert_eq!(
+        path("packages/issues/routes.tsx#WithHeader", "./header#default")?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "WithHeader"},
+            {"package": "./header", "binding": "default"}
+        ])
+    );
+    assert_eq!(
+        path(
+            "packages/issues/routes.tsx#ThroughBarrel",
+            "./menu#IssuesMenu"
+        )?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "ThroughBarrel"},
+            {"package": "./menu", "binding": "IssuesMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn component_path_reaches_installed_component_modules() -> Result<()> {
     let root = fixture("component-path-installed");
     let path = "node_modules/@primer/react/lib/ActionMenu.jsx";

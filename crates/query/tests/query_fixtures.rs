@@ -279,10 +279,11 @@ fn validate_fixture(case: &Path) -> Result<()> {
     let case = case.canonicalize()?;
     let request: Request = read_json(&case.join("query.json"))?;
     let props = matches!(request, Request::Props(_));
+    let path = matches!(request, Request::ComponentPath(_));
     request.validate(&case)?;
 
     let output: Value = read_json(&case.join("output.json"))?;
-    if output.is_array() || props && output.get("props").is_some() {
+    if output.is_array() || props && output.get("props").is_some() || path && output.is_null() {
         return Ok(());
     }
     let error = output

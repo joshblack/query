@@ -22,7 +22,9 @@ impl Project {
     ///
     /// Select a component with an ID or `module#binding`. A destination that is not an ID
     /// or an existing project module is an import specifier and export, such as
-    /// `@primer/react#ActionMenu`. Returns `None` when the destination is not reachable.
+    /// `@primer/react#ActionMenu` or `./header#default`. It matches imports and barrel
+    /// re-exports of exactly that specifier, even when the specifier resolves to project
+    /// source. Returns `None` when the destination is not reachable.
     pub fn component_path(&self, from: &str, to: &str) -> Result<Option<Vec<ComponentPathStep>>> {
         let ((path, binding), graph) = self
             .path_endpoint(from)
@@ -33,8 +35,10 @@ impl Project {
             .with_context(|| format!("invalid destination selector {to:?}"))?;
         let start = ValueOrigin::Module(path, binding);
         let mut exports = ExportReader::new(self);
-        let is_target_package =
-            |source: &str| matches!(&target, ValueOrigin::Package(package, _) if package == source);
+        let target_specifier = match &target {
+            ValueOrigin::Package(specifier, _) => Some(specifier.as_str()),
+            ValueOrigin::Module(..) => None,
+        };
         // Paths do not pass through installed packages, so an installed module is only
         // reachable as the destination itself.
         let installed_target = match &target {
@@ -66,9 +70,12 @@ impl Project {
                             origin => origin?,
                         }
                     }
-                    ComponentReference::Imported { source, name } => {
-                        exports.import_usage_origin(path, &source, &name, &is_target_package)?
-                    }
+                    ComponentReference::Imported { source, name } => match target_specifier {
+                        Some(specifier) => {
+                            exports.import_specifier_origin(path, &source, &name, specifier)?
+                        }
+                        None => exports.import_usage_origin(path, &source, &name, &|_| false)?,
+                    },
                 };
                 match origin {
                     Some(ValueOrigin::Module(path, binding)) => {
@@ -138,10 +145,7 @@ impl Project {
     ) -> Result<ValueOrigin> {
         if text.parse::<ComponentId>().is_err() {
             let (module, binding) = split_selector(text)?;
-            if module.parse::<ModuleId>().is_err()
-                && !module.starts_with(['.', '/'])
-                && self.module_id_for_path(module).is_err()
-            {
+            if module.parse::<ModuleId>().is_err() && self.module_id_for_path(module).is_err() {
                 return Ok(ValueOrigin::Package(module.into(), binding.into()));
             }
         }
