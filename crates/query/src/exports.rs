@@ -293,8 +293,8 @@ enum Stop<'a> {
     Never,
     /// At installed packages, and at unresolved imports of declared packages.
     Packages(&'a dyn Fn(&str) -> bool),
-    /// At installed packages and at unresolved imports of `export` from `specifier`.
-    /// Sets `matched` when an import of `export` from exactly `specifier` resolves.
+    /// At installed packages. Sets `matched` when an accepted lookup passes through an
+    /// import of `export` from exactly `specifier`.
     Specifier {
         specifier: &'a str,
         export: &'a str,
@@ -419,14 +419,22 @@ impl ExportReader<'_> {
         stop: Stop<'_>,
         active: &mut HashSet<(String, String)>,
     ) -> Result<Option<ValueOrigin>> {
-        let origin = self.resolve_import_origin(path, source, name, stop, active)?;
+        let Stop::Specifier { matched, .. } = stop else {
+            return self.resolve_import_origin(path, source, name, stop, active);
+        };
+        let before = matched.get();
         // Resolution continues past the destination import, so star re-exports still
         // compare the defining modules when checking for ambiguity.
-        if let Stop::Specifier { matched, .. } = stop
-            && origin.is_some()
-            && stop.is_destination(source, name)
-        {
+        let origin = self.resolve_import_origin(path, source, name, stop, active)?;
+        if stop.is_destination(source, name) {
             matched.set(true);
+            // The destination identifies the origin when it resolves no further, such
+            // as a re-export from a package that is not installed.
+            return Ok(origin.or_else(|| Some(ValueOrigin::Package(source.into(), name.into()))));
+        }
+        if origin.is_none() {
+            // A rejected lookup, such as an ambiguous star export, leaves no match behind.
+            matched.set(before);
         }
         Ok(origin)
     }
@@ -454,8 +462,7 @@ impl ExportReader<'_> {
                 .as_deref()
                 .is_some_and(|target| target.split('/').any(|part| part == "node_modules"))
                 || (target.is_none()
-                    && (matches!(stop, Stop::Packages(is_declared_package) if is_declared_package(source))
-                        || stop.is_destination(source, name))))
+                    && matches!(stop, Stop::Packages(is_declared_package) if is_declared_package(source))))
         {
             return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
         }
