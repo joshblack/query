@@ -5,6 +5,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use query::{ComponentId, EntrypointId, ListPage, ModuleId, Pagination, Project, WorkspaceId};
 use serde::Serialize;
 
+mod component_diff;
 mod render_tree;
 
 #[derive(Parser)]
@@ -22,7 +23,7 @@ enum Command {
     /// Trace CSS Modules selectors through JSX
     #[command(subcommand)]
     Style(StyleCommand),
-    /// List JSX components or query their props and render trees
+    /// List, inspect, or compare JSX components
     #[command(subcommand)]
     Component(ComponentCommand),
     /// Query imports, exports, or components of a JavaScript or TypeScript module
@@ -185,6 +186,8 @@ struct DepthPage {
 enum ComponentCommand {
     /// List JSX components across the project
     List(Page),
+    /// Compare JSX components between Git revisions
+    Diff(component_diff::Options),
     /// Query the modules and components that a component depends on
     #[command(subcommand)]
     Dependency(ComponentDependencyCommand),
@@ -451,6 +454,9 @@ fn component_selector(component: &str) -> Result<(&str, &str)> {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    if let Command::Component(ComponentCommand::Diff(options)) = cli.command {
+        return write_json(&component_diff::compare(&cli.root, options)?);
+    }
     let project = Project::open(cli.root)?;
     let module_id = |module: &str| -> Result<ModuleId> {
         module
@@ -485,6 +491,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             page.write(result.page)
         }
+        Command::Component(ComponentCommand::Diff(_)) => unreachable!(),
         Command::Component(ComponentCommand::Reuse(ComponentReuseCommand::List(page))) => {
             let result = project.list_component_reuse(page.pagination())?;
             for diagnostic in result.diagnostics {

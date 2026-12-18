@@ -23,7 +23,10 @@ export default defineConfig({
     builtin: true,
     es2024: true,
   },
-  ignorePatterns: ["crates/query/tests/fixtures/**", "website/next-env.d.ts"],
+  ignorePatterns: [
+    "crates/{query,query-cli}/tests/fixtures/**",
+    "website/next-env.d.ts",
+  ],
   rules: {
     curly: ["error", "all"],
     eqeqeq: ["error", "always"],
