@@ -180,8 +180,8 @@ struct Module {
 
 /// An export that a module dependency traversal starts from.
 pub(crate) enum ModuleExport {
-    /// Export `name` of the module at the path that declares or re-exports it.
-    Value(String, String),
+    /// A named or default export.
+    Value(String),
     /// A namespace export of the module at this path.
     Namespace(String),
 }
@@ -719,31 +719,19 @@ impl ExportReader<'_> {
             }))
     }
 
-    /// The exports of a module, including names reached through `export * from`,
-    /// each with the module that declares it. Namespace exports resolve to the
-    /// module they expose.
+    /// The exports of a module, including names reached through `export * from`.
+    /// Namespace exports resolve to the module they expose.
     pub(crate) fn module_exports(&mut self, path: &str) -> Result<Vec<ModuleExport>> {
-        let mut names = BTreeMap::new();
+        let mut names = BTreeSet::new();
         self.collect_export_names(path, &mut HashSet::new(), &mut names)?;
         let mut exports = Vec::new();
-        for (name, owner) in names {
-            let module = self.module(&owner)?;
-            let binding = match module.named.get(&name) {
-                Some((Binding::Local(local), _)) => module.locals.get(local),
-                Some((binding, _)) => Some(binding),
-                None => None,
-            };
-            match binding {
-                Some(Binding::Namespace {
-                    source,
-                    kind: ExportKind::Value,
-                }) => {
-                    if let Some(target) = self.project_module(&owner, source)? {
-                        exports.push(ModuleExport::Namespace(target));
-                    }
-                }
-                _ => exports.push(ModuleExport::Value(owner, name)),
-            }
+        for name in names {
+            exports.push(
+                match self.namespace_origin(path, &name, &mut HashSet::new())? {
+                    Some(target) => ModuleExport::Namespace(target),
+                    None => ModuleExport::Value(name),
+                },
+            );
         }
         Ok(exports)
     }
@@ -752,15 +740,13 @@ impl ExportReader<'_> {
         &mut self,
         path: &str,
         visited: &mut HashSet<String>,
-        names: &mut BTreeMap<String, String>,
+        names: &mut BTreeSet<String>,
     ) -> Result<()> {
         if !visited.insert(path.to_owned()) {
             return Ok(());
         }
         let module = self.module(path)?;
-        for name in module.named.keys() {
-            names.insert(name.clone(), path.to_owned());
-        }
+        names.extend(module.named.keys().cloned());
         for (source, type_only) in &module.stars {
             if *type_only {
                 continue;
@@ -768,16 +754,79 @@ impl ExportReader<'_> {
             let Some(target) = self.project_module(path, source)? else {
                 continue;
             };
-            // `export * from` does not re-export the default export, and the
-            // module's own exports shadow names reached through it.
-            let mut star_names = BTreeMap::new();
+            // `export * from` does not re-export the default export.
+            let mut star_names = BTreeSet::new();
             self.collect_export_names(&target, visited, &mut star_names)?;
             star_names.remove("default");
-            for (name, owner) in star_names {
-                names.entry(name).or_insert(owner);
-            }
+            names.extend(star_names);
         }
         Ok(())
+    }
+
+    /// The module that export `name` of `path` exposes as a namespace. Follows
+    /// the same precedence and `export *` conflict rules as `value_origin`.
+    fn namespace_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<String>> {
+        let key = (path.to_owned(), name.to_owned());
+        if !active.insert(key.clone()) {
+            return Ok(None);
+        }
+        let result = self.own_namespace_origin(path, name, active);
+        active.remove(&key);
+        result
+    }
+
+    fn own_namespace_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<String>> {
+        let module = self.module(path)?;
+        if let Some((binding, _)) = module.named.get(name) {
+            let binding = match binding {
+                Binding::Local(local) => module.locals.get(local),
+                binding => Some(binding),
+            };
+            let (source, remote) = match binding {
+                Some(Binding::Remote { source, name }) => (source, Some(name)),
+                Some(Binding::Namespace {
+                    source,
+                    kind: ExportKind::Value,
+                }) => (source, None),
+                _ => return Ok(None),
+            };
+            let Some(target) = self.project_module(path, source)? else {
+                return Ok(None);
+            };
+            return match remote {
+                Some(name) => self.namespace_origin(&target, name, active),
+                None => Ok(Some(target)),
+            };
+        }
+        if name == "default" {
+            return Ok(None);
+        }
+        let mut origin = None;
+        for (source, type_only) in &module.stars {
+            if *type_only {
+                continue;
+            }
+            let Some(target) = self.project_module(path, source)? else {
+                continue;
+            };
+            if let Some(found) = self.namespace_origin(&target, name, active)? {
+                if origin.as_ref().is_some_and(|existing| existing != &found) {
+                    return Ok(None);
+                }
+                origin = Some(found);
+            }
+        }
+        Ok(origin)
     }
 
     /// The project module that `source` resolves to from `path`, outside

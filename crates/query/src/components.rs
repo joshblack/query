@@ -1416,8 +1416,8 @@ impl ComponentDependencyContext<'_> {
             while let Some(module) = modules.pop() {
                 for export in self.exports.module_exports(&module)? {
                     match export {
-                        ModuleExport::Value(owner, name) => {
-                            if let Some(target) = self.origin_node(&owner, &name)? {
+                        ModuleExport::Value(name) => {
+                            if let Some(target) = self.origin_node(&module, &name)? {
                                 neighbors.push(target);
                             }
                         }
