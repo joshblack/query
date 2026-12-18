@@ -338,3 +338,8 @@ args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
 name = "kibana/component-reuse"
 project = "kibana"
 args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "kibana/eui-button-impact"
+project = "kibana"
+args = ["component", "impact", "list", "EuiButton", "--package", "@elastic/eui", "--page", "1", "--per-page", "25"]

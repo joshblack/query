@@ -98,18 +98,40 @@ impl<'a> ModuleReader<'a> {
 
     pub(crate) fn read(&self, path: &str) -> Result<String> {
         #[cfg(target_os = "linux")]
-        if let Some((mut file, capacity)) = self.open_beneath_root(path) {
-            use std::io::Read;
-
-            let mut source = String::new();
-            source
-                .try_reserve(capacity)
-                .with_context(|| format!("read {path}"))?;
-            file.read_to_string(&mut source)
-                .with_context(|| format!("read {path}"))?;
-            return Ok(source);
+        if let Some(file) = self.read_beneath_root(path) {
+            return file;
         }
         self.project.read_module(path)
+    }
+
+    /// Reads a resolver candidate, skipping paths that are not confined modules.
+    pub(crate) fn read_resolved(&self, path: &str) -> Result<Option<String>> {
+        #[cfg(target_os = "linux")]
+        if let Some(file) = self.read_beneath_root(path) {
+            return file.map(Some);
+        }
+        let Ok(file) = self.project.module_file(path) else {
+            return Ok(None);
+        };
+        fs::read_to_string(file)
+            .map(Some)
+            .with_context(|| format!("read {path}"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read_beneath_root(&self, path: &str) -> Option<Result<String>> {
+        use std::io::Read;
+
+        let (mut file, capacity) = self.open_beneath_root(path)?;
+        Some(
+            (|| -> Result<String> {
+                let mut source = String::new();
+                source.try_reserve(capacity)?;
+                file.read_to_string(&mut source)?;
+                Ok(source)
+            })()
+            .with_context(|| format!("read {path}")),
+        )
     }
 
     #[cfg(target_os = "linux")]

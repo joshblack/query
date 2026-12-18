@@ -361,7 +361,19 @@ impl Project {
         path: &str,
         include_styles: bool,
     ) -> Result<ModuleJsxUsage> {
-        with_components(path, &reader.read(path)?, |components, program, source| {
+        let source = &reader.read(path)?;
+        let allocator = Allocator::default();
+        let program = allocator.alloc(parse(&allocator, source, path)?);
+        // Even a module without JSX can define a component through React.lazy.
+        if !(program.source_type.is_jsx() && source.as_bytes().contains(&b'<'))
+            && !program.body.iter().any(|statement| {
+                matches!(statement, Statement::ImportDeclaration(import)
+                    if import.source.value.as_str() == Some("react"))
+            })
+        {
+            return Ok(ModuleJsxUsage::default());
+        }
+        with_component_program(program, source, |components, program, source| {
             let imports = components.imports(program);
             let mut definitions = BTreeMap::new();
             let mut styles = BTreeMap::new();
@@ -442,6 +454,14 @@ fn with_components<T>(
 ) -> Result<T> {
     let allocator = Allocator::default();
     let program = allocator.alloc(parse(&allocator, source, path)?);
+    with_component_program(program, source, query)
+}
+
+fn with_component_program<'a, T>(
+    program: &'a Program<'a>,
+    source: &'a str,
+    query: impl for<'b> FnOnce(&Components<'b>, &'b Program<'b>, &'b str) -> Result<T>,
+) -> Result<T> {
     let semantic = SemanticBuilder::new().build(program).semantic;
     query(
         &Components::new(program, semantic.scoping()),
@@ -955,6 +975,7 @@ impl ComponentReference {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct ModuleJsxUsage {
     pub definitions: BTreeMap<String, Vec<JsxUse>>,
     pub default_binding: Option<String>,

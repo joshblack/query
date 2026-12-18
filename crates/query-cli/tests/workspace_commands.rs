@@ -33,6 +33,22 @@ fn query_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     Ok(output.stdout)
 }
 
+#[test]
+fn component_reuse_keeps_lazy_targets_and_non_jsx_diagnostics() -> Result<()> {
+    let project = Project::open(fixture("components-lazy"))?;
+    let result = project.list_component_reuse(Pagination::default())?;
+    assert!(result.page.rows.iter().any(|row| {
+        row.path.as_deref() == Some("input.tsx") && row.binding == "T" && row.consumers == 1
+    }));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.starts_with("Invalid module broken.ts:"))
+    );
+    Ok(())
+}
+
 fn json(rows: impl Serialize) -> Result<Value> {
     Ok(serde_json::to_value(rows)?)
 }

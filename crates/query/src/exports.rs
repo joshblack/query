@@ -280,7 +280,6 @@ fn declaration_has_values(declaration: &Declaration<'_>) -> bool {
 }
 
 pub(crate) struct ExportReader<'a> {
-    project: &'a Project,
     resolver: Resolver<'a>,
     reader: ModuleReader<'a>,
     modules: HashMap<String, Rc<Module>>,
@@ -296,7 +295,6 @@ pub(crate) enum ValueOrigin {
 impl ExportReader<'_> {
     pub(crate) fn new(project: &Project) -> ExportReader<'_> {
         ExportReader {
-            project,
             resolver: Resolver::new(project),
             reader: ModuleReader::new(project),
             modules: HashMap::new(),
@@ -363,9 +361,13 @@ impl ExportReader<'_> {
         {
             return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
         }
-        if let Some(target) = target
-            && (self.modules.contains_key(&target) || self.project.module_file(&target).is_ok())
-        {
+        if let Some(target) = target {
+            if !self.modules.contains_key(&target) {
+                let Some(source) = self.reader.read_resolved(&target)? else {
+                    return Ok(None);
+                };
+                self.parse_module(&target, &source)?;
+            }
             return self.find_value_origin(&target, name, is_declared_package, active);
         }
         Ok(None)

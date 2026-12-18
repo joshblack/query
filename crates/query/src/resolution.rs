@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     fs, io,
     path::Path,
+    rc::Rc,
 };
 
 use anyhow::{Context, Result};
@@ -15,16 +16,18 @@ use crate::{
 
 pub(crate) struct Resolver<'a> {
     project: &'a Project,
-    configs: BTreeMap<String, Option<TsPaths>>,
+    configs: HashMap<String, Option<Rc<TsPaths>>>,
     node_modules: HashMap<String, bool>,
+    workspaces: HashMap<String, Option<(&'a str, &'a Manifest)>>,
 }
 
 impl<'a> Resolver<'a> {
     pub(crate) fn new(project: &'a Project) -> Self {
         Self {
             project,
-            configs: BTreeMap::new(),
+            configs: HashMap::new(),
             node_modules: HashMap::new(),
+            workspaces: HashMap::new(),
         }
     }
 
@@ -38,12 +41,8 @@ impl<'a> Resolver<'a> {
             return Ok(None);
         }
         let directory = parent(from);
-        if !self.configs.contains_key(directory) {
-            self.configs
-                .insert(directory.to_owned(), TsPaths::nearest(project, directory)?);
-        }
-        if let Some(file) = self.configs[directory]
-            .as_ref()
+        if let Some(file) = self
+            .nearest_config(directory)?
             .and_then(|paths| paths.resolve(project, specifier))
         {
             return Ok(Some(file));
@@ -51,6 +50,32 @@ impl<'a> Resolver<'a> {
         Ok(self
             .resolve_package(from, specifier)?
             .and_then(|candidate| resolve_file(project, &candidate)))
+    }
+
+    fn nearest_config(&mut self, mut directory: &str) -> Result<Option<&TsPaths>> {
+        let requested = directory;
+        if !self.configs.contains_key(directory) {
+            let mut visited = Vec::new();
+            let config = loop {
+                if let Some(config) = self.configs.get(directory) {
+                    break config.clone();
+                }
+                visited.push(directory);
+                if let Some(options) = read_compiler_options(self.project, directory)? {
+                    // A config with an unusable base URL still stops the search.
+                    break normalize(directory, options.base_url.as_deref().unwrap_or("."))
+                        .map(|base| Rc::new(TsPaths { base, options }));
+                }
+                if directory == "." {
+                    break None;
+                }
+                directory = parent(directory);
+            };
+            for directory in visited {
+                self.configs.insert(directory.into(), config.clone());
+            }
+        }
+        Ok(self.configs[requested].as_deref())
     }
 
     fn resolve_package(&mut self, from: &str, specifier: &str) -> Result<Option<String>> {
@@ -103,12 +128,16 @@ impl<'a> Resolver<'a> {
             }
             directory = parent(directory);
         }
-        Ok(self
-            .project
-            .workspace_named(name)?
-            .and_then(|(directory, manifest)| {
-                package_target(manifest, &subpath).and_then(|target| normalize(directory, &target))
-            }))
+        let workspace = if let Some(&workspace) = self.workspaces.get(name) {
+            workspace
+        } else {
+            let workspace = self.project.workspace_named(name)?;
+            self.workspaces.insert(name.into(), workspace);
+            workspace
+        };
+        Ok(workspace.and_then(|(directory, manifest)| {
+            package_target(manifest, &subpath).and_then(|target| normalize(directory, &target))
+        }))
     }
 }
 
@@ -130,31 +159,21 @@ struct CompilerOptions {
     paths: BTreeMap<String, Vec<String>>,
 }
 
-impl TsPaths {
-    fn nearest(project: &Project, mut directory: &str) -> Result<Option<Self>> {
-        loop {
-            let path = project.root.join(directory).join("tsconfig.json");
-            match fs::read_to_string(&path) {
-                Ok(contents) => {
-                    let config: TsConfig =
-                        jsonc_parser::parse_to_serde_value(&contents, &Default::default())
-                            .with_context(|| format!("parse {}", path.display()))?;
-                    let options = config.compiler_options;
-                    let base = normalize(directory, options.base_url.as_deref().unwrap_or("."));
-                    return Ok(base.map(|base| Self { base, options }));
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(error).with_context(|| format!("read {}", path.display()));
-                }
-            }
-            if directory == "." {
-                return Ok(None);
-            }
-            directory = parent(directory);
+fn read_compiler_options(project: &Project, directory: &str) -> Result<Option<CompilerOptions>> {
+    let path = project.root.join(directory).join("tsconfig.json");
+    match fs::read_to_string(&path) {
+        Ok(contents) => {
+            let config: TsConfig =
+                jsonc_parser::parse_to_serde_value(&contents, &Default::default())
+                    .with_context(|| format!("parse {}", path.display()))?;
+            Ok(Some(config.compiler_options))
         }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
     }
+}
 
+impl TsPaths {
     fn resolve(&self, project: &Project, specifier: &str) -> Option<String> {
         let paths = &self.options.paths;
         let matched = paths
@@ -185,7 +204,7 @@ impl TsPaths {
 }
 
 fn resolve_file(project: &Project, candidate: &str) -> Option<String> {
-    let exists = |path: &str| project.root.join(path).is_file() && is_module(Path::new(path));
+    let exists = |path: &str| is_module(Path::new(path)) && project.root.join(path).is_file();
     if exists(candidate) {
         return Some(candidate.to_owned());
     }
