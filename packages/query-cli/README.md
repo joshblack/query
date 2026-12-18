@@ -1160,7 +1160,7 @@ Find one shortest path along static component dependencies from `--from` to `--t
 The result includes both endpoints. If the destination is not reachable, the command prints `null`.
 When several paths are equally short, the command picks one in path and binding order.
 
-`--to` names a project module when it is an ID or an existing file, including a file in `node_modules`. Otherwise it is an import specifier, such as `@primer/react`, `@primer/react/lib/ActionMenu.js`, or `./header`. A specifier matches imports and barrel re-exports of exactly that text, even when it resolves to a workspace package or other project source. Paths do not pass through installed packages.
+`--to` names a project module when it is an ID or an existing file, including a file in `node_modules`. Otherwise it is an import specifier and export, such as `@primer/react#ActionMenu`, `@primer/react/lib/ActionMenu.js#ActionMenu`, or `./header#default`. It matches imports and barrel re-exports of that export from exactly that specifier, even when the specifier resolves to a workspace package or other project source. Other exports of the same specifier are followed to the components that define them. Paths do not pass through installed packages.
 
 ```text
 query component path [OPTIONS] --from <FROM> --to <TO>

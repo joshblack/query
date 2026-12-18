@@ -331,6 +331,30 @@ fn component_path_matches_specifiers_that_resolve_to_project_source() -> Result<
 }
 
 #[test]
+fn component_path_treats_equivalent_star_exports_as_one_origin() -> Result<()> {
+    // `stars.ts` re-exports `./menu` twice, once as `././menu`.
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/routes.tsx#ThroughStars",
+            "--to",
+            "./menu#IssuesMenu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "ThroughStars"},
+            {"package": "./menu", "binding": "IssuesMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
 fn component_path_reaches_installed_component_modules() -> Result<()> {
     let root = fixture("component-path-installed");
     let path = "node_modules/@primer/react/lib/ActionMenu.jsx";

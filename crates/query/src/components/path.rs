@@ -23,8 +23,9 @@ impl Project {
     /// Select a component with an ID or `module#binding`. A destination that is not an ID
     /// or an existing project module is an import specifier and export, such as
     /// `@primer/react#ActionMenu` or `./header#default`. It matches imports and barrel
-    /// re-exports of exactly that specifier, even when the specifier resolves to project
-    /// source. Returns `None` when the destination is not reachable.
+    /// re-exports of that export from exactly that specifier, even when the specifier
+    /// resolves to project source. Other imports from the same specifier are followed to
+    /// the components that define them. Returns `None` when the destination is not reachable.
     pub fn component_path(&self, from: &str, to: &str) -> Result<Option<Vec<ComponentPathStep>>> {
         let ((path, binding), graph) = self
             .path_endpoint(from)
@@ -36,7 +37,7 @@ impl Project {
         let start = ValueOrigin::Module(path, binding);
         let mut exports = ExportReader::new(self);
         let target_specifier = match &target {
-            ValueOrigin::Package(specifier, _) => Some(specifier.as_str()),
+            ValueOrigin::Package(specifier, export) => Some((specifier.as_str(), export.as_str())),
             ValueOrigin::Module(..) => None,
         };
         // Paths do not pass through installed packages, so an installed module is only
@@ -71,9 +72,8 @@ impl Project {
                         }
                     }
                     ComponentReference::Imported { source, name } => match target_specifier {
-                        Some(specifier) => {
-                            exports.import_specifier_origin(path, &source, &name, specifier)?
-                        }
+                        Some((specifier, export)) => exports
+                            .import_specifier_origin(path, &source, &name, specifier, export)?,
                         None => exports.import_usage_origin(path, &source, &name, &|_| false)?,
                     },
                 };

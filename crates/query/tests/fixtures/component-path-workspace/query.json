@@ -1,6 +1,7 @@
 {
-  "query": "list_component_dependencies",
+  "query": "component_path",
   "args": {
-    "component": "@packages/app/App.tsx#App"
+    "from": "packages/app/App.tsx#App",
+    "to": "@fixture/ui#Button"
   }
 }

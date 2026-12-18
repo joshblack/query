@@ -1,5 +1,5 @@
 use std::{
-    cell::LazyCell,
+    cell::{Cell, LazyCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
@@ -293,8 +293,19 @@ enum Stop<'a> {
     Never,
     /// At installed packages, and at unresolved imports of declared packages.
     Packages(&'a dyn Fn(&str) -> bool),
-    /// At installed packages, and at imports of exactly this specifier.
-    Specifier(&'a str),
+    /// At installed packages and at unresolved imports of `export` from `specifier`.
+    /// Sets `matched` when an import of `export` from exactly `specifier` resolves.
+    Specifier {
+        specifier: &'a str,
+        export: &'a str,
+        matched: &'a Cell<bool>,
+    },
+}
+
+impl Stop<'_> {
+    fn is_destination(&self, source: &str, name: &str) -> bool {
+        matches!(self, Stop::Specifier { specifier, export, .. } if *specifier == source && *export == name)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -365,22 +376,29 @@ impl ExportReader<'_> {
         )
     }
 
-    /// Like `import_usage_origin`, but an import of exactly `specifier`, including a
-    /// re-export in a barrel, is its own origin even when it resolves to project source.
+    /// Like `import_usage_origin`, but the origin is `export` from `specifier` when the
+    /// import reaches an import of `export` from exactly `specifier`, including a
+    /// re-export in a barrel, even when that import resolves to project source.
     pub(crate) fn import_specifier_origin(
         &mut self,
         path: &str,
         source: &str,
         name: &str,
         specifier: &str,
+        export: &str,
     ) -> Result<Option<ValueOrigin>> {
-        self.import_origin(
-            path,
-            source,
-            name,
-            Stop::Specifier(specifier),
-            &mut HashSet::new(),
-        )
+        let matched = Cell::new(false);
+        let stop = Stop::Specifier {
+            specifier,
+            export,
+            matched: &matched,
+        };
+        let origin = self.import_origin(path, source, name, stop, &mut HashSet::new())?;
+        Ok(if origin.is_some() && matched.get() {
+            Some(ValueOrigin::Package(specifier.into(), export.into()))
+        } else {
+            origin
+        })
     }
 
     /// The module that defines an imported value, following imports into installed packages.
@@ -401,9 +419,26 @@ impl ExportReader<'_> {
         stop: Stop<'_>,
         active: &mut HashSet<(String, String)>,
     ) -> Result<Option<ValueOrigin>> {
-        if matches!(stop, Stop::Specifier(specifier) if specifier == source) {
-            return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
+        let origin = self.resolve_import_origin(path, source, name, stop, active)?;
+        // Resolution continues past the destination import, so star re-exports still
+        // compare the defining modules when checking for ambiguity.
+        if let Stop::Specifier { matched, .. } = stop
+            && origin.is_some()
+            && stop.is_destination(source, name)
+        {
+            matched.set(true);
         }
+        Ok(origin)
+    }
+
+    fn resolve_import_origin(
+        &mut self,
+        path: &str,
+        source: &str,
+        name: &str,
+        stop: Stop<'_>,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ValueOrigin>> {
         // All bindings imported from a source in this directory resolve to the
         // same file, even when following different paths through a barrel.
         let paths = self.origin_paths.entry(parent(path).into()).or_default();
@@ -419,7 +454,8 @@ impl ExportReader<'_> {
                 .as_deref()
                 .is_some_and(|target| target.split('/').any(|part| part == "node_modules"))
                 || (target.is_none()
-                    && matches!(stop, Stop::Packages(is_declared_package) if is_declared_package(source))))
+                    && (matches!(stop, Stop::Packages(is_declared_package) if is_declared_package(source))
+                        || stop.is_destination(source, name))))
         {
             return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
         }
