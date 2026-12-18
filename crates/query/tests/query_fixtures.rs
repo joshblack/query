@@ -778,6 +778,14 @@ fn local_export_trace_follows_namespaces_and_entrypoint_cycles() -> Result<()> {
             "import * as ns from './source'; const { format: run } = ns; run();",
         ),
         (
+            "assign-destructure.ts",
+            "import * as ns from './source'; let run; ({ format: run } = ns); run();",
+        ),
+        (
+            "assign-nested-destructure.ts",
+            "import * as ns from './tools'; let run; ({ tools: { format: run } = {} } = ns); run();",
+        ),
+        (
             "nested-destructure.ts",
             "import * as ns from './tools'; const { tools: { format: run } = {} } = ns; run();",
         ),
@@ -790,6 +798,8 @@ fn local_export_trace_follows_namespaces_and_entrypoint_cycles() -> Result<()> {
     assert_eq!(
         module_export_dependents(&project, "source.ts", "format")?,
         [
+            "assign-destructure.ts",
+            "assign-nested-destructure.ts",
             "destructure.ts",
             "loop-user.ts",
             "loop.ts",
@@ -909,6 +919,38 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
             "linked-user.ts",
             "import { format } from './linked-barrel'; format();",
         ),
+        ("linked-forward.ts", "export { format } from './linked';"),
+        (
+            "linked-shadow-barrel.ts",
+            "export * from './linked-forward'; export * from './source';",
+        ),
+        (
+            "linked-shadow-user.ts",
+            "import { format } from './linked-shadow-barrel'; format();",
+        ),
+        ("common.cjs", "exports.value = 1;"),
+        ("common-forward.ts", "export { value } from './common.cjs';"),
+        (
+            "common-user.ts",
+            "import { value } from './common-forward'; value;",
+        ),
+        ("star-name.ts", "const value = 1; export { value as '*' };"),
+        (
+            "star-left.ts",
+            "import { '*' as value } from './star-name'; export { value };",
+        ),
+        (
+            "star-right.ts",
+            "export { '*' as value } from './star-name';",
+        ),
+        (
+            "star-barrel.ts",
+            "export * from './star-left'; export * from './star-right';",
+        ),
+        (
+            "star-user.ts",
+            "import { value } from './star-barrel'; value;",
+        ),
         ("left/fs.ts", "export { readFile } from 'node:fs';"),
         ("right/fs.ts", "export { readFile } from 'node:fs';"),
         (
@@ -947,7 +989,27 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
     // A resolver candidate outside the project provides no exports.
     assert_eq!(
         module_export_dependents(&project, "source.ts", "format")?,
-        ["linked-barrel.ts", "linked-user.ts"]
+        [
+            "linked-barrel.ts",
+            "linked-shadow-barrel.ts",
+            "linked-shadow-user.ts",
+            "linked-user.ts"
+        ]
+    );
+    // CommonJS exports are not read, so an explicit re-export still counts.
+    assert_eq!(
+        module_export_dependents(&project, "common-forward.ts", "value")?,
+        ["common-user.ts"]
+    );
+    // A named import of `"*"` is not a namespace import.
+    assert_eq!(
+        module_export_dependents(&project, "star-name.ts", "*")?,
+        [
+            "star-barrel.ts",
+            "star-left.ts",
+            "star-right.ts",
+            "star-user.ts"
+        ]
     );
     // A built-in is one module wherever, and however, it is imported.
     assert_eq!(

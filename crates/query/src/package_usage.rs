@@ -5,7 +5,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{ExportDefaultDeclarationKind, Program, Statement};
+use oxc_ast::ast::{ExportDefaultDeclarationKind, ImportDeclarationSpecifier, Program, Statement};
 use oxc_span::Span as ByteSpan;
 use serde::Serialize;
 
@@ -835,10 +835,12 @@ fn references<'a>(
             let Statement::ImportDeclaration(node) = statement else {
                 return false;
             };
-            node.specifiers
-                .iter()
-                .flatten()
-                .any(|item| import_binding(item).1 == "*")
+            node.specifiers.iter().flatten().any(|item| {
+                matches!(
+                    item,
+                    ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)
+                )
+            })
         });
     let namespaces = if has_namespace && !local_trace {
         namespace_members(program)
@@ -862,28 +864,32 @@ fn references<'a>(
                 let Some(source) = node.source.value.as_str() else {
                     continue;
                 };
-                if node
-                    .specifiers
-                    .iter()
-                    .flatten()
-                    .all(|item| import_binding(item).1 == "*")
-                {
+                if node.specifiers.iter().flatten().all(|item| {
+                    matches!(
+                        item,
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)
+                    )
+                }) {
                     rows.push((source, Usage::Entrypoint));
                 }
                 for item in node.specifiers.iter().flatten() {
                     let (local, name, _) = import_binding(item);
+                    let namespace = matches!(
+                        item,
+                        ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)
+                    );
                     if let Some(paths) = member_paths.get(local) {
                         rows.extend(paths.iter().map(|path| {
                             let mut binding =
-                                Vec::with_capacity(path.len() + usize::from(name != "*"));
-                            if name != "*" {
+                                Vec::with_capacity(path.len() + usize::from(!namespace));
+                            if !namespace {
                                 binding.push(name);
                             }
                             binding.extend_from_slice(path);
                             (source, Usage::Member(binding))
                         }));
                     }
-                    if name != "*" {
+                    if !namespace {
                         rows.push((
                             source,
                             Usage::Import {

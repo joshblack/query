@@ -7,8 +7,8 @@ use std::{
 use anyhow::{Context, Result};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Declaration, ExportDefaultDeclarationKind, ImportOrExportKind, Statement,
-    TSNamespaceDeclarationBody,
+    Declaration, ExportDefaultDeclarationKind, ImportDeclarationSpecifier, ImportOrExportKind,
+    Statement, TSNamespaceDeclarationBody,
 };
 use oxc_span::GetSpan;
 use serde::Serialize;
@@ -147,6 +147,14 @@ enum ExportResolution {
     Unknown,
     Found(ExportOrigin),
     Ambiguous,
+}
+
+enum Inspection {
+    Module(Rc<Module>),
+    /// A skipped module, or one that fails to parse.
+    Uninspectable,
+    /// A resolver candidate that is not a module confined to the project.
+    Rejected,
 }
 
 /// State for one top-level export resolution.
@@ -350,7 +358,10 @@ impl Module {
                             .as_str()
                             .context("invalid import source")?
                             .to_owned();
-                        let binding = if imported == "*" {
+                        let binding = if matches!(
+                            specifier,
+                            ImportDeclarationSpecifier::ImportNamespaceSpecifier(_)
+                        ) {
                             Binding::Namespace {
                                 source,
                                 kind: ExportKind::Value,
@@ -546,22 +557,22 @@ impl ExportReader<'_> {
     /// Parses a module for export resolution. Modules that the caller
     /// skipped, that are not confined to the project, or that fail to parse
     /// cannot be inspected.
-    fn inspectable_module(&mut self, path: &str) -> Result<Option<Rc<Module>>> {
+    fn inspect(&mut self, path: &str) -> Result<Inspection> {
         if self
             .ignored_modules
             .is_some_and(|ignored| ignored.contains(path))
         {
-            return Ok(None);
+            return Ok(Inspection::Uninspectable);
         }
         if let Some(module) = self.modules.get(path) {
-            return Ok(Some(Rc::clone(module)));
+            return Ok(Inspection::Module(Rc::clone(module)));
         }
         let Some(source) = self.reader.read_resolved(path)? else {
-            return Ok(None);
+            return Ok(Inspection::Rejected);
         };
         match self.parse_module(path, &source) {
-            Ok(module) => Ok(Some(module)),
-            Err(error) if error.is::<InvalidModule>() => Ok(None),
+            Ok(module) => Ok(Inspection::Module(module)),
+            Err(error) if error.is::<InvalidModule>() => Ok(Inspection::Uninspectable),
             Err(error) => Err(error),
         }
     }
@@ -572,8 +583,11 @@ impl ExportReader<'_> {
         name: &str,
         lookup: &mut ExportLookup,
     ) -> Result<ExportResolution> {
-        let Some(module) = self.inspectable_module(path)? else {
-            return Ok(ExportResolution::Unknown);
+        let module = match self.inspect(path)? {
+            Inspection::Module(module) => module,
+            Inspection::Uninspectable => return Ok(ExportResolution::Unknown),
+            // Discovery skips these candidates too, so they export nothing.
+            Inspection::Rejected => return Ok(ExportResolution::Missing),
         };
         if name == "default"
             && let Some(binding) = &module.default_binding
@@ -615,14 +629,16 @@ impl ExportReader<'_> {
                         return Ok(match self.resolver.resolve(path, source)? {
                             Some(target) => match self.export_origin(&target, name, lookup)? {
                                 // A source that cannot be inspected, or a
-                                // package declaration that can export through
-                                // forms this reader does not read, is the
-                                // binding's origin as far as we can tell.
+                                // CommonJS file or package declaration that
+                                // can export through forms this reader does
+                                // not read, is the binding's origin as far as
+                                // we can tell.
                                 ExportResolution::Unknown => ExportResolution::Found(
                                     ExportOrigin::Binding(target, name.clone()),
                                 ),
                                 ExportResolution::Missing
-                                    if target.split('/').any(|part| part == "node_modules") =>
+                                    if target.ends_with(".cjs")
+                                        || target.split('/').any(|part| part == "node_modules") =>
                                 {
                                     ExportResolution::Found(ExportOrigin::Binding(
                                         target,
