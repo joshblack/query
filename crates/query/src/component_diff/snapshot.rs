@@ -103,26 +103,22 @@ pub(super) fn materialize(
         })
         .collect::<Result<Vec<_>>>()?;
     let scope = segments.join("/");
-    let mut args = vec![
-        "--literal-pathspecs".to_owned(),
-        "ls-tree".to_owned(),
-        "-r".to_owned(),
-        "-z".to_owned(),
-        revision.to_owned(),
-        "--".to_owned(),
-    ];
-    if !scope.is_empty() {
-        args.push(scope.clone());
-        for depth in (0..segments.len()).rev() {
-            let ignore = if depth == 0 {
-                ".gitignore".to_owned()
+    let mut ancestor_ignores = Vec::new();
+    for depth in 0..segments.len() {
+        let ancestor = segments[..depth].join("/");
+        for name in [".gitignore", ".ignore"] {
+            ancestor_ignores.push(if ancestor.is_empty() {
+                name.to_owned()
             } else {
-                format!("{}/.gitignore", segments[..depth].join("/"))
-            };
-            args.push(ignore);
+                format!("{ancestor}/{name}")
+            });
         }
     }
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let mut args = vec!["--literal-pathspecs", "ls-tree", "-r", "-z", revision, "--"];
+    if !scope.is_empty() {
+        args.push(&scope);
+        args.extend(ancestor_ignores.iter().map(String::as_str));
+    }
     let tree = git_bytes(repo, &args)?;
     fs::create_dir(destination)?;
     // Read raw blobs, without running checkout filters or following committed symlinks.
@@ -134,7 +130,14 @@ pub(super) fn materialize(
         .context("read Git blobs")?;
     let mut input = child.stdin.take().context("missing Git stdin")?;
     let mut output = BufReader::new(child.stdout.take().context("missing Git stdout")?);
-    let result = write_tree(&tree, destination, &mut input, &mut output);
+    let result = write_tree(
+        &tree,
+        destination,
+        &scope,
+        &ancestor_ignores,
+        &mut input,
+        &mut output,
+    );
     drop(input);
     drop(output);
     let status = child.wait()?;
@@ -146,6 +149,8 @@ pub(super) fn materialize(
 fn write_tree(
     tree: &[u8],
     destination: &Path,
+    scope: &str,
+    ancestor_ignores: &[String],
     input: &mut impl Write,
     output: &mut impl BufRead,
 ) -> Result<()> {
@@ -165,7 +170,16 @@ fn write_tree(
         else {
             continue;
         };
-        let name = str::from_utf8(&entry[tab + 1..]).context("Git path is not UTF-8")?;
+        let name = &entry[tab + 1..];
+        if !scope.is_empty()
+            && !name
+                .strip_prefix(scope.as_bytes())
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(b"/"))
+            && !ancestor_ignores.iter().any(|path| path.as_bytes() == name)
+        {
+            continue;
+        }
+        let name = str::from_utf8(name).context("Git path is not UTF-8")?;
         let path = Path::new(name);
         ensure!(
             name.split('/').all(safe_segment),
@@ -226,11 +240,15 @@ mod tests {
     #[test]
     fn materializes_only_the_selected_project_and_ancestor_ignore_files() -> Result<()> {
         let repo = tempdir()?;
-        fs::create_dir(repo.path().join("ui"))?;
+        fs::create_dir_all(repo.path().join("ui/nested"))?;
+        fs::create_dir(repo.path().join("ui/.ignore"))?;
         fs::create_dir(repo.path().join("outside"))?;
         fs::write(repo.path().join(".gitignore"), "*.generated\n")?;
+        fs::write(repo.path().join(".ignore"), "*.demo.tsx\n")?;
+        fs::write(repo.path().join("ui/.ignore/Unrelated.tsx"), "not in scope")?;
+        fs::write(repo.path().join("ui/.gitignore"), "*.fixture\n")?;
         fs::write(
-            repo.path().join("ui/Views.tsx"),
+            repo.path().join("ui/nested/Views.tsx"),
             "export const View = () => <div />;",
         )?;
         fs::write(repo.path().join("outside/Other.tsx"), "not in scope")?;
@@ -254,9 +272,12 @@ mod tests {
 
         let snapshots = tempdir()?;
         let destination = snapshots.path().join("tree");
-        materialize(repo.path(), &revision, Path::new("ui"), &destination)?;
+        materialize(repo.path(), &revision, Path::new("ui/nested"), &destination)?;
         assert!(destination.join(".gitignore").is_file());
-        assert!(destination.join("ui/Views.tsx").is_file());
+        assert!(destination.join(".ignore").is_file());
+        assert!(destination.join("ui/.gitignore").is_file());
+        assert!(destination.join("ui/nested/Views.tsx").is_file());
+        assert!(!destination.join("ui/.ignore").exists());
         assert!(!destination.join("outside/Other.tsx").exists());
         Ok(())
     }

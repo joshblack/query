@@ -321,6 +321,11 @@ impl ExportReader<'_> {
         Ok(self.module(path)?.named.contains_key(name))
     }
 
+    pub(crate) fn has_explicit_value_export(&mut self, path: &str, name: &str) -> Result<bool> {
+        Ok(self.has_explicit_export(path, name)?
+            && self.export_kind(path, name, &mut HashSet::new())? == ExportKind::Value)
+    }
+
     pub(crate) fn value_origin(
         &mut self,
         path: &str,

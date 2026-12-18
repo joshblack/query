@@ -151,6 +151,11 @@ pub struct ComponentImpactBatch {
 }
 
 page!(
+    "A page of public component export candidates.",
+    ComponentExportCandidatePage,
+    ComponentExportCandidate
+);
+page!(
     "A page of package dependents.",
     PackageDependentPage,
     PackageDependent
@@ -223,9 +228,14 @@ task!(RenderNodesTask, Vec<RenderNode>);
 task!(ComponentDependencyPageTask, ComponentDependencyPage);
 task!(ComponentReusePageTask, ComponentReusePage);
 task!(ComponentImpactPageTask, ComponentImpactPage);
+task!(
+    ComponentExportCandidatePageTask,
+    ComponentExportCandidatePage
+);
 task!(ComponentImpactBatchTask, ComponentImpactBatch);
 task!(StyleImpactPageTask, StyleImpactPage);
 task!(PackageDependentPageTask, PackageDependentPage);
+task!(PackageExportImpactTask, PackageExportImpactReport);
 task!(UsedPackageEntrypointPageTask, UsedPackageEntrypointPage);
 task!(UsedPackageExportPageTask, UsedPackageExportPage);
 
@@ -615,6 +625,36 @@ pub fn list_component_impact(
     })
 }
 
+/// Finds all package or workspace public exports matching a component name.
+#[napi]
+pub fn list_component_export_candidates(
+    root: String,
+    exported_name: String,
+    options: Option<ComponentExportCandidateOptions>,
+) -> AsyncTask<ComponentExportCandidatePageTask> {
+    let options = options.unwrap_or_default();
+    ComponentExportCandidatePageTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let workspace = options
+            .workspace
+            .as_deref()
+            .map(|workspace| workspace_id(project, workspace))
+            .transpose()?;
+        let list = project.list_component_export_candidates(
+            options.package.as_deref(),
+            workspace.as_ref(),
+            &exported_name,
+            paging.pagination(),
+        )?;
+        Ok(ComponentExportCandidatePage::new(
+            &paging,
+            list,
+            Vec::new(),
+            ComponentExportCandidate::from,
+        ))
+    })
+}
+
 /// Lists impact for multiple component selectors using one project analysis.
 #[napi]
 pub fn list_component_impacts(
@@ -864,6 +904,49 @@ pub struct NodeParents {
     pub workspace_id: Option<String>,
     /// The module that defines a component.
     pub module_id: Option<String>,
+}
+
+/// Reports exact package-export dependents, JSX impact, source sites, and scan coverage.
+#[napi]
+pub fn list_package_export_impact(
+    root: String,
+    name: String,
+    version: String,
+    subpath: String,
+    imported: String,
+    options: Option<PackageExportImpactOptions>,
+) -> AsyncTask<PackageExportImpactTask> {
+    let options = options.unwrap_or_default();
+    PackageExportImpactTask::spawn(root, move |project| {
+        let paging = Paging::new(options.page, options.page_size)?;
+        let result = project.list_package_export_impact(
+            &name,
+            &version,
+            &subpath,
+            &imported,
+            options.prop.as_deref(),
+            options.strict.unwrap_or(false),
+            paging.pagination(),
+        )?;
+        Ok(PackageExportImpactReport {
+            target: result.target.into(),
+            coverage: result.coverage.into(),
+            dependents: PackageDependentPage::new(
+                &paging,
+                result.dependents,
+                Vec::new(),
+                PackageDependent::from,
+            ),
+            trace_sites: PackageExportTraceSitePage::new(&paging, result.trace_sites),
+            components: ComponentImpactPage::new(
+                &paging,
+                result.components,
+                Vec::new(),
+                ComponentImpact::from,
+            ),
+            sites: ComponentImpactSitePage::new(&paging, result.sites),
+        })
+    })
 }
 
 /// Gets the parent workspace and module IDs of an opaque module, component, or

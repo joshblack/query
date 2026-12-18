@@ -9,12 +9,14 @@ const native = require("./index.cjs") as typeof Native;
 const {
   componentProps,
   componentRender,
+  listComponentExportCandidates,
   listComponentImpact,
   listComponentImpacts,
   listComponentReuse,
   listModuleComponents,
   listModuleImports,
   listPackageExportDependents,
+  listPackageExportImpact,
   listProjectComponents,
   listStyleImpact,
   listUsedPackageEntrypoints,
@@ -161,6 +163,52 @@ test("links a used package export to its transitive component consumers", async 
       return [];
     }),
   ).toStrictEqual(["consumer.tsx", "packages/app/view.tsx"]);
+});
+
+test("reports exact package export impact, trace sites, and skipped files", async () => {
+  const root = fixture("release-impact");
+  const report = await listPackageExportImpact(
+    root,
+    "@fixture/ui",
+    "1.0.0",
+    "./controls",
+    "Button",
+    { page: 1, pageSize: 1 },
+  );
+  expect(report.target.resolution).toBe("resolved");
+  expect(report.coverage.complete).toBe(false);
+  expect(report.coverage.filesSkipped[0].path).toBe("packages/v1/broken.tsx");
+  expect(report.sites.totalRows).toBe(4);
+  expect(report.sites.rows).toHaveLength(1);
+  expect(report.traceSites.rows[0]).toMatchObject({
+    path: "packages/v1/base.tsx",
+    localName: "LocalButton",
+    imported: "Button",
+  });
+  await expect(
+    listPackageExportImpact(root, "@fixture/ui", "1.0.0", "./controls", "Typo", {
+      strict: true,
+    }),
+  ).rejects.toThrow("cannot resolve component export");
+});
+
+test("finds all matching package versions and workspace public aliases", async () => {
+  const root = fixture("release-impact");
+  const packageCandidates = await listComponentExportCandidates(root, "Button", {
+    package: "@fixture/ui",
+  });
+  expect(packageCandidates.totalRows).toBe(3);
+  expect(
+    new Set(
+      packageCandidates.rows.map((candidate) => {
+        return candidate.version;
+      }),
+    ),
+  ).toStrictEqual(new Set(["1.0.0", "2.0.0"]));
+  const workspaceCandidates = await listComponentExportCandidates(root, "PublicButton", {
+    workspace: "packages/v1",
+  });
+  expect(workspaceCandidates.rows[0].definingSelector).toBe("packages/v1/button.tsx#Button");
 });
 
 test("links a component list to props by opaque ID", async () => {

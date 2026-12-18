@@ -55,7 +55,8 @@ fn change<T: PartialEq>(before: T, after: T) -> Option<Change<T>> {
 ///
 /// When `base` is absent, use `origin/main` if available, otherwise `main`.
 /// Both refs must name commits; uncommitted source changes are ignored and
-/// the checkout is not modified.
+/// the checkout is not modified. Source discovery uses each revision's
+/// committed `.gitignore` and `.ignore` rules.
 /// Shared parse diagnostics are returned in [`ComponentDiff::diagnostics`].
 pub fn diff_components(root: &Path, base: Option<&str>, head: &str) -> Result<ComponentDiff> {
     let requested = std::env::current_dir()?.join(root);

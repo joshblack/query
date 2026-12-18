@@ -1463,6 +1463,7 @@ fn css_whitespace(character: char) -> bool {
 pub(crate) struct JsxUse {
     pub target: ComponentReference,
     pub label: String,
+    pub local_binding: String,
     pub props: Vec<String>,
     pub spread: bool,
     pub span: Span,
@@ -1476,7 +1477,7 @@ struct JsxUses<'a, 'b> {
 }
 
 impl<'a> JsxUses<'a, '_> {
-    fn target(&self, name: &JSXElementName<'a>) -> Option<(ComponentReference, String)> {
+    fn target(&self, name: &JSXElementName<'a>) -> Option<(ComponentReference, String, String)> {
         match name {
             JSXElementName::IdentifierReference(reference) => {
                 let symbol = self.components.symbol(reference)?;
@@ -1487,7 +1488,11 @@ impl<'a> JsxUses<'a, '_> {
                 } else {
                     self.imports.get(&symbol)?.clone()
                 };
-                Some((target, reference.name.to_string()))
+                Some((
+                    target,
+                    reference.name.to_string(),
+                    reference.name.to_string(),
+                ))
             }
             JSXElementName::MemberExpression(member) => {
                 let JSXMemberExpressionObject::IdentifierReference(reference) = &member.object
@@ -1509,6 +1514,7 @@ impl<'a> JsxUses<'a, '_> {
                         name: name.clone(),
                     },
                     name,
+                    reference.name.to_string(),
                 ))
             }
             _ => None,
@@ -1518,7 +1524,7 @@ impl<'a> JsxUses<'a, '_> {
 
 impl<'a> Visit<'a> for JsxUses<'a, '_> {
     fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
-        if let Some((target, label)) = self.target(&node.opening_element.name) {
+        if let Some((target, label, local_binding)) = self.target(&node.opening_element.name) {
             let mut props = Vec::new();
             let mut spread = false;
             for attribute in &node.opening_element.attributes {
@@ -1543,6 +1549,7 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
             self.sites.push(JsxUse {
                 target,
                 label,
+                local_binding,
                 props,
                 spread,
                 span: span_at(self.source, node.opening_element.span),

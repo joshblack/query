@@ -1,0 +1,6 @@
+{
+  "name": "app-v2",
+  "dependencies": {
+    "@fixture/ui": "2.0.0"
+  }
+}

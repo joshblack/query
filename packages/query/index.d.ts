@@ -35,6 +35,40 @@ export interface ComponentDependencyPage {
   diagnostics: Array<string>;
 }
 
+export interface ComponentExportCandidate {
+  package?: string;
+  version?: string;
+  workspace?: string;
+  subpath: string;
+  exportedName: string;
+  definingSelector?: string;
+}
+
+/** Selects public component exports from one package or workspace. */
+export interface ComponentExportCandidateOptions {
+  /** Search every installed version of this package in the project. */
+  package?: string;
+  /** Search public entrypoints from this workspace. */
+  workspace?: string;
+  /** The 1-based page to return. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
+/** A page of public component export candidates. */
+export interface ComponentExportCandidatePage {
+  rows: Array<ComponentExportCandidate>;
+  /** The number of rows across every page. */
+  totalRows: number;
+  /** The 1-based page these rows come from. */
+  page: number;
+  /** The requested page size, or `totalRows` when every row is returned. */
+  pageSize: number;
+  /** Problems the query skipped over, such as modules that failed to parse. */
+  diagnostics: Array<string>;
+}
+
 export interface ComponentImpact {
   id: string;
   moduleId: string;
@@ -80,6 +114,25 @@ export interface ComponentImpactPage {
   pageSize: number;
   /** Problems the query skipped over, such as modules that failed to parse. */
   diagnostics: Array<string>;
+}
+
+export interface ComponentImpactSite {
+  id: string;
+  moduleId: string;
+  path: string;
+  binding: string;
+  localName: string;
+  degree: number;
+  evidence: ImpactEvidence;
+  span: Span;
+  trace: Array<ImpactTraceStep>;
+}
+
+export interface ComponentImpactSitePage {
+  rows: Array<ComponentImpactSite>;
+  totalRows: number;
+  page: number;
+  pageSize: number;
 }
 
 /** A page of components defined in one module. */
@@ -211,12 +264,24 @@ export interface ExpressionValue {
   expression: string;
 }
 
+export interface ImpactCoverage {
+  filesScanned: number;
+  filesSkipped: Array<SkippedModule>;
+  complete: boolean;
+}
+
 export type ImpactEvidence =
   | "direct-render"
   | "explicit-prop"
   | "possible-spread"
   | "downstream"
   | "possible-downstream";
+
+export interface ImpactTraceStep {
+  path: string;
+  binding: string;
+  localName: string;
+}
 
 export interface Import {
   /** The module specifier as written, such as `./button.js`. */
@@ -274,6 +339,13 @@ export declare function listComponentDependencies(
   component: string,
   options?: DependencyOptions | undefined | null,
 ): Promise<ComponentDependencyPage>;
+
+/** Finds all package or workspace public exports matching a component name. */
+export declare function listComponentExportCandidates(
+  root: string,
+  exportedName: string,
+  options?: ComponentExportCandidateOptions | undefined | null,
+): Promise<ComponentExportCandidatePage>;
 
 /**
  * Lists the components that a change to a component may affect, given its
@@ -363,6 +435,16 @@ export declare function listPackageExportDependents(
   imported: string,
   options?: PageOptions | undefined | null,
 ): Promise<PackageDependentPage>;
+
+/** Reports exact package-export dependents, JSX impact, source sites, and scan coverage. */
+export declare function listPackageExportImpact(
+  root: string,
+  name: string,
+  version: string,
+  subpath: string,
+  imported: string,
+  options?: PackageExportImpactOptions | undefined | null,
+): Promise<PackageExportImpactReport>;
 
 /** Lists the modules and components that import one export of a package entrypoint. */
 export declare function listPackageImportDependents(
@@ -565,6 +647,54 @@ export interface PackageEntrypointPage {
   diagnostics: Array<string>;
 }
 
+/** Selects evidence and controls completeness for an exact package export impact report. */
+export interface PackageExportImpactOptions {
+  /** Only match render sites that pass this prop, including possible prop spreads. */
+  prop?: string;
+  /** Fail when the export cannot be resolved or any module is skipped. */
+  strict?: boolean;
+  /** The 1-based page to return. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
+export interface PackageExportImpactReport {
+  target: PackageExportImpactTarget;
+  coverage: ImpactCoverage;
+  dependents: PackageDependentPage;
+  traceSites: PackageExportTraceSitePage;
+  components: ComponentImpactPage;
+  sites: ComponentImpactSitePage;
+}
+
+export interface PackageExportImpactTarget {
+  package: string;
+  version: string;
+  subpath: string;
+  binding: string;
+  resolution: TargetResolution;
+}
+
+export type PackageExportTraceEvidence = "import" | "reexport" | "star-reexport";
+
+export interface PackageExportTraceSite {
+  path: string;
+  localName: string;
+  imported: string;
+  exported?: string;
+  evidence: PackageExportTraceEvidence;
+  span: Span;
+  trace: Array<string>;
+}
+
+export interface PackageExportTraceSitePage {
+  rows: Array<PackageExportTraceSite>;
+  totalRows: number;
+  page: number;
+  pageSize: number;
+}
+
 /** A page of packages. */
 export interface PackagePage {
   rows: Array<Package>;
@@ -681,6 +811,11 @@ export interface ResolvedProps {
   props: Array<ResolvedProp>;
 }
 
+export interface SkippedModule {
+  path: string;
+  reason: string;
+}
+
 export interface Span {
   start: Position;
   end: Position;
@@ -732,6 +867,8 @@ export interface StyleOverride {
   element: StyleLocation;
   forwardedAt?: StyleLocation;
 }
+
+export type TargetResolution = "resolved" | "missing-export" | "not-installed";
 
 export interface UsedPackageEntrypoint {
   subpath: string;

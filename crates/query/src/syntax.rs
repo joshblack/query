@@ -22,7 +22,7 @@ pub struct Position {
 #[derive(Debug)]
 pub(crate) struct InvalidModule {
     pub(crate) path: String,
-    diagnostic: String,
+    pub(crate) diagnostic: String,
 }
 
 impl fmt::Display for InvalidModule {

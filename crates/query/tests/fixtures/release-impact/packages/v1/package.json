@@ -1,0 +1,9 @@
+{
+  "name": "app-v1",
+  "exports": {
+    "./components": "./public.ts"
+  },
+  "dependencies": {
+    "@fixture/ui": "1.0.0"
+  }
+}

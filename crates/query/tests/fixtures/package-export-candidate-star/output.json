@@ -1,0 +1,12 @@
+[
+  {
+    "id": "@.",
+    "path": ".",
+    "name": "star-export-candidates"
+  },
+  {
+    "id": "@packages/ui",
+    "path": "packages/ui",
+    "name": "workspace-ui"
+  }
+]

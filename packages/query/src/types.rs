@@ -75,6 +75,34 @@ pub struct ComponentImpactOptions {
     pub page_size: Option<f64>,
 }
 
+/// Selects public component exports from one package or workspace.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct ComponentExportCandidateOptions {
+    /// Search every installed version of this package in the project.
+    pub package: Option<String>,
+    /// Search public entrypoints from this workspace.
+    pub workspace: Option<String>,
+    /// The 1-based page to return.
+    pub page: Option<f64>,
+    /// The number of rows per page. Defaults to 10 and requires `page`.
+    pub page_size: Option<f64>,
+}
+
+/// Selects evidence and controls completeness for an exact package export impact report.
+#[napi(object, object_to_js = false)]
+#[derive(Default)]
+pub struct PackageExportImpactOptions {
+    /// Only match render sites that pass this prop, including possible prop spreads.
+    pub prop: Option<String>,
+    /// Fail when the export cannot be resolved or any module is skipped.
+    pub strict: Option<bool>,
+    /// The 1-based page to return.
+    pub page: Option<f64>,
+    /// The number of rows per page. Defaults to 10 and requires `page`.
+    pub page_size: Option<f64>,
+}
+
 /// Narrows used package exports to one subpath and selects one page of its rows.
 #[napi(object, object_to_js = false)]
 #[derive(Default)]
@@ -473,6 +501,29 @@ pub struct ComponentImpact {
     pub span_path: String,
 }
 
+#[napi(object, object_from_js = false)]
+pub struct ComponentExportCandidate {
+    pub package: Option<String>,
+    pub version: Option<String>,
+    pub workspace: Option<String>,
+    pub subpath: String,
+    pub exported_name: String,
+    pub defining_selector: Option<String>,
+}
+
+impl From<query::ComponentExportCandidate> for ComponentExportCandidate {
+    fn from(candidate: query::ComponentExportCandidate) -> Self {
+        Self {
+            package: candidate.package,
+            version: candidate.version,
+            workspace: candidate.workspace.map(|id| id.to_string()),
+            subpath: candidate.subpath,
+            exported_name: candidate.exported_name,
+            defining_selector: candidate.defining_selector,
+        }
+    }
+}
+
 impl From<query::ComponentImpact> for ComponentImpact {
     fn from(impact: query::ComponentImpact) -> Self {
         Self {
@@ -492,6 +543,226 @@ impl From<query::ComponentImpact> for ComponentImpact {
             span: impact.span.into(),
         }
     }
+}
+
+#[napi(string_enum = "kebab-case")]
+pub enum TargetResolution {
+    Resolved,
+    MissingExport,
+    NotInstalled,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PackageExportImpactTarget {
+    pub package: String,
+    pub version: String,
+    pub subpath: String,
+    pub binding: String,
+    pub resolution: TargetResolution,
+}
+
+impl From<query::PackageExportImpactTarget> for PackageExportImpactTarget {
+    fn from(target: query::PackageExportImpactTarget) -> Self {
+        Self {
+            package: target.package,
+            version: target.version,
+            subpath: target.subpath,
+            binding: target.binding,
+            resolution: match target.resolution {
+                query::TargetResolution::Resolved => TargetResolution::Resolved,
+                query::TargetResolution::MissingExport => TargetResolution::MissingExport,
+                query::TargetResolution::NotInstalled => TargetResolution::NotInstalled,
+            },
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct SkippedModule {
+    pub path: String,
+    pub reason: String,
+}
+
+impl From<query::SkippedModule> for SkippedModule {
+    fn from(module: query::SkippedModule) -> Self {
+        Self {
+            path: module.path,
+            reason: module.reason,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ImpactCoverage {
+    pub files_scanned: u32,
+    pub files_skipped: Vec<SkippedModule>,
+    pub complete: bool,
+}
+
+impl From<query::ImpactCoverage> for ImpactCoverage {
+    fn from(coverage: query::ImpactCoverage) -> Self {
+        Self {
+            files_scanned: int(coverage.files_scanned),
+            files_skipped: coverage
+                .files_skipped
+                .into_iter()
+                .map(SkippedModule::from)
+                .collect(),
+            complete: coverage.complete,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ImpactTraceStep {
+    pub path: String,
+    pub binding: String,
+    pub local_name: String,
+}
+
+impl From<query::ImpactTraceStep> for ImpactTraceStep {
+    fn from(step: query::ImpactTraceStep) -> Self {
+        Self {
+            path: step.path,
+            binding: step.binding,
+            local_name: step.local_name,
+        }
+    }
+}
+
+#[napi(string_enum = "kebab-case")]
+pub enum PackageExportTraceEvidence {
+    Import,
+    Reexport,
+    StarReexport,
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PackageExportTraceSite {
+    pub path: String,
+    pub local_name: String,
+    pub imported: String,
+    pub exported: Option<String>,
+    pub evidence: PackageExportTraceEvidence,
+    pub span: Span,
+    pub trace: Vec<String>,
+}
+
+impl From<query::PackageExportTraceSite> for PackageExportTraceSite {
+    fn from(site: query::PackageExportTraceSite) -> Self {
+        Self {
+            path: site.path,
+            local_name: site.local_name,
+            imported: site.imported,
+            exported: site.exported,
+            evidence: match site.evidence {
+                query::PackageExportTraceEvidence::Import => PackageExportTraceEvidence::Import,
+                query::PackageExportTraceEvidence::Reexport => PackageExportTraceEvidence::Reexport,
+                query::PackageExportTraceEvidence::StarReexport => {
+                    PackageExportTraceEvidence::StarReexport
+                }
+            },
+            span: site.span.into(),
+            trace: site.trace,
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PackageExportTraceSitePage {
+    pub rows: Vec<PackageExportTraceSite>,
+    pub total_rows: u32,
+    pub page: u32,
+    pub page_size: u32,
+}
+
+impl PackageExportTraceSitePage {
+    pub(super) fn new(
+        paging: &super::Paging,
+        list: query::ListPage<query::PackageExportTraceSite>,
+    ) -> Self {
+        Self {
+            rows: list
+                .rows
+                .into_iter()
+                .map(PackageExportTraceSite::from)
+                .collect(),
+            total_rows: int(list.total_rows),
+            page: int(paging.number),
+            page_size: int(paging.size.unwrap_or(list.total_rows)),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ComponentImpactSite {
+    pub id: String,
+    pub module_id: String,
+    pub path: String,
+    pub binding: String,
+    pub local_name: String,
+    pub degree: u32,
+    pub evidence: ImpactEvidence,
+    pub span: Span,
+    pub trace: Vec<ImpactTraceStep>,
+}
+
+impl From<query::ComponentImpactSite> for ComponentImpactSite {
+    fn from(site: query::ComponentImpactSite) -> Self {
+        Self {
+            id: site.id.to_string(),
+            module_id: site.module_id.to_string(),
+            path: site.path,
+            binding: site.binding,
+            local_name: site.local_name,
+            degree: int(site.degree),
+            evidence: match site.evidence {
+                query::ImpactEvidence::DirectRender => ImpactEvidence::DirectRender,
+                query::ImpactEvidence::ExplicitProp => ImpactEvidence::ExplicitProp,
+                query::ImpactEvidence::PossibleSpread => ImpactEvidence::PossibleSpread,
+                query::ImpactEvidence::Downstream => ImpactEvidence::Downstream,
+                query::ImpactEvidence::PossibleDownstream => ImpactEvidence::PossibleDownstream,
+            },
+            span: site.span.into(),
+            trace: site.trace.into_iter().map(ImpactTraceStep::from).collect(),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct ComponentImpactSitePage {
+    pub rows: Vec<ComponentImpactSite>,
+    pub total_rows: u32,
+    pub page: u32,
+    pub page_size: u32,
+}
+
+impl ComponentImpactSitePage {
+    pub(super) fn new(
+        paging: &super::Paging,
+        list: query::ListPage<query::ComponentImpactSite>,
+    ) -> Self {
+        Self {
+            rows: list
+                .rows
+                .into_iter()
+                .map(ComponentImpactSite::from)
+                .collect(),
+            total_rows: int(list.total_rows),
+            page: int(paging.number),
+            page_size: int(paging.size.unwrap_or(list.total_rows)),
+        }
+    }
+}
+
+#[napi(object, object_from_js = false)]
+pub struct PackageExportImpactReport {
+    pub target: PackageExportImpactTarget,
+    pub coverage: ImpactCoverage,
+    pub dependents: super::PackageDependentPage,
+    pub trace_sites: PackageExportTraceSitePage,
+    pub components: super::ComponentImpactPage,
+    pub sites: ComponentImpactSitePage,
 }
 
 #[derive(Default)]

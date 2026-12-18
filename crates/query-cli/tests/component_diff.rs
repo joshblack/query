@@ -506,41 +506,72 @@ fn component_diff_does_not_materialize_non_utf8_paths_outside_the_root() -> Resu
 }
 
 #[test]
-fn component_diff_honors_committed_gitignore_rules() -> Result<()> {
-    if support::isolated_test("component_diff_honors_committed_gitignore_rules")? {
+fn component_diff_honors_committed_ignore_rules() -> Result<()> {
+    if support::isolated_test("component_diff_honors_committed_ignore_rules")? {
         return Ok(());
     }
     let repo = tempfile::tempdir()?;
     let root = repo.path();
     support::git(root, &["init", "-b", "main"])?;
-    fs::create_dir(root.join("ui"))?;
-    fs::write(root.join(".gitignore"), "Generated.tsx\n")?;
+    fs::create_dir_all(root.join("ui/nested"))?;
+    fs::write(root.join(".ignore"), "Ignored.tsx\n")?;
     fs::write(
-        root.join("ui/Generated.tsx"),
-        "export function Broken() { return <; }\n",
+        root.join(".gitignore"),
+        "RootGenerated.tsx\nui/nested/NestedVisible.tsx\n",
     )?;
     fs::write(
-        root.join("ui/Visible.tsx"),
-        "export function Visible() { return <main />; }\n",
+        root.join("ui/nested/.gitignore"),
+        "/Generated.tsx\n*.demo.tsx\n!.Hidden.tsx\n!Ignored.tsx\n!/NestedVisible.tsx\n",
     )?;
-    support::git(root, &["add", ".gitignore", "ui/Visible.tsx"])?;
-    support::git(root, &["add", "-f", "ui/Generated.tsx"])?;
+    let components = [
+        ("Visible.demo.tsx", "Visible"),
+        ("nested/.Hidden.tsx", "Hidden"),
+        ("nested/NestedVisible.tsx", "NestedVisible"),
+    ];
+    for (path, binding) in components {
+        fs::write(
+            root.join("ui").join(path),
+            format!("export function {binding}() {{ return <main />; }}\n"),
+        )?;
+    }
+    support::git(root, &["add", "-f", ".ignore", ".gitignore", "ui"])?;
     support::git(root, &["commit", "-m", "Committed ignore rules"])?;
     support::git(root, &["checkout", "-b", "topic"])?;
-    fs::write(
-        root.join("ui/Visible.tsx"),
-        "export function Visible() { return <section />; }\n",
-    )?;
-    support::git(root, &["add", "ui/Visible.tsx"])?;
-    support::git(root, &["commit", "-m", "Change visible component"])?;
+    for (path, binding) in components {
+        fs::write(
+            root.join("ui").join(path),
+            format!("export function {binding}() {{ return <section />; }}\n"),
+        )?;
+    }
+    for path in [
+        "RootGenerated.tsx",
+        "nested/Generated.tsx",
+        "nested/Ignored.tsx",
+        "nested/Story.demo.tsx",
+        "nested/.Unlisted.tsx",
+    ] {
+        fs::write(
+            root.join("ui").join(path),
+            "export function Broken() { return <; }\n",
+        )?;
+    }
+    support::git(root, &["add", "-f", "ui"])?;
+    support::git(root, &["commit", "-m", "Change included components"])?;
 
     let result = diff(&root.join("ui"), &[])?;
     assert_eq!(result["added"], json!([]));
     assert_eq!(result["removed"], json!([]));
-    assert_eq!(result["changed"].as_array().unwrap().len(), 1);
-    assert_eq!(result["changed"][0]["binding"], "Visible");
-    let output = query(&root.join("ui"), &[])?;
-    assert!(output.status.success());
-    assert!(output.stderr.is_empty());
+    let changed: Vec<_> = result["changed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["path"].as_str().unwrap(),
+                row["binding"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(changed, components);
     Ok(())
 }

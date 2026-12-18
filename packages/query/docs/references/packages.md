@@ -397,3 +397,91 @@ const data = await listPackageExportDependents(
 - `listPackageImportDependents` returns no rows for this example, since no
   module imports `Button` from `@fixture/ui/controls` directly.
 - Workspace rows come first, then modules, then components.
+
+## `listPackageExportImpact`
+
+Reports package dependents, exact-export JSX impact, import/re-export sites, and
+coverage for one package version, public subpath, and exported binding. Unlike
+`listComponentImpact`, the selector is exact and cannot combine entrypoints or
+versions.
+
+```ts
+const report = await listPackageExportImpact(
+  root,
+  "@fixture/ui",
+  "1.2.0",
+  "./controls",
+  "Button",
+  { prop: "size" },
+);
+```
+
+The report keeps the target and analysis coverage beside paginated evidence:
+
+```json
+{
+  "target": {
+    "package": "@fixture/ui",
+    "version": "1.2.0",
+    "subpath": "./controls",
+    "binding": "Button",
+    "resolution": "resolved"
+  },
+  "coverage": {
+    "filesScanned": 42,
+    "filesSkipped": [],
+    "complete": true
+  },
+  "dependents": {
+    "rows": [],
+    "totalRows": 0,
+    "page": 1,
+    "pageSize": 0,
+    "diagnostics": []
+  },
+  "traceSites": {
+    "rows": [],
+    "totalRows": 0,
+    "page": 1,
+    "pageSize": 0
+  },
+  "components": {
+    "rows": [],
+    "totalRows": 0,
+    "page": 1,
+    "pageSize": 0,
+    "diagnostics": []
+  },
+  "sites": {
+    "rows": [],
+    "totalRows": 0,
+    "page": 1,
+    "pageSize": 0
+  }
+}
+```
+
+`resolution` is `resolved` only when the installed package version contains
+that public value export. `missing-export` and `not-installed` are distinct
+from a resolved export with no consumers. `traceSites` identifies import and
+re-export source spans; `sites` provides each JSX site, its local tag name,
+evidence, and component-wrapper trace. Each collection shares `page` and
+`pageSize`, and reports its own `totalRows`.
+
+Version filtering follows individual import bindings, including aliases and
+namespace members, even when one module renders multiple installed versions.
+`sites` keeps distinct source spans, including a wrapper render beside a direct
+render and a possible prop spread beside an explicit prop. Only `components`
+summaries and traversal prefer the shortest path and strongest evidence.
+Namespace import trace sites keep the namespace alias in `localName` and the
+selected member in `imported`.
+
+The scan follows referenced local re-exports even outside normal discovery.
+`coverage.filesSkipped` lists project-relative paths and why they could not be
+scanned. An empty `sites` result is not release approval if `coverage.complete`
+is false.
+Pass `{ strict: true }` to reject unresolved targets or any skipped module.
+Use strict mode in automation when a partial scan must not pass silently.
+
+Packages without an `exports` map also support legacy root and deep imports.
+The query throws for a package version linked to a workspace.
