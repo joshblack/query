@@ -139,6 +139,11 @@ project = "primer-react"
 args = ["component", "impact", "list", "packages/react/src/Button/Button.tsx#ButtonComponent", "--page", "1", "--per-page", "25"]
 
 [[workload]]
+name = "primer-react/component-dependents"
+project = "primer-react"
+args = ["component", "dependents", "--transitive", "packages/react/src/Button/Button.tsx#ButtonComponent", "--page", "1", "--per-page", "25"]
+
+[[workload]]
 name = "primer-react/style-impact"
 project = "primer-react"
 args = ["style", "impact", "packages/react/src/Token/_RemoveTokenButton.module.css", ".TokenButton", "--page", "1", "--per-page", "25"]

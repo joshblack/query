@@ -63,6 +63,50 @@ fn list(root: &Path, args: &[&str]) -> Result<Value> {
 }
 
 #[test]
+fn component_dependents_lists_direct_or_transitive_renderers() -> Result<()> {
+    let root = fixture("component-dependents");
+    let expected: Vec<Value> = serde_json::from_str(include_str!(
+        "../../query/tests/fixtures/component-dependents/output.json"
+    ))?;
+    let selector = ["--package", "@primer/react", "ActionMenu"];
+    for (transitive, flags) in [(false, &[][..]), (true, &["--transitive"][..])] {
+        let mut args = vec!["component", "dependents"];
+        args.extend_from_slice(flags);
+        args.extend(selector);
+        let response = query(&root, &args)?;
+        let rows = response["rows"].as_array().context("missing list rows")?;
+        let fields = |row: &Value| json!([row["path"], row["binding"], row["degree"]]);
+        let expected: Vec<_> = expected
+            .iter()
+            .filter(|row| transitive || row["degree"] == 1)
+            .map(fields)
+            .collect();
+        assert_eq!(rows.iter().map(fields).collect::<Vec<_>>(), expected);
+        assert_eq!(response["totalRows"], rows.len());
+    }
+
+    let page = query(
+        &root,
+        &[
+            "component",
+            "dependents",
+            "--transitive",
+            "--package",
+            "@primer/react",
+            "ActionMenu",
+            "--page",
+            "2",
+            "--per-page",
+            "2",
+        ],
+    )?;
+    assert_eq!(page["totalRows"], 4);
+    assert_eq!(page["rows"][0]["binding"], "Screen");
+    assert_eq!(page["rows"][1]["binding"], "App");
+    Ok(())
+}
+
+#[test]
 fn component_impact_session_replies_while_input_is_still_open() -> Result<()> {
     let root = fixture("component-splash-zone");
     let page = ["--page", "2", "--per-page", "1"];

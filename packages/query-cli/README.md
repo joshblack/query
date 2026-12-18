@@ -169,6 +169,7 @@ const workspaces = JSON.parse(
 | [`query component props`](#query-component-props)                                   | Get a component's props                                                                 |
 | [`query component render`](#query-component-render)                                 | List possible JSX trees returned by a component                                         |
 | [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
+| [`query component dependents`](#query-component-dependents)                         | List the JSX components that render a target                                             |
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
 | [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
 | [`query component lookup list`](#query-component-lookup-list)                       | Find public component exports across package versions or a workspace                    |
@@ -1093,6 +1094,64 @@ query component dependency list input.tsx#T1 --max-depth 1
 ```
 
 `degree` is the number of render hops from the selected component.
+
+#### `query component dependents`
+
+List the project components that render a target in JSX. By default, the command returns only direct renderers.
+
+```text
+query component dependents [OPTIONS] <COMPONENT>
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<COMPONENT>`           | Component name, ID, or project-relative module#binding                             |
+| `--package <PACKAGE>`   | Limit matching to this external package or public import specifier                 |
+| `--transitive`          | Include indirect renderers                                                       |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination).                             |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: component-dependents -->
+
+```bash
+query component dependents --transitive --package @primer/react ActionMenu --page 2 --per-page 2
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_q4qBWj1zWtMnVMG-nLDH4AIfqVk6WE8xo",
+      "moduleId": "m_q4qBWj1zWtMnVMG-nLDH4A",
+      "path": "indirect.tsx",
+      "binding": "Screen",
+      "degree": 2,
+      "evidence": "downstream",
+      "span": {
+        "start": { "line": 7, "column": 7 },
+        "end": { "line": 7, "column": 18 }
+      }
+    },
+    {
+      "id": "c_q4qBWj1zWtMnVMG-nLDH4AznKGqjCw4zs",
+      "moduleId": "m_q4qBWj1zWtMnVMG-nLDH4A",
+      "path": "indirect.tsx",
+      "binding": "App",
+      "degree": 3,
+      "evidence": "downstream",
+      "span": {
+        "start": { "line": 13, "column": 10 },
+        "end": { "line": 13, "column": 20 }
+      }
+    }
+  ],
+  "totalRows": 4,
+  "page": 2,
+  "pageSize": 2
+}
+```
+
+Rows sort by shortest render distance, then by path and binding. Each renderer appears once. A `degree` of `1` means the component renders the target directly.
 
 #### `query component reuse list`
 
