@@ -6,6 +6,7 @@ import { SelectPanel } from '@primer/react/experimental'
 import { ActionMenu as DeepMenu } from '@primer/react/lib/ActionMenu.js'
 import { BarrelMenu } from './barrel'
 import { IssuesMenu as StarMenu } from './stars'
+import { Button as AmbiguousButton } from './ambiguous'
 
 export const routeName = 'issues'
 
@@ -69,4 +70,8 @@ export function ThroughBarrel() {
 
 export function ThroughStars() {
   return <StarMenu />
+}
+
+export function Ambiguous() {
+  return <AmbiguousButton />
 }
