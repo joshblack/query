@@ -61,6 +61,7 @@ an error.
 | `listComponentReuse`             |                                              | `PageOptions`                  | [Components](components.md#listcomponentreuse)                             |
 | `listComponentImpact`            | `component` (ID, `<path>#<binding>`, or name) | `ComponentImpactOptions`       | [Components](components.md#listcomponentimpact)                            |
 | `listComponentExportCandidates`  | `exportedName`                               | `ComponentExportCandidateOptions` | [Components](components.md#listcomponentexportcandidates)                |
+| `listComponentImpacts`           | `components` (array of component selectors)   | `ComponentImpactOptions`       | [Components](components.md#listcomponentimpacts)                            |
 | `listPackages`                   |                                              | `PageOptions`                  | [Packages](packages.md#listpackages-and-listworkspacepackages)             |
 | `listPackageEntrypoints`         | `name`, `version`                            | `PageOptions`                  | [Packages](packages.md#listpackageentrypoints)                             |
 | `listPackageEntrypointExports`   | `name`, `version`, `subpath`                 | `PageOptions`                  | [Packages](packages.md#listpackageentrypointexports)                       |
@@ -169,7 +170,7 @@ The message explains what went wrong, for example:
 | `package x@1.0.0 is not installed`                | No installed copy of the package has that exact version        |
 
 `diagnostics` does not fail the query. `listProjectComponents`,
-`listWorkspaceComponents`, `listComponentReuse`, and `listComponentImpact` skip
+`listWorkspaceComponents`, `listComponentReuse`, `listComponentImpact`, and `listComponentImpacts` skip
 modules with syntax errors and add a message for each one. Other list
 functions always return an empty `diagnostics`. Treat a non-empty
 `diagnostics` as a sign that results may be incomplete.

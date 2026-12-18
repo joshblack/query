@@ -14,7 +14,7 @@ use crate::{
     dependencies::breadth_first,
     exports::ExportReader,
     packages::parent,
-    project::normalize,
+    project::{ModuleReader, normalize},
     props::{ComponentProps, Signature, collect_props},
     render::{RenderNode, append_trees, visit_jsx},
     resolution::Resolver,
@@ -365,11 +365,23 @@ impl Project {
     }
 
     pub(crate) fn jsx_usage_at_path(
-        &self,
+        reader: &ModuleReader<'_>,
         path: &str,
         include_styles: bool,
     ) -> Result<ModuleJsxUsage> {
-        self.with_components(path, |components, program, source| {
+        let source = &reader.read(path)?;
+        let allocator = Allocator::default();
+        let program = allocator.alloc(parse(&allocator, source, path)?);
+        // Even a module without JSX can define a component through React.lazy.
+        if !(program.source_type.is_jsx() && source.as_bytes().contains(&b'<'))
+            && !program.body.iter().any(|statement| {
+                matches!(statement, Statement::ImportDeclaration(import)
+                    if import.source.value.as_str() == Some("react"))
+            })
+        {
+            return Ok(ModuleJsxUsage::default());
+        }
+        with_component_program(program, source, |components, program, source| {
             let imports = components.imports(program);
             let mut definitions = BTreeMap::new();
             let mut styles = BTreeMap::new();
@@ -439,16 +451,31 @@ impl Project {
         path: &str,
         query: impl for<'a> FnOnce(&Components<'a>, &'a Program<'a>, &'a str) -> Result<T>,
     ) -> Result<T> {
-        let source = self.read_module(path)?;
-        let allocator = Allocator::default();
-        let program = allocator.alloc(parse(&allocator, &source, path)?);
-        let semantic = SemanticBuilder::new().build(program).semantic;
-        query(
-            &Components::new(program, semantic.scoping()),
-            program,
-            &source,
-        )
+        with_components(path, &self.read_module(path)?, query)
     }
+}
+
+fn with_components<T>(
+    path: &str,
+    source: &str,
+    query: impl for<'a> FnOnce(&Components<'a>, &'a Program<'a>, &'a str) -> Result<T>,
+) -> Result<T> {
+    let allocator = Allocator::default();
+    let program = allocator.alloc(parse(&allocator, source, path)?);
+    with_component_program(program, source, query)
+}
+
+fn with_component_program<'a, T>(
+    program: &'a Program<'a>,
+    source: &'a str,
+    query: impl for<'b> FnOnce(&Components<'b>, &'b Program<'b>, &'b str) -> Result<T>,
+) -> Result<T> {
+    let semantic = SemanticBuilder::new().build(program).semantic;
+    query(
+        &Components::new(program, semantic.scoping()),
+        program,
+        source,
+    )
 }
 
 /// Lists static members read from each namespace import, such as `Button`
@@ -956,6 +983,7 @@ impl ComponentReference {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct ModuleJsxUsage {
     pub definitions: BTreeMap<String, Vec<JsxUse>>,
     pub default_binding: Option<String>,

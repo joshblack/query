@@ -337,6 +337,31 @@ enum ComponentImpactCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// List direct and downstream JSX consumers for each component
+    ListMany {
+        /// Component names, IDs, or project-relative module#binding selectors
+        #[arg(required = true, num_args = 1..)]
+        components: Vec<String>,
+        /// Limit matching to this package or public import specifier
+        #[arg(long)]
+        package: Option<String>,
+        /// Limit the first hop to callers passing this prop or spreading props
+        #[arg(long)]
+        prop: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Answer successive component selectors from stdin using one project scan
+    Session {
+        /// Limit matching to this package or public import specifier
+        #[arg(long)]
+        package: Option<String>,
+        /// Limit the first hop to callers passing this prop or spreading props
+        #[arg(long)]
+        prop: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
 }
 
 #[derive(Subcommand)]
@@ -692,6 +717,57 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                 &name,
                 page.pagination(),
             )?)
+        }
+        Command::Component(ComponentCommand::Impact(ComponentImpactCommand::ListMany {
+            components,
+            package,
+            prop,
+            page,
+        })) => {
+            let result = project.list_component_impacts(
+                &components,
+                package.as_deref(),
+                prop.as_deref(),
+                page.pagination(),
+            )?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            let responses: Vec<_> = result
+                .pages
+                .into_iter()
+                .map(|result| page.response(result))
+                .collect();
+            write_json(&responses)
+        }
+        Command::Component(ComponentCommand::Impact(ComponentImpactCommand::Session {
+            package,
+            prop,
+            page,
+        })) => {
+            use std::io::{BufRead, Write};
+
+            let session = project.component_impact_session()?;
+            for diagnostic in session.diagnostics() {
+                eprintln!("warning: {diagnostic}");
+            }
+            let mut out = io::stdout().lock();
+            for (index, line) in io::stdin().lock().lines().enumerate() {
+                let context = || format!("impact selector on stdin line {}", index + 1);
+                let line = line.with_context(context)?;
+                let result = session
+                    .list(
+                        &line,
+                        package.as_deref(),
+                        prop.as_deref(),
+                        page.pagination(),
+                    )
+                    .with_context(context)?;
+                serde_json::to_writer(&mut out, &page.response(result))?;
+                writeln!(out)?;
+                out.flush()?;
+            }
+            Ok(())
         }
         Command::Component(ComponentCommand::Render { component, output }) => {
             let nodes = if let Ok(id) = component.parse::<ComponentId>() {

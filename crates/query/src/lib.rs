@@ -25,9 +25,9 @@ pub use exports::{Export, ExportKind};
 pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
 pub use insights::{
-    ComponentAnalysis, ComponentImpact, ComponentImpactSite, ComponentReuse, ImpactCoverage,
-    ImpactEvidence, ImpactTraceStep, PackageExportImpactAnalysis, PackageExportImpactTarget,
-    TargetResolution,
+    ComponentAnalysis, ComponentImpact, ComponentImpactBatch, ComponentImpactSession,
+    ComponentImpactSite, ComponentReuse, ImpactCoverage, ImpactEvidence, ImpactTraceStep,
+    PackageExportImpactAnalysis, PackageExportImpactTarget, TargetResolution,
 };
 pub use package_usage::{
     PackageExportTraceEvidence, PackageExportTraceSite, SkippedModule, UsedPackageEntrypoint,

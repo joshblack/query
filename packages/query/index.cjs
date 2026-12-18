@@ -62,6 +62,7 @@ exports.componentRender = binding.componentRender;
 exports.listComponentDependencies = binding.listComponentDependencies;
 exports.listComponentExportCandidates = binding.listComponentExportCandidates;
 exports.listComponentImpact = binding.listComponentImpact;
+exports.listComponentImpacts = binding.listComponentImpacts;
 exports.listComponentReuse = binding.listComponentReuse;
 exports.listStyleImpact = binding.listStyleImpact;
 exports.listModuleComponents = binding.listModuleComponents;
