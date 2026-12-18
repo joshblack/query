@@ -206,3 +206,139 @@ fn export_lookup_lists_package_versions_subpaths_aliases_and_workspace_definitio
     );
     Ok(())
 }
+
+#[test]
+fn export_lookup_resolves_star_exports_from_installed_manifests() -> Result<()> {
+    let project = Project::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/package-export-candidate-star"
+    ))?;
+
+    let package_candidates = project.list_component_export_candidates(
+        Some("@fixture/ui"),
+        None,
+        "Button",
+        Pagination::default(),
+    )?;
+    assert_eq!(package_candidates.total_rows, 1);
+    assert_eq!(package_candidates.rows[0].version.as_deref(), Some("1.2.3"));
+    assert_eq!(
+        package_candidates.rows[0].defining_selector.as_deref(),
+        Some("node_modules/@fixture/ui/button.js#Button")
+    );
+
+    let workspace = project.lookup_workspace("packages/ui")?.id;
+    let workspace_candidates = project.list_component_export_candidates(
+        None,
+        Some(&workspace),
+        "Button",
+        Pagination::default(),
+    )?;
+    assert_eq!(workspace_candidates.total_rows, 1);
+    assert_eq!(
+        workspace_candidates.rows[0].defining_selector.as_deref(),
+        Some("packages/ui/button.js#Button")
+    );
+
+    let impact = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.2.3",
+        ".",
+        "Button",
+        None,
+        true,
+        Pagination::default(),
+    )?;
+    assert!(matches!(
+        impact.target.resolution,
+        TargetResolution::Resolved
+    ));
+    Ok(())
+}
+
+#[test]
+fn export_impact_isolates_bindings_with_different_versions_in_one_file() -> Result<()> {
+    let project = Project::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/release-impact-sites"
+    ))?;
+    let report = |version| {
+        project.list_package_export_impact(
+            "@fixture/ui",
+            version,
+            "./controls",
+            "Button",
+            None,
+            true,
+            Pagination::default(),
+        )
+    };
+    let first = report("1.0.0")?;
+    assert_eq!(first.sites.total_rows, 5);
+    assert!(first.sites.rows.iter().all(|site| {
+        site.path == "mixed.tsx"
+            && matches!(site.local_name.as_str(), "OldButton" | "Button" | "Wrapper")
+    }));
+    assert!(first.trace_sites.rows.iter().any(|site| {
+        site.path == "mixed.tsx" && site.local_name == "OldUI" && site.imported == "Button"
+    }));
+    let second = report("2.0.0")?;
+    assert_eq!(second.sites.total_rows, 2);
+    assert!(second.sites.rows.iter().all(|site| {
+        site.path == "mixed.tsx" && site.local_name == "NewButton" && site.degree == 1
+    }));
+    assert!(second.trace_sites.rows.iter().any(|site| {
+        site.path == "mixed.tsx" && site.local_name == "NewUI" && site.imported == "NewButton"
+    }));
+    Ok(())
+}
+
+#[test]
+fn export_impact_keeps_distinct_spreads_and_wrapper_sites() -> Result<()> {
+    let project = Project::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/release-impact-sites"
+    ))?;
+    let report = project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        "./controls",
+        "Button",
+        Some("size"),
+        true,
+        Pagination::default(),
+    )?;
+    assert_eq!(report.sites.total_rows, 4);
+    assert_eq!(report.components.total_rows, 2);
+    assert!(report.components.rows.iter().all(|component| {
+        component.degree == 1 && matches!(component.evidence, query::ImpactEvidence::ExplicitProp)
+    }));
+    assert!(report.sites.rows.iter().any(|site| {
+        site.binding == "Mixed"
+            && site.local_name == "OldButton"
+            && site.degree == 1
+            && matches!(site.evidence, query::ImpactEvidence::PossibleSpread)
+    }));
+    assert!(report.sites.rows.iter().any(|site| {
+        site.binding == "Mixed"
+            && site.local_name == "Wrapper"
+            && site.degree == 2
+            && matches!(site.evidence, query::ImpactEvidence::Downstream)
+    }));
+    let spans: BTreeSet<_> = report
+        .sites
+        .rows
+        .iter()
+        .map(|site| {
+            (
+                &site.path,
+                site.span.start.line,
+                site.span.start.column,
+                site.span.end.line,
+                site.span.end.column,
+            )
+        })
+        .collect();
+    assert_eq!(spans.len(), report.sites.total_rows);
+    Ok(())
+}

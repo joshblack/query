@@ -579,7 +579,7 @@ fn references<'a>(
                                 source,
                                 Usage::Import {
                                     name,
-                                    local: name,
+                                    local,
                                     exports: Vec::new(),
                                     span: span_at(source_text, node.span),
                                 },

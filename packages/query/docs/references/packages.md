@@ -467,6 +467,14 @@ re-export source spans; `sites` provides each JSX site, its local tag name,
 evidence, and component-wrapper trace. Each collection shares `page` and
 `pageSize`, and reports its own `totalRows`.
 
+Version filtering follows individual import bindings, including aliases and
+namespace members, even when one module renders multiple installed versions.
+`sites` keeps distinct source spans, including a wrapper render beside a direct
+render and a possible prop spread beside an explicit prop. Only `components`
+summaries and traversal prefer the shortest path and strongest evidence.
+Namespace import trace sites keep the namespace alias in `localName` and the
+selected member in `imported`.
+
 `coverage.filesSkipped` lists project-relative paths and parser reasons. An
 empty `sites` result is not release approval if `coverage.complete` is false.
 Pass `{ strict: true }` to reject unresolved targets or any skipped module.

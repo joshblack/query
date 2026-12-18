@@ -69,13 +69,19 @@ impl Project {
         let mut reader = ExportReader::new(self);
         if let Some(package) = package {
             validate_name(package)?;
-            let versions: BTreeSet<_> = self
-                .list_packages(Pagination::default())?
-                .rows
-                .into_iter()
-                .filter(|candidate| candidate.name == package)
-                .map(|candidate| candidate.version)
-                .collect();
+            let mut directories = BTreeSet::from([".".to_owned()]);
+            for workspace in self.manifests() {
+                let (path, _) = workspace?;
+                directories.insert(path.to_owned());
+            }
+            let mut versions = BTreeSet::new();
+            for directory in directories {
+                if let Some((_, manifest)) = self.installed_package(&directory, package)?
+                    && let Some(version) = manifest.version
+                {
+                    versions.insert(version);
+                }
+            }
             for version in versions {
                 let entrypoints =
                     match self.list_package_entrypoints(package, &version, Pagination::default()) {
@@ -90,58 +96,22 @@ impl Project {
                         &entrypoint.subpath,
                         Pagination::default(),
                     )?;
-                    for export in exports.rows {
-                        if export.binding != exported_name
-                            || export.export_kind != crate::ExportKind::Value
-                        {
-                            continue;
-                        }
-                        let defining_selector = reader
-                            .value_origin(&export.path, &export.binding)?
-                            .map(|(path, binding)| format!("{path}#{binding}"));
-                        let row = ComponentExportCandidate {
-                            package: Some(package.into()),
-                            version: Some(version.clone()),
-                            workspace: None,
-                            subpath: entrypoint.subpath.clone(),
-                            exported_name: export.binding,
-                            defining_selector,
-                        };
-                        candidates.insert(
-                            (
-                                row.package.clone(),
-                                row.version.clone(),
-                                row.subpath.clone(),
-                                row.exported_name.clone(),
-                            ),
-                            row,
-                        );
-                    }
-                }
-            }
-        } else if let Some(workspace) = workspace {
-            for entrypoint in self
-                .list_workspace_entrypoints(workspace, Pagination::default())?
-                .rows
-            {
-                for export in self
-                    .list_workspace_entrypoint_exports(&entrypoint.id, Pagination::default())?
-                    .rows
-                {
-                    if export.binding != exported_name
-                        || export.export_kind != crate::ExportKind::Value
-                    {
+                    let listed_as_value = exports.rows.iter().any(|export| {
+                        export.binding == exported_name
+                            && export.export_kind == crate::ExportKind::Value
+                    });
+                    let origin = reader.value_origin(&entrypoint.path, exported_name)?;
+                    if !listed_as_value && origin.is_none() {
                         continue;
                     }
-                    let defining_selector = reader
-                        .value_origin(&export.path, &export.binding)?
-                        .map(|(path, binding)| format!("{path}#{binding}"));
+                    let defining_selector =
+                        origin.map(|(path, binding)| format!("{path}#{binding}"));
                     let row = ComponentExportCandidate {
-                        package: None,
-                        version: None,
-                        workspace: Some(*workspace),
-                        subpath: entrypoint.subpath.clone(),
-                        exported_name: export.binding,
+                        package: Some(package.into()),
+                        version: Some(version.clone()),
+                        workspace: None,
+                        subpath: entrypoint.subpath,
+                        exported_name: exported_name.into(),
                         defining_selector,
                     };
                     candidates.insert(
@@ -154,6 +124,40 @@ impl Project {
                         row,
                     );
                 }
+            }
+        } else if let Some(workspace) = workspace {
+            for entrypoint in self
+                .list_workspace_entrypoints(workspace, Pagination::default())?
+                .rows
+            {
+                let exports =
+                    self.list_workspace_entrypoint_exports(&entrypoint.id, Pagination::default())?;
+                let listed_as_value = exports.rows.iter().any(|export| {
+                    export.binding == exported_name
+                        && export.export_kind == crate::ExportKind::Value
+                });
+                let origin = reader.value_origin(&entrypoint.path, exported_name)?;
+                if !listed_as_value && origin.is_none() {
+                    continue;
+                }
+                let defining_selector = origin.map(|(path, binding)| format!("{path}#{binding}"));
+                let row = ComponentExportCandidate {
+                    package: None,
+                    version: None,
+                    workspace: Some(*workspace),
+                    subpath: entrypoint.subpath,
+                    exported_name: exported_name.into(),
+                    defining_selector,
+                };
+                candidates.insert(
+                    (
+                        row.package.clone(),
+                        row.version.clone(),
+                        row.subpath.clone(),
+                        row.exported_name.clone(),
+                    ),
+                    row,
+                );
             }
         }
         Ok(pagination.collect(candidates.into_values()))
@@ -236,9 +240,16 @@ impl Project {
                 Err(_) => return Ok(Some(false)),
             };
             let exports = exports::list(self, &path, Pagination::default())?;
-            return Ok(Some(exports.rows.iter().any(|export| {
+            if exports.rows.iter().any(|export| {
                 export.binding == binding && export.export_kind == crate::ExportKind::Value
-            })));
+            }) {
+                return Ok(Some(true));
+            }
+            return Ok(Some(
+                ExportReader::new(self)
+                    .value_origin(&path, binding)?
+                    .is_some(),
+            ));
         }
         Ok(None)
     }

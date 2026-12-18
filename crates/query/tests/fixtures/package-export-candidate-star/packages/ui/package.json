@@ -1,0 +1,6 @@
+{
+  "name": "workspace-ui",
+  "exports": {
+    ".": "./index.js"
+  }
+}
