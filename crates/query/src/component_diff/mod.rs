@@ -110,7 +110,7 @@ pub fn diff_components(root: &Path, base: Option<&str>, head: &str) -> Result<Co
         return Ok(ComponentDiff::default());
     }
 
-    let snapshots = tempfile::tempdir().context("create temporary Git snapshots")?;
+    let snapshots = snapshot::tempdir().context("create temporary Git snapshots")?;
     let before_root = snapshots.path().join("before");
     let after_root = snapshots.path().join("after");
     snapshot::materialize(&repo, &base, &before_root)?;

@@ -8,6 +8,20 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
+pub(super) fn tempdir() -> io::Result<tempfile::TempDir> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+    }
+    #[cfg(not(unix))]
+    {
+        tempfile::tempdir()
+    }
+}
+
 fn git(repo: &Path) -> Command {
     let mut command = Command::new("git");
     command.current_dir(repo).env("GIT_NO_LAZY_FETCH", "1");
@@ -139,4 +153,19 @@ fn safe_segment(segment: &str) -> bool {
         return false;
     }
     matches!(Path::new(segment).components().next(), Some(Component::Normal(name)) if name == segment)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn snapshot_directory_is_private() -> std::io::Result<()> {
+        let directory = super::tempdir()?;
+        assert_eq!(
+            fs::metadata(directory.path())?.permissions().mode() & 0o077,
+            0
+        );
+        Ok(())
+    }
 }
