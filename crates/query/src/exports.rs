@@ -7,8 +7,8 @@ use std::{
 use anyhow::{Context, Result};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Declaration, ExportDefaultDeclarationKind, ImportDeclarationSpecifier, ImportOrExportKind,
-    Statement, TSNamespaceDeclarationBody,
+    Declaration, ExportDefaultDeclarationKind, Expression, ImportDeclarationSpecifier,
+    ImportOrExportKind, Statement, TSNamespaceDeclarationBody,
 };
 use oxc_span::GetSpan;
 use serde::Serialize;
@@ -315,13 +315,18 @@ impl Module {
                     module.default_binding =
                         Some(local.map_or(DEFAULT_BINDING, |(name, _)| name).to_owned());
                     let binding = match &node.declaration {
-                        ExportDefaultDeclarationKind::Identifier(identifier) => {
-                            Binding::Local(identifier.name.to_string())
-                        }
                         ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => {
                             Binding::Declared(ExportKind::Type)
                         }
-                        _ => Binding::Declared(ExportKind::Value),
+                        declaration => match declaration
+                            .as_expression()
+                            .map(Expression::get_inner_expression)
+                        {
+                            Some(Expression::Identifier(identifier)) => {
+                                Binding::Local(identifier.name.to_string())
+                            }
+                            _ => Binding::Declared(ExportKind::Value),
+                        },
                     };
                     module
                         .named
