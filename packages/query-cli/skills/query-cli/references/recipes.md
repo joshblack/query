@@ -7,9 +7,9 @@ Command chains for common tasks. Each recipe uses `jq` to keep output small.
 - [Orient in a project](#orient-in-a-project), L:14
 - [Find where a package export is used](#find-where-a-package-export-is-used), L:30
 - [Find unused package exports](#find-unused-package-exports), L:50
-- [Check the impact of a component or prop change](#check-the-impact-of-a-component-or-prop-change), L:64
-- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:81
-- [Understand a component](#understand-a-component), L:93
+- [Check the impact of a component or prop change](#check-the-impact-of-a-component-or-prop-change), L:73
+- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:90
+- [Understand a component](#understand-a-component), L:102
 
 ## Orient in a project
 
@@ -30,13 +30,13 @@ query workspace component list <workspace> | jq -r '.rows[] | "\(.path)#\(.bindi
 ## Find where a package export is used
 
 1. Get the exact version: `query package list | jq '.rows[] | select(.name == "<pkg>")'`
-2. Find the subpath that the project imports the export from:
+2. List the used subpaths, including namespace imports and star re-exports:
 
    ```bash
-   query package export list <pkg> <version> | jq '.rows[] | select(.binding == "<name>")'
+   query package entrypoint list-used <pkg> <version> | jq -r '.rows[].subpath'
    ```
 
-3. List the users, then resolve module IDs to paths:
+3. Trace the export at each relevant subpath, then resolve module IDs to paths:
 
    ```bash
    query package export dependent list <pkg> <version> <subpath> <name> \
@@ -49,8 +49,10 @@ the export through a local re-export.
 
 ## Find unused package exports
 
-Compare what an entrypoint exports with what the project uses. The package
-must be installed in `node_modules`.
+Find candidates by comparing what an entrypoint exports with explicitly named
+imports and re-exports. The external package must be installed in `node_modules`.
+This is not proof that an export is unused: `package export list` omits namespace
+member usage and star re-exports, and package scans silently skip invalid modules.
 
 ```bash
 query package entrypoint export list <pkg> <version> <subpath> | jq -r '.rows[].binding' | sort > all
@@ -58,8 +60,15 @@ query package export list <pkg> <version> --subpath <subpath> | jq -r '.rows[].b
 comm -23 all used
 ```
 
-For a workspace in the project, use `query workspace entrypoint export list`
-for the first list.
+For each candidate, trace its users with
+`query package export dependent list <pkg> <version> <subpath> <name>`.
+Manually verify the source, including namespace access, re-export chains, and
+skipped invalid modules, before removing anything; an empty trace is not proof
+of absence.
+
+Do not use this comparison for a linked workspace: `package export list` excludes
+imports resolved to project modules. Replacing only the first list with
+`workspace entrypoint export list` does not make the comparison workspace-aware.
 
 ## Check the impact of a component or prop change
 

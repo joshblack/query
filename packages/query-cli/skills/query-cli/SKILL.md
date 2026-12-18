@@ -6,8 +6,8 @@ description: Use when answering structural questions about a JavaScript or TypeS
 # query CLI
 
 `query` parses a JavaScript or TypeScript project and answers questions about
-its structure as JSON. Use it instead of `grep` or reading many files when the
-answer depends on imports, exports, re-exports, JSX, or workspaces. It follows
+its structure as JSON by default. Use it instead of `grep` or reading many files
+when the answer depends on imports, exports, re-exports, JSX, or workspaces. It follows
 aliases, barrel files, and workspace links that text search misses.
 
 ## Run it
@@ -25,10 +25,13 @@ npx @joshblack/query-cli --version       # not installed
 
 ## Output contract
 
-- stdout is JSON. Pipe it to `jq`.
+- stdout is JSON by default. Pipe JSON to `jq`; `component render --output tree`
+  prints plain text instead, so do not pipe tree output to `jq`.
 - List commands print `{ "rows": [...], "totalRows", "page", "pageSize" }`.
-- Warnings go to stderr. A module with a syntax error is skipped with a
-  warning, so an empty result is not proof of absence. Read stderr.
+- Warnings go to stderr. Project-wide component scans and `style impact`
+  report skipped invalid modules, but package usage and importer scans silently
+  skip them. Read stderr, but do not treat silence or an empty result as proof
+  of completeness or absence.
 - Errors print `error: <message>` to stderr. Exit status is `1` for query
   errors (such as no match) and `2` for invalid arguments.
 - Spans use one-based `line` and `column`.
