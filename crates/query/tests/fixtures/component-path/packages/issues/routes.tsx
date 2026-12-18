@@ -4,6 +4,7 @@ import { ActionMenu as OtherMenu } from '@fixture/other'
 import * as Primer from '@primer/react'
 import { SelectPanel } from '@primer/react/experimental'
 import { ActionMenu as DeepMenu } from '@primer/react/lib/ActionMenu.js'
+import { BarrelMenu } from './barrel'
 
 export const routeName = 'issues'
 
@@ -59,4 +60,8 @@ export function Experimental() {
 
 export function Deep() {
   return <DeepMenu />
+}
+
+export function ThroughBarrel() {
+  return <BarrelMenu />
 }
