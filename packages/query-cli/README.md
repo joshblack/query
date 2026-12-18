@@ -1253,7 +1253,7 @@ query package list
 }
 ```
 
-Rows sort by name, then version. `version` is the resolved version from the lockfile, or the range from `package.json` when there is no lockfile entry.
+Rows sort by name, then version. `version` is the resolved version from the lockfile, or the range from `package.json` when there is no lockfile entry. For two-document pnpm lockfiles, Query uses the project dependency document.
 
 #### `query package entrypoint list`
 

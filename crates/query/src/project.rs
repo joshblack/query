@@ -648,7 +648,7 @@ impl Project {
     }
 
     fn lockfile(&self) -> Result<Lockfile> {
-        let pnpm = read_optional(&self.root.join("pnpm-lock.yaml"), yaml)?;
+        let pnpm = read_optional(&self.root.join("pnpm-lock.yaml"), PnpmLockfile::parse)?;
         if let Some(pnpm) = pnpm {
             return Ok(Lockfile::Pnpm(pnpm));
         }
@@ -857,6 +857,26 @@ struct PnpmLockfile {
     importers: BTreeMap<String, PnpmImporter>,
 }
 
+impl PnpmLockfile {
+    fn parse(source: &str) -> Result<Self> {
+        let mut documents = serde_yaml_ng::Deserializer::from_str(source);
+        let first = documents.next().context("missing pnpm lockfile document")?;
+        // The optional first document records config dependencies and pnpm
+        // itself. Only the last document describes the project's dependencies.
+        if let Some(project) = documents.next() {
+            serde::de::IgnoredAny::deserialize(first)?;
+            let lockfile = Self::deserialize(project)?;
+            ensure!(
+                documents.next().is_none(),
+                "expected at most two pnpm lockfile documents"
+            );
+            Ok(lockfile)
+        } else {
+            Ok(Self::deserialize(first)?)
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct PnpmImporter {
@@ -923,6 +943,7 @@ impl Lockfile {
                                 .map_or(Resolution::Missing, Resolution::Version)
                         };
                     }
+
                     if directory.is_empty() {
                         return Resolution::Missing;
                     }
@@ -944,5 +965,45 @@ impl Lockfile {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_document_pnpm_lockfile_uses_project_dependencies() -> Result<()> {
+        let source = "\
+---
+lockfileVersion: '9.0'
+importers:
+  .:
+    configDependencies: {}
+    packageManagerDependencies:
+      pnpm: {specifier: 12.26.0, version: 12.26.0}
+---
+lockfileVersion: '9.0'
+importers:
+  .:
+    dependencies:
+      react: {specifier: ^19.0.0, version: 19.2.0}
+      shared: {specifier: 'workspace:*', version: 'link:packages/shared'}
+";
+        let lockfile = Lockfile::Pnpm(PnpmLockfile::parse(source)?);
+        assert!(matches!(
+            lockfile.resolve(".", "react", "dependencies"),
+            Resolution::Version("19.2.0")
+        ));
+        assert!(matches!(
+            lockfile.resolve(".", "shared", "dependencies"),
+            Resolution::Link(Link::Relative("packages/shared"))
+        ));
+        assert!(matches!(
+            lockfile.resolve(".", "pnpm", "dependencies"),
+            Resolution::Missing
+        ));
+        assert!(PnpmLockfile::parse(&format!("{source}---\n{{}}\n")).is_err());
+        Ok(())
     }
 }

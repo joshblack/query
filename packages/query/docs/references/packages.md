@@ -73,7 +73,8 @@ const data = await listPackages(root);
 - Rows sort by name, then version, and identical rows appear once.
 - `version` is the resolved version from the declaring workspace's npm or pnpm
   lockfile. Without a resolution, it is the manifest range as written (such as
-  `~1.0.0` above).
+  `~1.0.0` above). In a two-document pnpm lockfile, Query uses the project
+  dependency document, not the boot document.
 - `dependencies`, `devDependencies`, `optionalDependencies`, and
   `peerDependencies` all count.
 - Transitive packages and local links (`workspace:` and `link:` specifiers, or
