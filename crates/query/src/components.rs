@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
@@ -14,7 +14,6 @@ pub use path::ComponentPathStep;
 
 use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span, WorkspaceId,
-    dependencies::breadth_first,
     exports::ExportReader,
     packages::parent,
     project::{ModuleReader, normalize},
@@ -1305,6 +1304,10 @@ struct ComponentDependencyContext<'a> {
 }
 
 impl ComponentDependencyContext<'_> {
+    /// Lists the components reachable from a component at their shortest
+    /// distance. Non-component definitions, such as component maps, route
+    /// arrays, and unknown wrapper calls, pass the trace through to the
+    /// components they reference without adding to the distance.
     fn rows(
         &mut self,
         path: &str,
@@ -1318,32 +1321,37 @@ impl ComponentDependencyContext<'_> {
                 .is_some_and(|graph| graph.definitions.contains_key(binding)),
             "unknown component {binding:?}"
         );
-        let mut rows = breadth_first(start, max_depth, |node| {
-            // Non-component definitions, such as component maps, route
-            // arrays, and unknown wrapper calls, pass the trace through to
-            // the components they reference.
-            let mut neighbors = Vec::new();
-            let mut seen = HashSet::from([node.clone()]);
-            let mut pending = vec![node.clone()];
-            while let Some(node) = pending.pop() {
-                for target in self.neighbors(&node)? {
-                    if !seen.insert(target.clone()) {
-                        continue;
-                    }
-                    if self.graphs[&target.0].definitions[&target.1].component {
-                        neighbors.push(target);
-                    } else {
-                        pending.push(target);
-                    }
+        let max_depth = max_depth.unwrap_or(usize::MAX);
+        // Edges into a component cost one and edges into any other definition
+        // cost zero. Every edge into a node has the same cost, so the first
+        // visit of a node in this 0-1 breadth-first search is the shortest and
+        // each definition expands at most once.
+        let mut seen = HashSet::from([start.clone()]);
+        let mut queue = VecDeque::from([(start, 0)]);
+        let mut rows = Vec::new();
+        while let Some((node, distance)) = queue.pop_front() {
+            if distance >= max_depth {
+                continue;
+            }
+            for target in self.neighbors(&node)? {
+                if !seen.insert(target.clone()) {
+                    continue;
+                }
+                if self.graphs[&target.0].definitions[&target.1].component {
+                    rows.push((target.clone(), distance + 1));
+                    queue.push_back((target, distance + 1));
+                } else {
+                    queue.push_front((target, distance));
                 }
             }
-            Ok(neighbors)
-        })?;
+        }
         rows.sort_unstable_by(|(a, da), (b, db)| da.cmp(db).then_with(|| a.cmp(b)));
         Ok(rows)
     }
 
     fn neighbors(&mut self, (path, binding): &(String, String)) -> Result<Vec<(String, String)>> {
+        #[cfg(test)]
+        tests::EXPANSIONS.set(tests::EXPANSIONS.get() + 1);
         let references = self
             .graphs
             .get(path)
@@ -2294,4 +2302,32 @@ impl<'a, F: FnMut(&Expression<'a>)> Visit<'a> for Returns<F> {
     fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
 
     fn visit_class(&mut self, _: &Class<'a>) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    thread_local! {
+        pub(super) static EXPANSIONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn component_dependencies_expand_shared_helpers_once() -> Result<()> {
+        let project = Project::open(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/component-dependencies-shared-helpers"),
+        )?;
+        let module = project.module_id_for_path("input.tsx")?;
+        EXPANSIONS.set(0);
+        let rows =
+            project.list_component_dependencies(&module, "T1", None, Pagination::default())?;
+
+        assert_eq!(rows.rows.len(), 4);
+        // T1, T2, T3, T4, T5, t1, t2, and t3 each expand at most once.
+        assert!(EXPANSIONS.get() <= 8, "expanded {} times", EXPANSIONS.get());
+        Ok(())
+    }
 }
