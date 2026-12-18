@@ -576,7 +576,9 @@ fn local_export_trace_handles_names_cycles_and_namespace_barrels() -> Result<()>
 fn export_trace_project(files: &[(&str, &str)]) -> Result<tempfile::TempDir> {
     let root = tempfile::tempdir()?;
     for (path, source) in files {
-        fs::write(root.path().join(path), source)?;
+        let path = root.path().join(path);
+        fs::create_dir_all(path.parent().context("file path has a parent")?)?;
+        fs::write(path, source)?;
     }
     Ok(root)
 }
@@ -816,10 +818,19 @@ fn local_export_trace_follows_namespaces_and_entrypoint_cycles() -> Result<()> {
 
 #[test]
 fn local_export_trace_reuses_resolutions_across_star_diamonds() -> Result<()> {
-    let mut files = vec![(
-        "level-0.ts".to_owned(),
-        "export const format = 1;".to_owned(),
-    )];
+    assert_star_diamonds("export * from './source';")?;
+    // Each lookup through the diamonds also reaches the cycle back to the top.
+    assert_star_diamonds("export * from './source'; export * from './level-32';")
+}
+
+fn assert_star_diamonds(base: &str) -> Result<()> {
+    let mut files = vec![
+        ("level-0.ts".to_owned(), base.to_owned()),
+        (
+            "source.ts".to_owned(),
+            "export const format = 1;".to_owned(),
+        ),
+    ];
     for level in 1..=32 {
         for side in ["left", "right"] {
             files.push((
@@ -842,9 +853,64 @@ fn local_export_trace_reuses_resolutions_across_star_diamonds() -> Result<()> {
         .collect();
     let root = export_trace_project(&files)?;
     let project = query::Project::open(root.path())?;
-    let modules = module_export_dependents(&project, "level-0.ts", "format")?;
-    assert_eq!(modules.len(), 32 * 3 + 1);
+    let modules = module_export_dependents(&project, "source.ts", "format")?;
+    assert_eq!(modules.len(), 32 * 3 + 2, "{modules:?}");
     assert!(modules.iter().any(|module| module == "user.ts"));
+    Ok(())
+}
+
+#[test]
+fn local_export_trace_checks_reexport_sources() -> Result<()> {
+    let outside = tempfile::tempdir()?;
+    fs::write(outside.path().join("linked.ts"), "export const format = 2;")?;
+    let root = export_trace_project(&[
+        ("source.ts", "export const format = () => '';"),
+        ("missing.ts", "export { missing } from './source';"),
+        ("broken.ts", "export const value = "),
+        ("unreadable.ts", "export { value } from './broken';"),
+        (
+            "linked-barrel.ts",
+            "export * from './source'; export * from './linked';",
+        ),
+        (
+            "linked-user.ts",
+            "import { format } from './linked-barrel'; format();",
+        ),
+        ("left/fs.ts", "export { readFile } from 'node:fs';"),
+        ("right/fs.ts", "export { readFile } from 'node:fs';"),
+        (
+            "fs-barrel.ts",
+            "export * from './left/fs'; export * from './right/fs';",
+        ),
+        (
+            "fs-user.ts",
+            "import { readFile } from './fs-barrel'; readFile;",
+        ),
+    ])?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        outside.path().join("linked.ts"),
+        root.path().join("linked.ts"),
+    )?;
+    let project = query::Project::open(root.path())?;
+
+    // A name that an inspected source does not export is an error.
+    assert!(module_export_dependents(&project, "missing.ts", "missing").is_err());
+    // A source that cannot be inspected still allows its explicit export.
+    assert_eq!(
+        module_export_dependents(&project, "unreadable.ts", "value")?,
+        Vec::<String>::new()
+    );
+    // A resolver candidate outside the project provides no exports.
+    assert_eq!(
+        module_export_dependents(&project, "source.ts", "format")?,
+        ["linked-barrel.ts", "linked-user.ts"]
+    );
+    // A built-in is one module wherever it is imported from.
+    assert_eq!(
+        module_export_dependents(&project, "left/fs.ts", "readFile")?,
+        ["fs-barrel.ts", "fs-user.ts"]
+    );
     Ok(())
 }
 

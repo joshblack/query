@@ -64,11 +64,35 @@ enum ExportOrigin {
     Unresolved(String, String, String),
 }
 
+impl ExportOrigin {
+    fn unresolved(path: &str, source: &str, name: &str) -> Self {
+        // Built-ins are the same module wherever they are imported from.
+        let scope = if source.starts_with("node:") {
+            ""
+        } else {
+            parent(path)
+        };
+        Self::Unresolved(scope.into(), source.into(), name.into())
+    }
+}
+
 #[derive(Clone)]
 enum ExportResolution {
+    /// An inspected module does not export the name.
     Missing,
+    /// The name leads to a module that cannot be inspected.
+    Unknown,
     Found(ExportOrigin),
     Ambiguous,
+}
+
+/// State for one top-level export resolution.
+#[derive(Default)]
+struct ExportLookup {
+    active: HashSet<(String, String)>,
+    /// Results in this lookup that a cycle cutoff influenced. Reusing them
+    /// keeps each module and name to one resolution per lookup.
+    partial: HashMap<(String, String), ExportResolution>,
 }
 
 #[derive(Default)]
@@ -396,20 +420,22 @@ impl ExportReader<'_> {
             && self.export_kind(path, name, &mut HashSet::new())? == ExportKind::Value)
     }
 
-    /// Whether `path` exports `name`. A name that is confirmed ambiguous is
-    /// not exported. An explicit export whose source cannot be inspected
-    /// still counts.
+    /// Whether `path` exports `name`. A name that is confirmed ambiguous or
+    /// missing is not exported. An explicit export whose source cannot be
+    /// inspected still counts.
     pub(crate) fn has_export(&mut self, path: &str, name: &str) -> Result<bool> {
-        Ok(match self.export_origin(path, name, &mut HashSet::new())? {
-            ExportResolution::Found(_) => true,
-            ExportResolution::Ambiguous => false,
-            ExportResolution::Missing => self.has_explicit_export(path, name)?,
-        })
+        Ok(
+            match self.export_origin(path, name, &mut ExportLookup::default())? {
+                ExportResolution::Found(_) => true,
+                ExportResolution::Ambiguous | ExportResolution::Missing => false,
+                ExportResolution::Unknown => self.has_explicit_export(path, name)?,
+            },
+        )
     }
 
     pub(crate) fn has_unambiguous_export(&mut self, path: &str, name: &str) -> Result<bool> {
         Ok(matches!(
-            self.export_origin(path, name, &mut HashSet::new())?,
+            self.export_origin(path, name, &mut ExportLookup::default())?,
             ExportResolution::Found(_)
         ))
     }
@@ -418,31 +444,38 @@ impl ExportReader<'_> {
         &mut self,
         path: &str,
         name: &str,
-        active: &mut HashSet<(String, String)>,
+        lookup: &mut ExportLookup,
     ) -> Result<ExportResolution> {
         let key = (path.to_owned(), name.to_owned());
         if let Some(resolution) = self.export_origins.get(&key) {
             return Ok(resolution.clone());
         }
-        if !active.insert(key.clone()) {
+        if let Some(resolution) = lookup.partial.get(&key) {
+            self.cycle_cutoffs += 1;
+            return Ok(resolution.clone());
+        }
+        if !lookup.active.insert(key.clone()) {
             self.cycle_cutoffs += 1;
             return Ok(ExportResolution::Missing);
         }
         let cutoffs = self.cycle_cutoffs;
-        let result = self.own_export_origin(path, name, active);
-        active.remove(&key);
+        let result = self.own_export_origin(path, name, lookup);
+        lookup.active.remove(&key);
         // A result shaped by a cycle cutoff depends on the lookup in
-        // progress, so only cache results that saw none.
-        if let Ok(resolution) = &result
-            && self.cycle_cutoffs == cutoffs
-        {
-            self.export_origins.insert(key, resolution.clone());
+        // progress, so only share results that saw none across lookups.
+        if let Ok(resolution) = &result {
+            if self.cycle_cutoffs == cutoffs {
+                self.export_origins.insert(key, resolution.clone());
+            } else {
+                lookup.partial.insert(key, resolution.clone());
+            }
         }
         result
     }
 
     /// Parses a module for export resolution. Modules that the caller
-    /// skipped, or that fail to parse, provide no exports.
+    /// skipped, that are not confined to the project, or that fail to parse
+    /// cannot be inspected.
     fn inspectable_module(&mut self, path: &str) -> Result<Option<Rc<Module>>> {
         if self
             .ignored_modules
@@ -450,7 +483,13 @@ impl ExportReader<'_> {
         {
             return Ok(None);
         }
-        match self.module(path) {
+        if let Some(module) = self.modules.get(path) {
+            return Ok(Some(Rc::clone(module)));
+        }
+        let Some(source) = self.reader.read_resolved(path)? else {
+            return Ok(None);
+        };
+        match self.parse_module(path, &source) {
             Ok(module) => Ok(Some(module)),
             Err(error) if error.is::<InvalidModule>() => Ok(None),
             Err(error) => Err(error),
@@ -461,10 +500,10 @@ impl ExportReader<'_> {
         &mut self,
         path: &str,
         name: &str,
-        active: &mut HashSet<(String, String)>,
+        lookup: &mut ExportLookup,
     ) -> Result<ExportResolution> {
         let Some(module) = self.inspectable_module(path)? else {
-            return Ok(ExportResolution::Missing);
+            return Ok(ExportResolution::Unknown);
         };
         if name == "default"
             && let Some(binding) = &module.default_binding
@@ -498,23 +537,26 @@ impl ExportReader<'_> {
                         return Ok(ExportResolution::Found(
                             match self.resolver.resolve(path, source)? {
                                 Some(target) => ExportOrigin::Namespace(target),
-                                None => ExportOrigin::Unresolved(
-                                    parent(path).into(),
-                                    source.clone(),
-                                    "*".into(),
-                                ),
+                                None => ExportOrigin::unresolved(path, source, "*"),
                             },
                         ));
                     }
                     Binding::Remote { source, name } => {
-                        return match self.resolver.resolve(path, source)? {
-                            Some(target) => self.export_origin(&target, name, active),
-                            None => Ok(ExportResolution::Found(ExportOrigin::Unresolved(
-                                parent(path).into(),
-                                source.clone(),
-                                name.clone(),
-                            ))),
-                        };
+                        return Ok(match self.resolver.resolve(path, source)? {
+                            Some(target) => match self.export_origin(&target, name, lookup)? {
+                                // Package declarations can export through
+                                // forms that this reader does not inspect.
+                                ExportResolution::Missing
+                                    if target.split('/').any(|part| part == "node_modules") =>
+                                {
+                                    ExportResolution::Unknown
+                                }
+                                resolution => resolution,
+                            },
+                            None => ExportResolution::Found(ExportOrigin::unresolved(
+                                path, source, name,
+                            )),
+                        });
                     }
                 }
             }
@@ -524,13 +566,15 @@ impl ExportReader<'_> {
             )));
         }
         let mut origin = None;
+        let mut unknown = false;
         if name != "default" {
             for (source, _) in &module.stars {
                 let Some(target) = self.resolver.resolve(path, source)? else {
                     continue;
                 };
-                match self.export_origin(&target, name, active)? {
+                match self.export_origin(&target, name, lookup)? {
                     ExportResolution::Missing => {}
+                    ExportResolution::Unknown => unknown = true,
                     ExportResolution::Ambiguous => return Ok(ExportResolution::Ambiguous),
                     ExportResolution::Found(found) => {
                         if origin.as_ref().is_some_and(|existing| existing != &found) {
@@ -541,7 +585,11 @@ impl ExportReader<'_> {
                 }
             }
         }
-        Ok(origin.map_or(ExportResolution::Missing, ExportResolution::Found))
+        Ok(match origin {
+            Some(origin) => ExportResolution::Found(origin),
+            None if unknown => ExportResolution::Unknown,
+            None => ExportResolution::Missing,
+        })
     }
 
     pub(crate) fn value_origin(
