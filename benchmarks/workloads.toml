@@ -172,3 +172,98 @@ steps = [
   ["package", "import-dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
   ["package", "export", "dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
 ]
+
+# Design-system monorepos, from smallest to largest by extracted bytes.
+[[project]]
+name = "base-ui"
+github = "mui/base-ui"
+rev = "b1e93fb2e23045f60a5e2924e4ccb567229adc5a"
+
+[[project]]
+name = "react-spectrum"
+github = "adobe/react-spectrum"
+rev = "70a6e8fd83da6b29c052e84f14d8a1e55eca0b71"
+
+[[project]]
+name = "material-ui"
+github = "mui/material-ui"
+rev = "99f0a76f57ae68976d0aa974ce74278b8ef157d4"
+
+# Discover the project, inspect a workspace's dependencies, then map component
+# reuse and the impact of changing Button. Keep the two project-wide queries
+# separate as well so their cost can be attributed independently.
+[[workload]]
+name = "base-ui/component-workflow"
+project = "base-ui"
+steps = [
+  ["workspace", "list", "--page", "1"],
+  ["workspace", "dependency", "list", "packages/react"],
+  ["component", "reuse", "list", "--page", "1", "--per-page", "25"],
+  ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"],
+]
+
+[[workload]]
+name = "base-ui/component-reuse"
+project = "base-ui"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "base-ui/button-impact"
+project = "base-ui"
+args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "base-ui/barrel-exports"
+project = "base-ui"
+args = ["module", "export", "list", "packages/react/src/button/index.ts"]
+
+[[workload]]
+name = "react-spectrum/component-workflow"
+project = "react-spectrum"
+steps = [
+  ["workspace", "list", "--page", "1"],
+  ["workspace", "dependency", "list", "packages/react-aria-components"],
+  ["component", "reuse", "list", "--page", "1", "--per-page", "25"],
+  ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"],
+]
+
+[[workload]]
+name = "react-spectrum/component-reuse"
+project = "react-spectrum"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "react-spectrum/button-impact"
+project = "react-spectrum"
+args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "react-spectrum/barrel-exports"
+project = "react-spectrum"
+args = ["module", "export", "list", "packages/react-aria-components/exports/Button.ts"]
+
+[[workload]]
+name = "material-ui/component-workflow"
+project = "material-ui"
+steps = [
+  ["workspace", "list", "--page", "1"],
+  ["workspace", "dependency", "list", "packages/mui-material"],
+  ["component", "reuse", "list", "--page", "1", "--per-page", "25"],
+  ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"],
+]
+
+[[workload]]
+name = "material-ui/component-reuse"
+project = "material-ui"
+args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
+
+[[workload]]
+name = "material-ui/button-impact"
+project = "material-ui"
+args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
+
+# The generated ESM barrel covers packages with thousands of public exports.
+[[workload]]
+name = "material-ui/barrel-exports"
+project = "material-ui"
+args = ["module", "export", "list", "packages/mui-icons-material/lib/index.mjs"]
