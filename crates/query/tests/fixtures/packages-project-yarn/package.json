@@ -1,0 +1,11 @@
+{
+  "name": "root",
+  "private": true,
+  "dependencies": {
+    "@primer/react": "^37.0.0",
+    "mod": "^1.0.0"
+  },
+  "devDependencies": {
+    "mod-test": "~4.0.0"
+  }
+}

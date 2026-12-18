@@ -73,14 +73,19 @@ const data = await listPackages({
 ```
 
 - Rows sort by name, then version, and identical rows appear once.
-- `version` is the resolved version from the declaring workspace's npm or pnpm
+- `version` is the resolved version from the project's npm, pnpm, or yarn
   lockfile. Without a resolution, it is the manifest range as written (such as
   `~1.0.0` above). In a two-document pnpm lockfile, Query uses the project
   dependency document, not the boot document.
+- Query reads yarn v1 and yarn berry (v2 and later) lockfiles. It matches the
+  manifest range against each range in a lockfile entry, so
+  `"mod@npm:^1.0.0, mod@npm:^1.1.0"` resolves both ranges. Yarn v1 lockfiles
+  don't record workspace links, so a yarn v1 dependency on another workspace
+  that uses a version range is listed with that range.
 - `dependencies`, `devDependencies`, `optionalDependencies`, and
   `peerDependencies` all count.
 - Transitive packages and local links (`workspace:` and `link:` specifiers, or
-  lockfile links) are not listed. Use
+  lockfile links such as yarn berry `workspace:` resolutions) are not listed. Use
   [`listWorkspaceDependencies`](workspaces.md#listworkspacedependencies) to see
   those.
 

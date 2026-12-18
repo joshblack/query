@@ -1,0 +1,11 @@
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "@primer/react": "^37.0.0",
+    "mod": "^1.0.0"
+  }
+}

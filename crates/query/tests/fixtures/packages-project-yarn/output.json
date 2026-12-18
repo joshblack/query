@@ -1,0 +1,14 @@
+[
+  {
+    "name": "@primer/react",
+    "version": "37.2.0"
+  },
+  {
+    "name": "mod",
+    "version": "1.2.0"
+  },
+  {
+    "name": "mod-test",
+    "version": "4.0.1"
+  }
+]
