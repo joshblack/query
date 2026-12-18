@@ -15,6 +15,7 @@ use serde::Serialize;
 
 use crate::{
     ListPage, ModuleId, Pagination, Project, Span,
+    packages::parent,
     resolution::Resolver,
     syntax::{SourceIndex, import_binding, is_type, parse},
 };
@@ -281,6 +282,7 @@ pub(crate) struct ExportReader<'a> {
     project: &'a Project,
     resolver: Resolver<'a>,
     modules: HashMap<String, Rc<Module>>,
+    origin_paths: HashMap<String, HashMap<String, Option<String>>>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -295,6 +297,7 @@ impl ExportReader<'_> {
             project,
             resolver: Resolver::new(project),
             modules: HashMap::new(),
+            origin_paths: HashMap::new(),
         }
     }
 
@@ -339,7 +342,16 @@ impl ExportReader<'_> {
         is_declared_package: Option<&dyn Fn(&str) -> bool>,
         active: &mut HashSet<(String, String)>,
     ) -> Result<Option<ValueOrigin>> {
-        let target = self.resolver.resolve(path, source)?;
+        // All bindings imported from a source in this directory resolve to the
+        // same file, even when following different paths through a barrel.
+        let paths = self.origin_paths.entry(parent(path).into()).or_default();
+        let target = if let Some(target) = paths.get(source) {
+            target.clone()
+        } else {
+            let target = self.resolver.resolve(path, source)?;
+            paths.insert(source.into(), target.clone());
+            target
+        };
         if let Some(is_declared_package) = is_declared_package
             && (target
                 .as_deref()
@@ -349,7 +361,7 @@ impl ExportReader<'_> {
             return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
         }
         if let Some(target) = target
-            && self.project.module_file(&target).is_ok()
+            && (self.modules.contains_key(&target) || self.project.module_file(&target).is_ok())
         {
             return self.find_value_origin(&target, name, is_declared_package, active);
         }

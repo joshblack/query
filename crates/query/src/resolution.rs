@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs, io,
+    path::Path,
+};
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -12,6 +16,7 @@ use crate::{
 pub(crate) struct Resolver<'a> {
     project: &'a Project,
     configs: BTreeMap<String, Option<TsPaths>>,
+    node_modules: HashMap<String, bool>,
 }
 
 impl<'a> Resolver<'a> {
@@ -19,6 +24,7 @@ impl<'a> Resolver<'a> {
         Self {
             project,
             configs: BTreeMap::new(),
+            node_modules: HashMap::new(),
         }
     }
 
@@ -47,7 +53,7 @@ impl<'a> Resolver<'a> {
             .and_then(|candidate| resolve_file(project, &candidate)))
     }
 
-    fn resolve_package(&self, from: &str, specifier: &str) -> Result<Option<String>> {
+    fn resolve_package(&mut self, from: &str, specifier: &str) -> Result<Option<String>> {
         let split = if specifier.starts_with('@') {
             specifier.match_indices('/').nth(1).map(|(index, _)| index)
         } else {
@@ -62,13 +68,26 @@ impl<'a> Resolver<'a> {
         }
         let mut directory = parent(from);
         loop {
-            let package = join(directory, &format!("node_modules/{name}"));
-            if self
-                .project
-                .root
-                .join(&package)
-                .join("package.json")
-                .is_file()
+            let has_node_modules = if let Some(&exists) = self.node_modules.get(directory) {
+                exists
+            } else {
+                let exists = self
+                    .project
+                    .root
+                    .join(directory)
+                    .join("node_modules")
+                    .is_dir();
+                self.node_modules.insert(directory.into(), exists);
+                exists
+            };
+            if has_node_modules
+                && let package = join(directory, &format!("node_modules/{name}"))
+                && self
+                    .project
+                    .root
+                    .join(&package)
+                    .join("package.json")
+                    .is_file()
             {
                 // A link to a workspace resolves to the workspace's own files.
                 if let Some((workspace, manifest)) = self.project.installed_workspace(&package)? {
