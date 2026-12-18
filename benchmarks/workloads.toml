@@ -252,6 +252,17 @@ name = "react-spectrum/button-impact"
 project = "react-spectrum"
 args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
 
+# Assess a group of changed components without rebuilding the graph for each.
+[[workload]]
+name = "react-spectrum/component-impact-batch"
+project = "react-spectrum"
+args = [
+  "component", "impact", "list-many",
+  "Button", "TextField", "ComboBox", "Select", "Dialog", "Menu",
+  "Checkbox", "RadioGroup", "Switch", "Text", "Label", "Heading",
+  "--page", "1", "--per-page", "25",
+]
+
 [[workload]]
 name = "react-spectrum/barrel-exports"
 project = "react-spectrum"

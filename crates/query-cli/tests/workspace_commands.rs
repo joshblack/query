@@ -465,6 +465,75 @@ fn component_insights_keep_reuse_counts_and_shortest_degrees() -> Result<()> {
 }
 
 #[test]
+fn component_impact_list_many_matches_individually_paged_results() -> Result<()> {
+    let root = fixture("component-splash-zone");
+    let components = ["Button", "Missing", "Button"];
+    let options = [
+        "--package",
+        "@fixture/ui",
+        "--prop",
+        "size",
+        "--page",
+        "2",
+        "--per-page",
+        "2",
+    ];
+    let mut expected = Vec::new();
+    for component in components {
+        let mut args = vec!["component", "impact", "list", component];
+        args.extend(options);
+        expected.push(query(&root, &args)?);
+    }
+
+    let mut args = vec!["component", "impact", "list-many"];
+    args.extend(options);
+    args.extend(components);
+    assert_eq!(query(&root, &args)?, Value::Array(expected));
+    Ok(())
+}
+
+#[test]
+fn component_impact_list_many_warns_once_per_invalid_module() -> Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_query"))
+        .current_dir(fixture("components-project"))
+        .args([
+            "component",
+            "impact",
+            "list-many",
+            "Private",
+            "T",
+            "Private",
+        ])
+        .output()?;
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.starts_with("warning: Invalid module invalid.tsx"))
+            .count(),
+        1,
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+fn component_impact_batch_requires_nonempty_selectors() -> Result<()> {
+    let project = Project::open(fixture("component-splash-zone"))?;
+    for (components, message) in [
+        (&[][..], "expected at least one component name or ID"),
+        (&["Button", ""][..], "expected a component name or ID"),
+    ] {
+        let error = project
+            .list_component_impacts(components, None, None, Pagination::default())
+            .unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
+    Ok(())
+}
+
+#[test]
 fn package_usage_commands_follow_fixture_exports() -> Result<()> {
     let root = fixture("package-export-dependents");
     let package = ["@fixture/ui", "1.2.0"];

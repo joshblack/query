@@ -19,6 +19,12 @@ pub struct ComponentAnalysis<T> {
     pub diagnostics: Vec<String>,
 }
 
+#[derive(Debug)]
+pub struct ComponentImpactBatch {
+    pub pages: Vec<ListPage<ComponentImpact>>,
+    pub diagnostics: Vec<String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComponentReuse {
@@ -161,6 +167,51 @@ impl Project {
         let ComponentIndex {
             graph, diagnostics, ..
         } = self.component_index(false)?;
+        Ok(ComponentAnalysis {
+            page: self.component_impact_page(&graph, component, package, prop, pagination),
+            diagnostics,
+        })
+    }
+
+    /// Lists impacts for each selector against one usage graph. Each selector
+    /// gets its own page in input order, including repeated selectors.
+    pub fn list_component_impacts(
+        &self,
+        components: &[impl AsRef<str>],
+        package: Option<&str>,
+        prop: Option<&str>,
+        pagination: Pagination,
+    ) -> Result<ComponentImpactBatch> {
+        ensure!(
+            !components.is_empty(),
+            "expected at least one component name or ID"
+        );
+        ensure!(
+            components
+                .iter()
+                .all(|component| !component.as_ref().is_empty()),
+            "expected a component name or ID"
+        );
+        let ComponentIndex {
+            graph, diagnostics, ..
+        } = self.component_index(false)?;
+        let pages = components
+            .iter()
+            .map(|component| {
+                self.component_impact_page(&graph, component.as_ref(), package, prop, pagination)
+            })
+            .collect();
+        Ok(ComponentImpactBatch { pages, diagnostics })
+    }
+
+    fn component_impact_page(
+        &self,
+        graph: &UsageGraph,
+        component: &str,
+        package: Option<&str>,
+        prop: Option<&str>,
+        pagination: Pagination,
+    ) -> ListPage<ComponentImpact> {
         let id = component.parse::<ComponentId>().ok();
         let targets: BTreeSet<_> = graph
             .iter()
@@ -256,10 +307,7 @@ impl Project {
         rows.sort_unstable_by(|a, b| {
             (a.degree, &a.path, &a.binding).cmp(&(b.degree, &b.path, &b.binding))
         });
-        Ok(ComponentAnalysis {
-            page: pagination.collect(rows.into_iter()),
-            diagnostics,
-        })
+        pagination.collect(rows.into_iter())
     }
 
     pub(crate) fn component_index(&self, include_styles: bool) -> Result<ComponentIndex> {

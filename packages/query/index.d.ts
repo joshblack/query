@@ -50,6 +50,13 @@ export interface ComponentImpact {
   spanPath: string;
 }
 
+/** Impact results in the same order as the requested component selectors. */
+export interface ComponentImpactBatch {
+  pages: Array<ComponentImpactPage>;
+  /** Problems shared across the batch, such as modules that failed to parse. */
+  diagnostics: Array<string>;
+}
+
 /** Narrows a component impact analysis and selects one page of its rows. */
 export interface ComponentImpactOptions {
   /** The package that exports the component, such as `@primer/react`. */
@@ -89,7 +96,10 @@ export interface ComponentPage {
 }
 
 /** Gets a component's declared props, given its ID or `module#binding`. */
-export declare function componentProps(root: string, component: string): Promise<ComponentProps>;
+export declare function componentProps(
+  root: string,
+  component: string,
+): Promise<ComponentProps>;
 
 export interface ComponentProps {
   /** The props type annotation, if the component declares one. */
@@ -278,6 +288,13 @@ export declare function listComponentImpact(
   options?: ComponentImpactOptions | undefined | null,
 ): Promise<ComponentImpactPage>;
 
+/** Lists impact for multiple component selectors using one project analysis. */
+export declare function listComponentImpacts(
+  root: string,
+  components: Array<string>,
+  options?: ComponentImpactOptions | undefined | null,
+): Promise<ComponentImpactBatch>;
+
 /** Ranks components by how many other components render them. */
 export declare function listComponentReuse(
   root: string,
@@ -445,7 +462,10 @@ export declare function listWorkspaces(
 ): Promise<WorkspacePage>;
 
 /** Finds a workspace by its ID, `package.json` name, or project-relative path. */
-export declare function lookupWorkspace(root: string, selector: string): Promise<Workspace>;
+export declare function lookupWorkspace(
+  root: string,
+  selector: string,
+): Promise<Workspace>;
 
 export interface ModuleDependency {
   id: string;
@@ -475,7 +495,10 @@ export interface ModulePropOrigin {
 }
 
 /** Reads a module's source, given its ID or project-relative path. */
-export declare function moduleSource(root: string, module: string): Promise<ModuleSource>;
+export declare function moduleSource(
+  root: string,
+  module: string,
+): Promise<ModuleSource>;
 
 export interface ModuleSource {
   /** Project-relative path of the module. */

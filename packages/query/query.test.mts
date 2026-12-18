@@ -10,6 +10,7 @@ const {
   componentProps,
   componentRender,
   listComponentImpact,
+  listComponentImpacts,
   listComponentReuse,
   listModuleComponents,
   listModuleImports,
@@ -27,15 +28,20 @@ const {
 } = native;
 
 function fixture(name: string) {
-  return path.join(import.meta.dirname, "../../crates/query/tests/fixtures", name);
+  return path.join(
+    import.meta.dirname,
+    "../../crates/query/tests/fixtures",
+    name,
+  );
 }
 
 test("exports every binding function by name", () => {
   const binding = require("./query.node") as Record<string, unknown>;
   const declared = [
-    ...readFileSync(path.join(import.meta.dirname, "index.d.ts"), "utf8").matchAll(
-      /export declare function (\w+)\(/g,
-    ),
+    ...readFileSync(
+      path.join(import.meta.dirname, "index.d.ts"),
+      "utf8",
+    ).matchAll(/export declare function (\w+)\(/g),
   ].map(([, name]) => {
     return name;
   });
@@ -71,6 +77,28 @@ test("ranks JSX reuse and pages the splash zone", async () => {
   expect(impact.diagnostics).toStrictEqual([]);
 });
 
+test("returns one independently paged impact result per selector", async () => {
+  const root = fixture("component-splash-zone");
+  const options = {
+    package: "@fixture/ui",
+    prop: "size",
+    page: 2,
+    pageSize: 1,
+  };
+  const button = await listComponentImpact(root, "Button", options);
+  const { pages, diagnostics } = await listComponentImpacts(
+    root,
+    ["Button", "Missing", "Button"],
+    options,
+  );
+  expect(pages).toStrictEqual([
+    button,
+    { rows: [], totalRows: 0, page: 2, pageSize: 1, diagnostics: [] },
+    button,
+  ]);
+  expect(diagnostics).toStrictEqual([]);
+});
+
 test("pages CSS selector impact without dropping the selector source", async () => {
   const root = fixture("css-module-splash-zone");
   const { rows, rules, totalRows, diagnostics } = await listStyleImpact(
@@ -98,16 +126,25 @@ test("pages CSS selector impact without dropping the selector source", async () 
       { competingDeclaration: { value: "blue" } },
     ],
   });
-  const missing = await listStyleImpact(root, "Button.module.css", ".root:hover", {
-    property: "color",
-  });
+  const missing = await listStyleImpact(
+    root,
+    "Button.module.css",
+    ".root:hover",
+    {
+      property: "color",
+    },
+  );
   expect(missing.rules).toStrictEqual([]);
   expect(missing.rows).toStrictEqual([]);
 });
 
 test("links a used package export to its transitive component consumers", async () => {
   const root = fixture("package-export-dependents");
-  const entrypoints = await listUsedPackageEntrypoints(root, "@fixture/ui", "1.2.0");
+  const entrypoints = await listUsedPackageEntrypoints(
+    root,
+    "@fixture/ui",
+    "1.2.0",
+  );
   expect(entrypoints.rows).toStrictEqual([
     {
       subpath: "./controls",
@@ -149,7 +186,9 @@ test("links a component list to props by opaque ID", async () => {
   expect(components.totalRows).toBe(1);
   expect(components.rows[0].id).toMatch(/^c_/);
   const projectComponents = await listProjectComponents(root);
-  expect(nodeParents(components.rows[0].id).moduleId).toBe(projectComponents.rows[0].moduleId);
+  expect(nodeParents(components.rows[0].id).moduleId).toBe(
+    projectComponents.rows[0].moduleId,
+  );
   const { props } = await componentProps(root, components.rows[0].id);
   expect(
     props.map((row) => {
@@ -183,7 +222,10 @@ test("omits a missing workspace name", async () => {
 });
 
 test("lists components owned by a workspace", async () => {
-  const data = await listWorkspaceComponents(fixture("workspace-components"), "ui");
+  const data = await listWorkspaceComponents(
+    fixture("workspace-components"),
+    "ui",
+  );
   expect(data.totalRows).toBe(2);
   expect(
     data.rows.map((row) => {
@@ -252,7 +294,10 @@ test("reports the file that declares an imported prop", async () => {
 });
 
 test("returns resolved props and JSDoc", async () => {
-  const resolved = await componentProps(fixture("props-resolved"), "input.tsx#T");
+  const resolved = await componentProps(
+    fixture("props-resolved"),
+    "input.tsx#T",
+  );
   expect(resolved.resolved?.tsconfig).toBe("tsconfig.json");
   const jsdoc = await componentProps(fixture("props-jsdoc"), "input.tsx#T");
   const variant = jsdoc.props.find((prop) => {
@@ -264,7 +309,10 @@ test("returns resolved props and JSDoc", async () => {
 });
 
 test("returns render trees with nested nodes and every attribute kind", async () => {
-  const nodes = await componentRender(fixture("render-attributes"), "input.tsx#T1");
+  const nodes = await componentRender(
+    fixture("render-attributes"),
+    "input.tsx#T1",
+  );
   expect(nodes).toStrictEqual(
     JSON.parse(readFileSync(fixture("render-attributes/output.json"), "utf8")),
   );

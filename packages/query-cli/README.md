@@ -170,6 +170,7 @@ const workspaces = JSON.parse(
 | [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
 | [`query component impact list`](#query-component-impact-list)                       | List direct and downstream JSX consumers of a component or prop                         |
+| [`query component impact list-many`](#query-component-impact-list-many)             | List JSX consumers for several components in one analysis                               |
 | [`query style impact`](#query-style-impact)                                         | Trace a CSS Modules selector to JSX uses and find possible overrides                    |
 | [`query package list`](#query-package-list)                                         | List direct external packages across the project                                        |
 | [`query package entrypoint list`](#query-package-entrypoint-list)                   | List public entrypoints of an installed package                                         |
@@ -1134,6 +1135,60 @@ query component impact list Button --package @fixture/ui --prop size --page 1 --
 ```
 
 `degree` is 1 for direct consumers and higher for downstream consumers. `evidence` tells how the consumer was matched, such as `explicit-prop` or `possible-spread`.
+
+#### `query component impact list-many`
+
+Find what to test after changing several components. Returns a JSON array
+of independently paginated results in argument order, with warnings printed
+once on stderr.
+
+```text
+query component impact list-many [OPTIONS] <COMPONENTS>...
+```
+
+| Argument or option      | Description                                                                       |
+| :---------------------- | :-------------------------------------------------------------------------------- |
+| `<COMPONENTS>...`       | One or more names, IDs, or project-relative `module#binding` selectors             |
+| `--package <PACKAGE>`   | Limit matching to this package or public import specifier                         |
+| `--prop <PROP>`         | Limit the first hop to callers passing this prop or spreading props               |
+| `--page <PAGE>`         | One-based page number for each selector. See [Pagination](#pagination).           |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
+
+<!-- fixture: component-splash-zone -->
+
+```bash
+query component impact list-many Button Missing --package @fixture/ui --prop size --page 1 --per-page 1
+```
+
+```json
+[
+  {
+    "rows": [
+      {
+        "id": "c_q4qBWj1zWtMoITnhgA9V8E0NSW4FxVNIU",
+        "moduleId": "m_q4qBWj1zWtMoITnhgA9V8E",
+        "path": "direct.tsx",
+        "binding": "A",
+        "degree": 1,
+        "evidence": "explicit-prop",
+        "span": {
+          "start": { "line": 7, "column": 7 },
+          "end": { "line": 7, "column": 31 }
+        }
+      }
+    ],
+    "totalRows": 5,
+    "page": 1,
+    "pageSize": 1
+  },
+  {
+    "rows": [],
+    "totalRows": 0,
+    "page": 1,
+    "pageSize": 1
+  }
+]
+```
 
 ### Style commands
 

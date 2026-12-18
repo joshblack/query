@@ -230,6 +230,20 @@ enum ComponentImpactCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// List direct and downstream JSX consumers for each component
+    ListMany {
+        /// Component names, IDs, or project-relative module#binding selectors
+        #[arg(required = true, num_args = 1..)]
+        components: Vec<String>,
+        /// Limit matching to this package or public import specifier
+        #[arg(long)]
+        package: Option<String>,
+        /// Limit the first hop to callers passing this prop or spreading props
+        #[arg(long)]
+        prop: Option<String>,
+        #[command(flatten)]
+        page: Page,
+    },
 }
 
 #[derive(Subcommand)]
@@ -508,6 +522,28 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!("warning: {diagnostic}");
             }
             page.write(result.page)
+        }
+        Command::Component(ComponentCommand::Impact(ComponentImpactCommand::ListMany {
+            components,
+            package,
+            prop,
+            page,
+        })) => {
+            let result = project.list_component_impacts(
+                &components,
+                package.as_deref(),
+                prop.as_deref(),
+                page.pagination(),
+            )?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            let responses: Vec<_> = result
+                .pages
+                .into_iter()
+                .map(|result| page.response(result))
+                .collect();
+            write_json(&responses)
         }
         Command::Component(ComponentCommand::Render { component, output }) => {
             let nodes = if let Ok(id) = component.parse::<ComponentId>() {

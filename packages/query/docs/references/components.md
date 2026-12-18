@@ -444,3 +444,21 @@ The component argument can be:
 - Rows sort by `degree`, then path and binding.
 - A target that matches nothing returns no rows, not an error.
 - Modules with syntax errors are skipped and reported in `diagnostics`.
+
+## `listComponentImpacts`
+
+Use one project analysis to find what to test after changing several
+components. Each selector has the same meaning as in `listComponentImpact`.
+
+```ts
+const { pages, diagnostics } = await listComponentImpacts(root, ["Button", "Checkbox"], {
+  package: "@fixture/ui",
+  page: 1,
+  pageSize: 25,
+});
+```
+
+The selector list must be nonempty. The returned `pages` are in input order,
+including repeated selectors. `package`, `prop`, and pagination apply to each
+selector independently. Parse problems are reported once in the batch's
+`diagnostics`; the individual pages have empty `diagnostics`.

@@ -78,6 +78,18 @@ To learn more, check out the [docs](./docs/AGENTS.md):
 - [CSS Modules](./docs/references/styles.md), including supported class uses
   and how to read possible overrides
 
+### Find what to test after changing components
+
+Use [`listComponentImpacts`](./docs/references/components.md#listcomponentimpacts)
+to get direct and downstream consumers of several changed components without
+scanning the project for each one.
+
+```ts
+import { listComponentImpacts } from "@joshblack/query";
+
+const { pages } = await listComponentImpacts("/path/to/project", ["Button", "Checkbox"]);
+```
+
 ### Trace a CSS Modules selector
 
 Before changing a CSS rule, find which components use its class and which
