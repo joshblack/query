@@ -53,6 +53,21 @@ enum Binding {
     Declared(ExportKind),
     Local(String),
     Remote { source: String, name: String },
+    TypeOnly(Box<Binding>),
+    Namespace { source: String, kind: ExportKind },
+}
+
+#[derive(PartialEq, Eq)]
+enum ExportOrigin {
+    Binding(String, String),
+    Namespace(String),
+    Unresolved(String, String, String),
+}
+
+enum ExportResolution {
+    Missing,
+    Found(ExportOrigin),
+    Ambiguous,
 }
 
 #[derive(Default)]
@@ -132,10 +147,11 @@ impl Module {
                 }
                 Statement::ExportNamedDeclaration(node) => {
                     for specifier in &node.specifiers {
+                        let binding = Binding::Local(specifier.local.name().to_string());
                         let binding = if is_type(node.export_kind, specifier.export_kind) {
-                            Binding::Declared(ExportKind::Type)
+                            Binding::TypeOnly(Box::new(binding))
                         } else {
-                            Binding::Local(specifier.local.name().to_string())
+                            binding
                         };
                         module.named.insert(
                             specifier.exported.name().to_string(),
@@ -145,18 +161,19 @@ impl Module {
                 }
                 Statement::ExportFromDeclaration(node) => {
                     for specifier in &node.specifiers {
+                        let binding = Binding::Remote {
+                            source: node
+                                .source
+                                .value
+                                .as_str()
+                                .context("invalid export source")?
+                                .into(),
+                            name: specifier.local.name().to_string(),
+                        };
                         let binding = if is_type(node.export_kind, specifier.export_kind) {
-                            Binding::Declared(ExportKind::Type)
+                            Binding::TypeOnly(Box::new(binding))
                         } else {
-                            Binding::Remote {
-                                source: node
-                                    .source
-                                    .value
-                                    .as_str()
-                                    .context("invalid export source")?
-                                    .into(),
-                                name: specifier.local.name().to_string(),
-                            }
+                            binding
                         };
                         module.named.insert(
                             specifier.exported.name().to_string(),
@@ -205,7 +222,15 @@ impl Module {
                         module.named.insert(
                             name.name().to_string(),
                             (
-                                Binding::Declared(kind.unwrap_or(ExportKind::Value)),
+                                Binding::Namespace {
+                                    source: node
+                                        .source
+                                        .value
+                                        .as_str()
+                                        .context("invalid export source")?
+                                        .into(),
+                                    kind: kind.unwrap_or(ExportKind::Value),
+                                },
                                 node.span,
                             ),
                         );
@@ -223,20 +248,27 @@ impl Module {
                 Statement::ImportDeclaration(node) => {
                     for specifier in node.specifiers.iter().flatten() {
                         let (local, imported, kind) = import_binding(specifier);
-                        let binding = if is_type(node.import_kind, kind) {
-                            Binding::Declared(ExportKind::Type)
-                        } else if imported == "*" {
-                            Binding::Declared(ExportKind::Value)
+                        let source = node
+                            .source
+                            .value
+                            .as_str()
+                            .context("invalid import source")?
+                            .to_owned();
+                        let binding = if imported == "*" {
+                            Binding::Namespace {
+                                source,
+                                kind: ExportKind::Value,
+                            }
                         } else {
                             Binding::Remote {
-                                source: node
-                                    .source
-                                    .value
-                                    .as_str()
-                                    .context("invalid import source")?
-                                    .into(),
+                                source,
                                 name: imported.to_owned(),
                             }
+                        };
+                        let binding = if is_type(node.import_kind, kind) {
+                            Binding::TypeOnly(Box::new(binding))
+                        } else {
+                            binding
                         };
                         module.locals.insert(local.into(), binding);
                     }
@@ -348,7 +380,101 @@ impl ExportReader<'_> {
     }
 
     pub(crate) fn has_export(&mut self, path: &str, name: &str) -> Result<bool> {
-        Ok(self.find_export(path, name, &mut HashSet::new())?.is_some())
+        Ok(self.has_explicit_export(path, name)? || self.has_unambiguous_export(path, name)?)
+    }
+
+    pub(crate) fn has_unambiguous_export(&mut self, path: &str, name: &str) -> Result<bool> {
+        Ok(matches!(
+            self.export_origin(path, name, &mut HashSet::new())?,
+            ExportResolution::Found(_)
+        ))
+    }
+
+    fn export_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<ExportResolution> {
+        let key = (path.to_owned(), name.to_owned());
+        if !active.insert(key.clone()) {
+            return Ok(ExportResolution::Missing);
+        }
+        let result = self.own_export_origin(path, name, active);
+        active.remove(&key);
+        result
+    }
+
+    fn own_export_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<ExportResolution> {
+        let module = self.module(path)?;
+        if let Some((binding, _)) = module.named.get(name) {
+            let mut binding = binding;
+            let mut name = name;
+            loop {
+                match binding {
+                    Binding::TypeOnly(inner) => binding = inner,
+                    Binding::Local(local) => {
+                        name = local;
+                        if let Some(local) = module.locals.get(local) {
+                            binding = local;
+                        } else {
+                            break;
+                        }
+                    }
+                    Binding::Declared(_) => break,
+                    Binding::Namespace { source, .. } => {
+                        return Ok(ExportResolution::Found(
+                            match self.resolver.resolve(path, source)? {
+                                Some(target) => ExportOrigin::Namespace(target),
+                                None => ExportOrigin::Unresolved(
+                                    parent(path).into(),
+                                    source.clone(),
+                                    "*".into(),
+                                ),
+                            },
+                        ));
+                    }
+                    Binding::Remote { source, name } => {
+                        return match self.resolver.resolve(path, source)? {
+                            Some(target) => self.export_origin(&target, name, active),
+                            None => Ok(ExportResolution::Found(ExportOrigin::Unresolved(
+                                parent(path).into(),
+                                source.clone(),
+                                name.clone(),
+                            ))),
+                        };
+                    }
+                }
+            }
+            return Ok(ExportResolution::Found(ExportOrigin::Binding(
+                path.into(),
+                name.into(),
+            )));
+        }
+        let mut origin = None;
+        if name != "default" {
+            for (source, _) in &module.stars {
+                let Some(target) = self.resolver.resolve(path, source)? else {
+                    continue;
+                };
+                match self.export_origin(&target, name, active)? {
+                    ExportResolution::Missing => {}
+                    ExportResolution::Ambiguous => return Ok(ExportResolution::Ambiguous),
+                    ExportResolution::Found(found) => {
+                        if origin.as_ref().is_some_and(|existing| existing != &found) {
+                            return Ok(ExportResolution::Ambiguous);
+                        }
+                        origin = Some(found);
+                    }
+                }
+            }
+        }
+        Ok(origin.map_or(ExportResolution::Missing, ExportResolution::Found))
     }
 
     pub(crate) fn value_origin(
@@ -517,9 +643,13 @@ impl ExportReader<'_> {
                 (name, Some(binding))
             };
             return match binding {
-                Some(Binding::Declared(ExportKind::Value)) => {
-                    Ok(Some(ValueOrigin::Module(path.to_owned(), name.to_owned())))
-                }
+                Some(
+                    Binding::Declared(ExportKind::Value)
+                    | Binding::Namespace {
+                        kind: ExportKind::Value,
+                        ..
+                    },
+                ) => Ok(Some(ValueOrigin::Module(path.to_owned(), name.to_owned()))),
                 Some(Binding::Remote { source, name }) => {
                     self.import_origin(path, source, name, stop, active)
                 }
@@ -571,7 +701,8 @@ impl ExportReader<'_> {
         active: &mut HashSet<(String, String)>,
     ) -> Result<ExportKind> {
         match binding {
-            Binding::Declared(kind) => Ok(*kind),
+            Binding::Declared(kind) | Binding::Namespace { kind, .. } => Ok(*kind),
+            Binding::TypeOnly(_) => Ok(ExportKind::Type),
             Binding::Local(name) => {
                 let binding = module
                     .locals

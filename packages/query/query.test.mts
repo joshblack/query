@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
 import type * as Native from "./index.js";
@@ -64,6 +65,27 @@ test("traces exports by module or public workspace entrypoint", async () => {
   expect(entrypoint.rows).toHaveLength(1);
   expect(entrypoint.rows[0]?.path).toBe("packages/app/alternate.ts");
   expect(module.rows).toStrictEqual(entrypoint.rows);
+});
+
+test("reports skipped consumers on both export trace pages", async () => {
+  using root = mkdtempDisposableSync(path.join(tmpdir(), "query-export-diagnostics-"));
+  writeFileSync(
+    path.join(root.path, "package.json"),
+    JSON.stringify({
+      name: "fixture",
+      exports: "./index.ts",
+    }),
+  );
+  writeFileSync(path.join(root.path, "index.ts"), "export const value = 1;");
+  writeFileSync(path.join(root.path, "broken.ts"), "import {value} from 'fixture'; const =");
+  const [module, entrypoint] = await Promise.all([
+    listModuleExportDependents(root.path, "index.ts", "value"),
+    listWorkspaceEntrypointExportDependents(root.path, ".#.", "value"),
+  ]);
+  expect(module.totalRows).toBe(0);
+  expect(module.diagnostics).toHaveLength(1);
+  expect(module.diagnostics[0]).toContain("broken.ts");
+  expect(entrypoint).toStrictEqual(module);
 });
 
 test("ranks JSX reuse and pages the splash zone", async () => {

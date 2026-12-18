@@ -404,8 +404,10 @@ fn workspace_export_dependents() -> Result<()> {
     let alternate = query::EntrypointId::new(workspace, "./alternate");
     let module = project.module_id_for_path("packages/lib/source.ts")?;
     let all = Pagination::default();
-    let paths = |page: query::ListPage<query::WorkspaceModule>| {
-        page.rows
+    let paths = |result: query::ExportDependents| {
+        result
+            .page
+            .rows
             .into_iter()
             .map(|row| row.path)
             .collect::<Vec<_>>()
@@ -453,11 +455,119 @@ fn workspace_export_dependents() -> Result<()> {
         "Options",
         Pagination::new(1, Some(1)),
     )?;
-    assert_eq!(types.total_rows, 3);
+    assert_eq!(types.page.total_rows, 3);
     assert_eq!(paths(types), ["packages/app/consumer.ts"]);
     assert!(
         project
             .list_workspace_entrypoint_export_dependents(&entry, "format", all)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn local_export_trace_handles_names_cycles_and_namespace_barrels() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    for (path, source) in [
+        (
+            "package.json",
+            r#"{"name":"fixture","exports":{".":"./index.ts","./alternate":"./index.ts"}}"#,
+        ),
+        (
+            "index.ts",
+            "export * from 'node:fs'; export * from './source'; export * from './cycle'; export { readFile } from 'node:fs'; export default undefined;",
+        ),
+        ("source.ts", "export const format = () => '';"),
+        ("cycle.ts", "export * from 'fixture';"),
+        (
+            "alternate.ts",
+            "import { format } from 'fixture/alternate'; format();",
+        ),
+        (
+            "direct.ts",
+            "import value, { format, readFile } from 'fixture'; format();",
+        ),
+        ("namespace.ts", "export * as tools from './source';"),
+        (
+            "namespace-user.ts",
+            "import { tools as api } from './namespace'; api.format();",
+        ),
+        ("nested.ts", "export * as kit from './namespace';"),
+        (
+            "nested-user.ts",
+            "import * as ns from './nested'; ns.kit.tools.format();",
+        ),
+        (
+            "namespace-unrelated.ts",
+            "import { tools } from './namespace'; tools.other();",
+        ),
+        ("other.ts", "export const format = 1;"),
+        ("left.ts", "export { format } from './source';"),
+        ("right.ts", "export { format } from './source';"),
+        (
+            "diamond.ts",
+            "export * from './left'; export * from './right';",
+        ),
+        (
+            "diamond-user.ts",
+            "import { format } from './diamond'; format();",
+        ),
+        (
+            "ambiguous.ts",
+            "export * from './source'; export * from './other';",
+        ),
+        (
+            "ambiguous-user.ts",
+            "import * as ns from './ambiguous'; ns.format();",
+        ),
+        ("broken.ts", "import { format } from 'fixture'; const ="),
+    ] {
+        fs::write(root.path().join(path), source)?;
+    }
+    let project = query::Project::open(root.path())?;
+    let all = Pagination::default();
+    let entry = query::EntrypointId::new(project.lookup_workspace(".")?.id, ".");
+    let source = project.module_id_for_path("source.ts")?;
+    let ambiguous = project.module_id_for_path("ambiguous.ts")?;
+    let paths = |result: query::ExportDependents| {
+        result
+            .page
+            .rows
+            .into_iter()
+            .map(|row| row.path)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        paths(project.list_workspace_entrypoint_export_dependents(&entry, "default", all)?),
+        ["direct.ts"]
+    );
+    assert_eq!(
+        paths(project.list_workspace_entrypoint_export_dependents(&entry, "readFile", all)?),
+        ["cycle.ts", "direct.ts"]
+    );
+    assert_eq!(
+        paths(project.list_workspace_entrypoint_export_dependents(&entry, "format", all)?),
+        ["cycle.ts", "direct.ts"]
+    );
+    let result = project.list_module_export_dependents(&source, "format", all)?;
+    assert_eq!(result.diagnostics.len(), 1);
+    assert!(result.diagnostics[0].contains("broken.ts"));
+    let modules = paths(result);
+    for path in [
+        "namespace.ts",
+        "namespace-user.ts",
+        "nested.ts",
+        "nested-user.ts",
+        "diamond-user.ts",
+    ] {
+        assert!(modules.iter().any(|module| module == path), "{modules:?}");
+    }
+    for path in ["namespace-unrelated.ts", "ambiguous-user.ts"] {
+        assert!(!modules.iter().any(|module| module == path), "{modules:?}");
+    }
+    assert!(
+        project
+            .list_module_export_dependents(&ambiguous, "format", all)
             .is_err()
     );
     Ok(())

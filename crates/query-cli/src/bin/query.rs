@@ -612,6 +612,13 @@ impl Page {
         write_json(&self.response(result))
     }
 
+    fn write_export_dependents(&self, result: query::ExportDependents) -> Result<()> {
+        for diagnostic in result.diagnostics {
+            eprintln!("warning: {diagnostic}");
+        }
+        self.write(result.page)
+    }
+
     fn response<T>(&self, result: ListPage<T>) -> ListResponse<T> {
         ListResponse {
             rows: result.rows,
@@ -925,7 +932,7 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                 imported,
                 page,
             },
-        ))) => page.write(project.list_module_export_dependents(
+        ))) => page.write_export_dependents(project.list_module_export_dependents(
             &module_id(&module)?,
             &imported,
             page.pagination(),
@@ -1093,11 +1100,13 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                     imported,
                     page,
                 }),
-            )) => page.write(project.list_workspace_entrypoint_export_dependents(
-                &entrypoint_id(&project, &entrypoint)?,
-                &imported,
-                page.pagination(),
-            )?),
+            )) => {
+                page.write_export_dependents(project.list_workspace_entrypoint_export_dependents(
+                    &entrypoint_id(&project, &entrypoint)?,
+                    &imported,
+                    page.pagination(),
+                )?)
+            }
             WorkspaceCommand::Module(WorkspaceModuleCommand::List(WorkspacePage {
                 workspace,
                 page,

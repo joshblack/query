@@ -192,6 +192,14 @@ steps = [
 ]
 
 # Design-system monorepos, from smallest to largest by extracted bytes.
+[[workload]]
+name = "primer-react/local-export-dependents"
+project = "primer-react"
+steps = [
+  ["module", "export", "dependent", "list", "packages/react/src/ActionList/index.ts", "ActionList", "--page", "1", "--per-page", "1"],
+  ["workspace", "entrypoint", "export", "dependent", "list", "packages/rolldown-plugin-import-css#.", "importCSS", "--page", "1", "--per-page", "1"],
+]
+
 [[project]]
 name = "base-ui"
 github = "mui/base-ui"

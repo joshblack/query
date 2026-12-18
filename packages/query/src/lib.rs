@@ -435,15 +435,15 @@ pub fn list_workspace_entrypoint_export_dependents(
     let options = options.unwrap_or_default();
     WorkspaceModulePageTask::spawn(root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_workspace_entrypoint_export_dependents(
+        let result = project.list_workspace_entrypoint_export_dependents(
             &entrypoint_id(project, &entrypoint)?,
             &imported,
             paging.pagination(),
         )?;
         Ok(WorkspaceModulePage::new(
             &paging,
-            list,
-            Vec::new(),
+            result.page,
+            result.diagnostics,
             WorkspaceModule::from,
         ))
     })
@@ -498,15 +498,15 @@ pub fn list_module_export_dependents(
     let options = options.unwrap_or_default();
     WorkspaceModulePageTask::spawn(root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_module_export_dependents(
+        let result = project.list_module_export_dependents(
             &module_id(project, &module)?,
             &imported,
             paging.pagination(),
         )?;
         Ok(WorkspaceModulePage::new(
             &paging,
-            list,
-            Vec::new(),
+            result.page,
+            result.diagnostics,
             WorkspaceModule::from,
         ))
     })

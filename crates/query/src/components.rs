@@ -610,6 +610,95 @@ pub(crate) fn namespace_members<'a>(
     members
 }
 
+pub(crate) fn import_member_paths<'a>(
+    program: &'a Program<'a>,
+) -> HashMap<&'a str, BTreeSet<Vec<&'a str>>> {
+    let semantic = SemanticBuilder::new().build(program).semantic;
+    let imports = program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ImportDeclaration(import) => Some(import),
+            _ => None,
+        })
+        .flat_map(|import| import.specifiers.iter().flatten())
+        .filter_map(|specifier| {
+            let local = match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(node) => &node.local,
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(node) => &node.local,
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(node) => &node.local,
+            };
+            Some((local.symbol_id.get()?, local.name.as_str()))
+        })
+        .collect();
+    let mut paths = ImportMemberPaths {
+        scoping: semantic.scoping(),
+        imports,
+        paths: HashMap::new(),
+    };
+    paths.visit_program(program);
+    paths.paths
+}
+
+struct ImportMemberPaths<'a, 'b> {
+    scoping: &'b Scoping,
+    imports: HashMap<SymbolId, &'a str>,
+    paths: HashMap<&'a str, BTreeSet<Vec<&'a str>>>,
+}
+
+impl<'a> ImportMemberPaths<'a, '_> {
+    fn add(&mut self, root: &IdentifierReference<'a>, mut members: Vec<&'a str>) {
+        if let Some(reference) = root.reference_id.get()
+            && let Some(symbol) = self.scoping.get_reference(reference).symbol_id()
+            && let Some(&local) = self.imports.get(&symbol)
+        {
+            members.reverse();
+            self.paths.entry(local).or_default().insert(members);
+        }
+    }
+}
+
+impl<'a> Visit<'a> for ImportMemberPaths<'a, '_> {
+    fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
+        let mut members = vec![member.property.name.as_str()];
+        let mut object = &member.object;
+        while let Expression::StaticMemberExpression(member) = object {
+            members.push(member.property.name.as_str());
+            object = &member.object;
+        }
+        if let Expression::Identifier(root) = object {
+            self.add(root, members);
+        }
+        walk::walk_static_member_expression(self, member);
+    }
+
+    fn visit_jsx_member_expression(&mut self, member: &JSXMemberExpression<'a>) {
+        let mut members = vec![member.property.name.as_str()];
+        let mut object = &member.object;
+        while let JSXMemberExpressionObject::MemberExpression(member) = object {
+            members.push(member.property.name.as_str());
+            object = &member.object;
+        }
+        if let JSXMemberExpressionObject::IdentifierReference(root) = object {
+            self.add(root, members);
+        }
+        walk::walk_jsx_member_expression(self, member);
+    }
+
+    fn visit_ts_qualified_name(&mut self, name: &TSQualifiedName<'a>) {
+        let mut members = vec![name.right.name.as_str()];
+        let mut left = &name.left;
+        while let TSTypeName::QualifiedName(name) = left {
+            members.push(name.right.name.as_str());
+            left = &name.left;
+        }
+        if let TSTypeName::IdentifierReference(root) = left {
+            self.add(root, members);
+        }
+        walk::walk_ts_qualified_name(self, name);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Selection<'a> {
     Binding(&'a str),
