@@ -1,0 +1,12 @@
+[
+  {
+    "id": "@packages/lib#.",
+    "subpath": ".",
+    "moduleId": "@packages/lib/index.ts"
+  },
+  {
+    "id": "@packages/lib#./alternate",
+    "subpath": "./alternate",
+    "moduleId": "@packages/lib/index.ts"
+  }
+]

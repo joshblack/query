@@ -1,0 +1,6 @@
+{
+  "name": "@fixture/app",
+  "dependencies": {
+    "@fixture/tools": "1.0.0"
+  }
+}
