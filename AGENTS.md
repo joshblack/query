@@ -26,6 +26,11 @@ Keep the docs in sync with the code in the same change. When a change affects th
 
 Check that the examples you touch still run against our fixtures and that relative links still resolve.
 
+## Crate boundaries
+
+Keep query behavior and analysis in `crates/query`. `query-cli` should only
+parse CLI inputs, call `query`, and format output.
+
 ## Performance
 
 Run `mise run perf:check` before finishing a change to project discovery, parsing, resolution, or query execution. Report the baseline, the workloads, and the time and peak RSS deltas. If the check cannot run, report the result as not measured, not as passed. As the last step before committing such a change, run `mise run perf:record` and commit the appended `benchmarks/results.jsonl` rows with it. See the [benchmark skill](.agents/skills/benchmark/references/regression-check.md).

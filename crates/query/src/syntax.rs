@@ -21,7 +21,7 @@ pub struct Position {
 
 #[derive(Debug)]
 pub(crate) struct InvalidModule {
-    path: String,
+    pub(crate) path: String,
     diagnostic: String,
 }
 

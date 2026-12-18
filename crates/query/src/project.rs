@@ -2,12 +2,15 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Component, Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use anyhow::{Context, Result, ensure};
 use globset::{GlobBuilder, GlobSetBuilder};
-use ignore::WalkBuilder;
+use ignore::{
+    WalkBuilder,
+    gitignore::{Gitignore, GitignoreBuilder},
+};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -62,6 +65,7 @@ pub struct Package {
 /// A project rooted at one directory. Workspace and module IDs are opaque.
 pub struct Project {
     pub(crate) root: PathBuf,
+    source_filter: Option<SourceFilter>,
     /// Manifests load on first use, so discovery only checks that they exist.
     workspaces: BTreeMap<String, OnceLock<Manifest>>,
     ids: HashMap<WorkspaceId, String>,
@@ -173,6 +177,11 @@ impl<'a> ModuleReader<'a> {
     }
 }
 
+struct SourceFilter {
+    root: PathBuf,
+    gitignore: Arc<Gitignore>,
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Manifest {
@@ -237,18 +246,34 @@ struct PnpmWorkspace {
 impl Project {
     /// Discover workspace manifests without scanning source modules.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with_boundary(root.as_ref(), false)
+        Self::open_with_boundary(root.as_ref(), false, None)
     }
 
-    pub(crate) fn open_confined(root: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with_boundary(root.as_ref(), true)
+    pub(crate) fn open_confined(
+        root: impl AsRef<Path>,
+        ignore_root: impl AsRef<Path>,
+    ) -> Result<Self> {
+        Self::open_with_boundary(root.as_ref(), true, Some(ignore_root.as_ref()))
     }
 
-    fn open_with_boundary(root: &Path, confined: bool) -> Result<Self> {
+    fn open_with_boundary(root: &Path, confined: bool, ignore_root: Option<&Path>) -> Result<Self> {
         let root = root
             .canonicalize()
             .with_context(|| format!("resolve project root {}", root.display()))?;
         ensure!(root.is_dir(), "{} is not a directory", root.display());
+        let source_filter = match ignore_root {
+            Some(ignore_root) => {
+                let ignore_root = ignore_root
+                    .canonicalize()
+                    .with_context(|| format!("resolve snapshot root {}", ignore_root.display()))?;
+                ensure!(
+                    root.starts_with(&ignore_root),
+                    "project root is outside snapshot root"
+                );
+                Some(snapshot_source_filter(&ignore_root)?)
+            }
+            None => None,
+        };
         let root_manifest: Option<Manifest> = read_optional(&root.join("package.json"), json)?;
         let pnpm: Option<PnpmWorkspace> = read_optional(&root.join("pnpm-workspace.yaml"), yaml)?;
         let mut includes = GlobSetBuilder::new();
@@ -322,6 +347,7 @@ impl Project {
             .collect();
         Ok(Self {
             root,
+            source_filter,
             workspaces,
             ids,
             module_paths: Mutex::default(),
@@ -583,15 +609,45 @@ impl Project {
     }
 
     fn walk_modules(&self, directory: &str, ignore_rules: bool) -> Result<BTreeSet<String>> {
-        let walker = WalkBuilder::new(self.root.join(directory))
-            .standard_filters(ignore_rules)
-            .filter_entry(|entry| {
-                if entry.file_type().is_some_and(|kind| kind.is_dir()) {
-                    return !matches!(entry.file_name().to_str(), Some("node_modules" | ".git"));
-                }
-                is_module(entry.path())
-            })
-            .build();
+        let mut builder = WalkBuilder::new(self.root.join(directory));
+        if ignore_rules && let Some(filter) = &self.source_filter {
+            let root = filter.root.clone();
+            let gitignore = Arc::clone(&filter.gitignore);
+            builder
+                .standard_filters(false)
+                .hidden(true)
+                .filter_entry(move |entry| {
+                    if entry.file_type().is_some_and(|kind| kind.is_dir())
+                        && matches!(entry.file_name().to_str(), Some("node_modules" | ".git"))
+                    {
+                        return false;
+                    }
+                    let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+                    let Ok(path) = entry.path().strip_prefix(&root) else {
+                        return false;
+                    };
+                    if gitignore
+                        .matched_path_or_any_parents(path, is_dir)
+                        .is_ignore()
+                    {
+                        return false;
+                    }
+                    is_dir || is_module(entry.path())
+                });
+        } else {
+            builder
+                .standard_filters(ignore_rules)
+                .filter_entry(|entry| {
+                    if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                        return !matches!(
+                            entry.file_name().to_str(),
+                            Some("node_modules" | ".git")
+                        );
+                    }
+                    is_module(entry.path())
+                });
+        }
+        let walker = builder.build();
         let mut files = BTreeSet::new();
         for entry in walker {
             let entry = entry?;
@@ -846,6 +902,31 @@ fn confined_pattern(pattern: &str) -> bool {
     Path::new(pattern)
         .components()
         .all(|component| matches!(component, Component::CurDir | Component::Normal(_)))
+}
+
+fn snapshot_source_filter(root: &Path) -> Result<SourceFilter> {
+    let mut gitignore = GitignoreBuilder::new(root);
+    for entry in WalkBuilder::new(root)
+        .standard_filters(false)
+        .hidden(false)
+        .filter_entry(|entry| {
+            !entry.file_type().is_some_and(|kind| kind.is_dir())
+                || !matches!(entry.file_name().to_str(), Some("node_modules" | ".git"))
+        })
+        .build()
+    {
+        let entry = entry?;
+        if entry.file_name() == ".gitignore"
+            && entry.file_type().is_some_and(|kind| kind.is_file())
+            && let Some(error) = gitignore.add(entry.path())
+        {
+            return Err(error.into());
+        }
+    }
+    Ok(SourceFilter {
+        root: root.to_owned(),
+        gitignore: Arc::new(gitignore.build()?),
+    })
 }
 
 fn is_within_root(root: &Path, path: &Path) -> Result<bool> {
@@ -1204,7 +1285,7 @@ mod tests {
             .collect::<Result<Vec<_>>>()?;
         assert_eq!(paths, [".", "../sibling", "packages/inside"]);
 
-        let error = match Project::open_confined(&project_root) {
+        let error = match Project::open_confined(&project_root, &project_root) {
             Ok(_) => anyhow::bail!("confined open accepted an escaping workspace pattern"),
             Err(error) => error,
         };
@@ -1268,7 +1349,7 @@ importers:
         )?;
         symlink(&outside, project_root.join("link"))?;
 
-        let project = Project::open_confined(&project_root)?;
+        let project = Project::open_confined(&project_root, &project_root)?;
         let paths = project
             .workspaces()
             .map(|workspace| workspace.map(|workspace| workspace.path))

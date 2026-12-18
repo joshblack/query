@@ -353,3 +353,194 @@ export function MissingBase(props: Inherited) { return <aside />; }
     }
     Ok(())
 }
+
+#[test]
+fn component_diff_skips_shared_invalid_imports_but_reports_other_changes() -> Result<()> {
+    if support::isolated_test(
+        "component_diff_skips_shared_invalid_imports_but_reports_other_changes",
+    )? {
+        return Ok(());
+    }
+    let repo = tempfile::tempdir()?;
+    let root = repo.path();
+    support::git(root, &["init", "-b", "main"])?;
+    fs::create_dir(root.join("ui"))?;
+    fs::write(
+        root.join("ui/Broken.tsx"),
+        "export function Broken() { return <; }\n",
+    )?;
+    fs::write(
+        root.join("ui/Views.tsx"),
+        "\
+import type { Props } from './Broken';
+import { Broken } from './Broken';
+export function Screen(props: Props) { return <Broken />; }
+",
+    )?;
+    support::git(root, &["add", "--all"])?;
+    support::git(root, &["commit", "-m", "Shared invalid import"])?;
+    support::git(root, &["checkout", "-b", "topic"])?;
+    fs::write(
+        root.join("ui/Views.tsx"),
+        "\
+import type { Props } from './Broken';
+import { Broken } from './Broken';
+export function Screen(props: Props) { return <Broken updated />; }
+",
+    )?;
+    support::git(root, &["add", "--all"])?;
+    support::git(root, &["commit", "-m", "Change valid component"])?;
+
+    let output = query(root, &[])?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result: Value = serde_json::from_slice(&output.stdout)?;
+    assert_eq!(result["changed"][0]["binding"], "Screen");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Invalid module ui/Broken.tsx"));
+    let library_result = query::diff_components(root, None, "HEAD")?;
+    assert_eq!(library_result.diagnostics.len(), 1);
+    assert_eq!(serde_json::to_value(library_result)?, result);
+    Ok(())
+}
+
+#[test]
+fn component_diff_rejects_new_diagnostics_after_a_shared_parse_error() -> Result<()> {
+    if support::isolated_test("component_diff_rejects_new_diagnostics_after_a_shared_parse_error")?
+    {
+        return Ok(());
+    }
+    let repo = tempfile::tempdir()?;
+    let root = repo.path();
+    support::git(root, &["init", "-b", "main"])?;
+    fs::write(
+        root.join("Broken.tsx"),
+        "export function Broken() { return <; }\n",
+    )?;
+    support::git(root, &["add", "--all"])?;
+    support::git(root, &["commit", "-m", "One syntax error"])?;
+    support::git(root, &["checkout", "-b", "topic"])?;
+    fs::write(
+        root.join("Broken.tsx"),
+        "export function Broken() { return <; }\nexport const Added = () => <;\n",
+    )?;
+    support::git(root, &["add", "--all"])?;
+    support::git(root, &["commit", "-m", "Add another syntax error"])?;
+
+    let output = query(root, &[])?;
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Invalid module Broken.tsx"));
+    Ok(())
+}
+
+#[test]
+fn component_diff_ignores_external_ignore_files() -> Result<()> {
+    const TEST: &str = "component_diff_ignores_external_ignore_files";
+    if std::env::var_os("QUERY_TEST_GIT_ISOLATED").is_none() {
+        let parent = tempfile::tempdir()?;
+        fs::write(parent.path().join(".ignore"), "*.tsx\n")?;
+        let output = Command::new(std::env::current_exe()?)
+            .args(["--exact", TEST, "--nocapture"])
+            .env("QUERY_TEST_GIT_ISOLATED", "1")
+            .env("TMPDIR", parent.path())
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "nested test failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return Ok(());
+    }
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/component-diff");
+    let repo = support::git_fixture(&fixture)?;
+    let result = diff(repo.path(), &[])?;
+    assert!(
+        result["added"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+            || result["changed"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+            || result["removed"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+    );
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn component_diff_does_not_materialize_non_utf8_paths_outside_the_root() -> Result<()> {
+    use std::os::unix::ffi::OsStringExt;
+
+    if support::isolated_test(
+        "component_diff_does_not_materialize_non_utf8_paths_outside_the_root",
+    )? {
+        return Ok(());
+    }
+    let repo = tempfile::tempdir()?;
+    let root = repo.path();
+    support::git(root, &["init", "-b", "main"])?;
+    fs::create_dir(root.join("ui"))?;
+    fs::write(
+        root.join("ui/Views.tsx"),
+        "export function Screen() { return <main />; }\n",
+    )?;
+    support::git(root, &["add", "--all"])?;
+    support::git(root, &["commit", "-m", "Component project"])?;
+    support::git(root, &["checkout", "-b", "topic"])?;
+    fs::create_dir(root.join("outside"))?;
+    let non_utf8 = root.join(std::ffi::OsString::from_vec(b"outside/\xff.tsx".to_vec()));
+    fs::write(non_utf8, "not part of the selected project")?;
+    support::git(root, &["add", "--all"])?;
+    support::git(root, &["commit", "-m", "Non-UTF-8 path outside project"])?;
+
+    let result = diff(&root.join("ui"), &[])?;
+    assert_eq!(result, json!({"added": [], "changed": [], "removed": []}));
+    Ok(())
+}
+
+#[test]
+fn component_diff_honors_committed_gitignore_rules() -> Result<()> {
+    if support::isolated_test("component_diff_honors_committed_gitignore_rules")? {
+        return Ok(());
+    }
+    let repo = tempfile::tempdir()?;
+    let root = repo.path();
+    support::git(root, &["init", "-b", "main"])?;
+    fs::create_dir(root.join("ui"))?;
+    fs::write(root.join(".gitignore"), "Generated.tsx\n")?;
+    fs::write(
+        root.join("ui/Generated.tsx"),
+        "export function Broken() { return <; }\n",
+    )?;
+    fs::write(
+        root.join("ui/Visible.tsx"),
+        "export function Visible() { return <main />; }\n",
+    )?;
+    support::git(root, &["add", ".gitignore", "ui/Visible.tsx"])?;
+    support::git(root, &["add", "-f", "ui/Generated.tsx"])?;
+    support::git(root, &["commit", "-m", "Committed ignore rules"])?;
+    support::git(root, &["checkout", "-b", "topic"])?;
+    fs::write(
+        root.join("ui/Visible.tsx"),
+        "export function Visible() { return <section />; }\n",
+    )?;
+    support::git(root, &["add", "ui/Visible.tsx"])?;
+    support::git(root, &["commit", "-m", "Change visible component"])?;
+
+    let result = diff(&root.join("ui"), &[])?;
+    assert_eq!(result["added"], json!([]));
+    assert_eq!(result["removed"], json!([]));
+    assert_eq!(result["changed"].as_array().unwrap().len(), 1);
+    assert_eq!(result["changed"][0]["binding"], "Visible");
+    let output = query(&root.join("ui"), &[])?;
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    Ok(())
+}

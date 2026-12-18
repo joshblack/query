@@ -1,10 +1,10 @@
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Component, Path, PathBuf},
 };
 
-use crate::{ModuleId, Pagination, Position, Project, ProjectComponent};
+use crate::{ComponentProps, ModuleId, Project, ProjectComponent, components::ComponentInspection};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
@@ -113,39 +113,73 @@ pub fn diff_components(root: &Path, base: Option<&str>, head: &str) -> Result<Co
     let snapshots = snapshot::tempdir().context("create temporary Git snapshots")?;
     let before_root = snapshots.path().join("before");
     let after_root = snapshots.path().join("after");
-    snapshot::materialize(&repo, &base, &before_root)?;
-    snapshot::materialize(&repo, &head, &after_root)?;
-    let before = open_project(&before_root.join(scope))?;
-    let after = open_project(&after_root.join(scope))?;
-    let (mut before_rows, before_errors) =
-        components(before.as_ref()).with_context(|| format!("analyze {base}"))?;
-    let (after_rows, after_errors) =
-        components(after.as_ref()).with_context(|| format!("analyze {head}"))?;
-    for (revision, errors, other_errors) in [
-        (&base, &before_errors, &after_errors),
-        (&head, &after_errors, &before_errors),
+    snapshot::materialize(&repo, &base, scope, &before_root)?;
+    snapshot::materialize(&repo, &head, scope, &after_root)?;
+    let before_project_root = before_root.join(scope);
+    let after_project_root = after_root.join(scope);
+    let before = open_project(&before_project_root, &before_root)?;
+    let after = open_project(&after_project_root, &after_root)?;
+    let before_snapshot = components(before.as_ref()).with_context(|| format!("analyze {base}"))?;
+    let after_snapshot = components(after.as_ref()).with_context(|| format!("analyze {head}"))?;
+    let shared_invalid = shared_invalid_modules(
+        before.as_ref(),
+        after.as_ref(),
+        &before_snapshot.invalid_modules,
+        &after_snapshot.invalid_modules,
+    )?;
+    for (revision, errors) in [
+        (&base, &before_snapshot.invalid_modules),
+        (&head, &after_snapshot.invalid_modules),
     ] {
         let differences: Vec<_> = errors
-            .difference(other_errors)
-            .map(String::as_str)
+            .iter()
+            .filter(|(path, _)| !shared_invalid.contains_key(*path))
+            .map(|(_, diagnostic)| diagnostic.as_str())
             .collect();
         if !differences.is_empty() {
             bail!("analyze {revision}:\n{}", differences.join("\n"));
         }
     }
+    let ignored_modules: BTreeSet<_> = shared_invalid.keys().cloned().collect();
     let mut diff = ComponentDiff {
-        diagnostics: before_errors.into_iter().collect(),
+        diagnostics: shared_invalid.values().cloned().collect(),
         ..ComponentDiff::default()
     };
-    for (component, after_row) in after_rows {
+    let mut before_rows = before_snapshot.rows;
+    let mut matched = Vec::new();
+    for (component, after_row) in after_snapshot.rows {
         let Some(before_row) = before_rows.remove(&component) else {
             diff.added.push(component);
             continue;
         };
+        matched.push((component, before_row, after_row));
+    }
+    let before_refs: Vec<_> = matched.iter().map(|(_, row, _)| row).collect();
+    let after_refs: Vec<_> = matched.iter().map(|(_, _, row)| row).collect();
+    let (before_project, after_project, before_inspections, after_inspections) =
+        if matched.is_empty() {
+            (None, None, HashMap::new(), HashMap::new())
+        } else {
+            let before_project = before.as_ref().context("missing base project")?;
+            let after_project = after.as_ref().context("missing head project")?;
+            (
+                Some(before_project),
+                Some(after_project),
+                before_project.inspect_components_for_diff(&before_refs, &ignored_modules)?,
+                after_project.inspect_components_for_diff(&after_refs, &ignored_modules)?,
+            )
+        };
+    for (component, before_row, after_row) in matched {
         let changed = compare_component(
             component,
-            (before.as_ref().context("missing base project")?, before_row),
-            (after.as_ref().context("missing head project")?, after_row),
+            before_project.context("missing base project")?,
+            before_inspections
+                .get(&before_row.id)
+                .context("missing base component inspection")?,
+            after_project.context("missing head project")?,
+            after_inspections
+                .get(&after_row.id)
+                .context("missing head component inspection")?,
         )?;
         if changed.source_changed
             || changed.render.is_some()
@@ -162,9 +196,9 @@ pub fn diff_components(root: &Path, base: Option<&str>, head: &str) -> Result<Co
     Ok(diff)
 }
 
-fn open_project(root: &Path) -> Result<Option<Project>> {
+fn open_project(root: &Path, snapshot_root: &Path) -> Result<Option<Project>> {
     match fs::metadata(root) {
-        Ok(metadata) if metadata.is_dir() => Ok(Some(Project::open_confined(root)?)),
+        Ok(metadata) if metadata.is_dir() => Ok(Some(Project::open_confined(root, snapshot_root)?)),
         Ok(_) => Ok(None),
         Err(error)
             if matches!(
@@ -180,11 +214,19 @@ fn open_project(root: &Path) -> Result<Option<Project>> {
 
 type Components = BTreeMap<DiffComponent, ProjectComponent>;
 
-fn components(project: Option<&Project>) -> Result<(Components, BTreeSet<String>)> {
+struct ComponentSnapshot {
+    rows: Components,
+    invalid_modules: BTreeMap<String, String>,
+}
+
+fn components(project: Option<&Project>) -> Result<ComponentSnapshot> {
     let Some(project) = project else {
-        return Ok((Components::new(), BTreeSet::new()));
+        return Ok(ComponentSnapshot {
+            rows: Components::new(),
+            invalid_modules: BTreeMap::new(),
+        });
     };
-    let list = project.list_project_components(Pagination::default())?;
+    let (list, invalid_modules) = project.list_project_components_for_diff()?;
     let rows = list
         .page
         .rows
@@ -199,46 +241,61 @@ fn components(project: Option<&Project>) -> Result<(Components, BTreeSet<String>
             )
         })
         .collect();
-    Ok((rows, list.diagnostics.into_iter().collect()))
+    Ok(ComponentSnapshot {
+        rows,
+        invalid_modules,
+    })
+}
+
+fn shared_invalid_modules(
+    before: Option<&Project>,
+    after: Option<&Project>,
+    before_errors: &BTreeMap<String, String>,
+    after_errors: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>> {
+    let (Some(before), Some(after)) = (before, after) else {
+        return Ok(BTreeMap::new());
+    };
+    let mut shared = BTreeMap::new();
+    for (path, diagnostic) in before_errors {
+        if after_errors.contains_key(path)
+            && fs::read(before.root.join(path))? == fs::read(after.root.join(path))?
+        {
+            shared.insert(path.clone(), diagnostic.clone());
+        }
+    }
+    Ok(shared)
 }
 
 fn compare_component(
     component: DiffComponent,
-    before: (&Project, ProjectComponent),
-    after: (&Project, ProjectComponent),
+    before_project: &Project,
+    before: &ComponentInspection,
+    after_project: &Project,
+    after: &ComponentInspection,
 ) -> Result<ChangedComponent> {
-    let inspect = |(project, row): (&Project, ProjectComponent)| -> Result<_> {
-        let source = project.module_source(&row.module_id)?.source;
-        let start = byte_offset(&source, row.span.start)?;
-        let end = byte_offset(&source, row.span.end)?;
-        let definition = source[start..end].to_owned();
-        let render = serde_json::to_value(project.render_by_id(&row.id)?)?;
-        let props = props(project, &row)?;
-        let dependencies = project
-            .list_component_dependencies_by_id(&row.id, Some(1), Pagination::default())?
-            .rows
-            .into_iter()
-            .map(|dep| DiffComponent {
-                path: dep.path,
-                binding: dep.binding,
-            })
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        Ok((definition, render, props, dependencies))
-    };
     let context = || format!("compare {}#{}", component.path, component.binding);
-    let before_project = before.0;
-    let after_project = after.0;
-    let (old_source, old_render, old_props, old_dependencies) =
-        inspect(before).with_context(context)?;
-    let (new_source, new_render, new_props, new_dependencies) =
-        inspect(after).with_context(context)?;
+    let old_render = serde_json::to_value(&before.render).with_context(context)?;
+    let new_render = serde_json::to_value(&after.render).with_context(context)?;
+    let old_props = props_value(&before.props).with_context(context)?;
+    let new_props = props_value(&after.props).with_context(context)?;
+    let dependencies = |inspection: &ComponentInspection| {
+        inspection
+            .dependencies
+            .iter()
+            .map(|dependency| DiffComponent {
+                path: dependency.path.clone(),
+                binding: dependency.binding.clone(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let old_dependencies = dependencies(before);
+    let new_dependencies = dependencies(after);
     let old_props_key = comparable_props(before_project, &old_props).with_context(context)?;
     let new_props_key = comparable_props(after_project, &new_props).with_context(context)?;
     Ok(ChangedComponent {
         component,
-        source_changed: old_source != new_source,
+        source_changed: before.definition != after.definition,
         render: change(old_render, new_render),
         props: (old_props_key != new_props_key).then_some(Change {
             before: old_props,
@@ -246,6 +303,23 @@ fn compare_component(
         }),
         dependencies: change(old_dependencies, new_dependencies),
     })
+}
+
+fn props_value(props: &ComponentProps) -> Result<Value> {
+    let mut props = serde_json::to_value(props)?;
+    props
+        .as_object_mut()
+        .context("expected a props object")?
+        .remove("resolved");
+    for prop in props["props"]
+        .as_array_mut()
+        .context("missing declared props")?
+    {
+        prop.as_object_mut()
+            .context("expected a declared prop")?
+            .remove("span");
+    }
+    Ok(props)
 }
 
 fn comparable_props(project: &Project, props: &Value) -> Result<Value> {
@@ -282,46 +356,6 @@ fn normalize_module_origins(
         _ => {}
     }
     Ok(())
-}
-
-fn props(project: &Project, row: &ProjectComponent) -> Result<Value> {
-    let mut props = serde_json::to_value(project.declared_props_by_id(&row.id)?)?;
-    props
-        .as_object_mut()
-        .context("expected a props object")?
-        .remove("resolved");
-    // Locations change when the declaration is moved, even if the prop does not.
-    for prop in props["props"]
-        .as_array_mut()
-        .context("missing declared props")?
-    {
-        prop.as_object_mut()
-            .context("expected a declared prop")?
-            .remove("span");
-    }
-    Ok(props)
-}
-
-fn byte_offset(source: &str, position: Position) -> Result<usize> {
-    // Query reports one-based UTF-16 columns, not byte offsets.
-    let mut offset = 0;
-    for (line, text) in source.split_inclusive('\n').enumerate() {
-        if line + 1 == position.line {
-            let mut column = 1;
-            for (byte, ch) in text.char_indices() {
-                if column == position.column {
-                    return Ok(offset + byte);
-                }
-                column += ch.len_utf16();
-            }
-            if column == position.column {
-                return Ok(offset + text.len());
-            }
-            break;
-        }
-        offset += text.len();
-    }
-    bail!("component location is outside its module")
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use std::{
     cell::LazyCell,
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
 
@@ -284,6 +284,7 @@ pub(crate) struct ExportReader<'a> {
     reader: ModuleReader<'a>,
     modules: HashMap<String, Rc<Module>>,
     origin_paths: HashMap<String, HashMap<String, Option<String>>>,
+    ignored_modules: Option<&'a BTreeSet<String>>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -299,6 +300,20 @@ impl ExportReader<'_> {
             reader: ModuleReader::new(project),
             modules: HashMap::new(),
             origin_paths: HashMap::new(),
+            ignored_modules: None,
+        }
+    }
+
+    pub(crate) fn new_ignoring<'a>(
+        project: &'a Project,
+        ignored_modules: &'a BTreeSet<String>,
+    ) -> ExportReader<'a> {
+        ExportReader {
+            resolver: Resolver::new(project),
+            reader: ModuleReader::new(project),
+            modules: HashMap::new(),
+            origin_paths: HashMap::new(),
+            ignored_modules: Some(ignored_modules),
         }
     }
 
@@ -361,7 +376,11 @@ impl ExportReader<'_> {
         {
             return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
         }
-        if let Some(target) = target {
+        if let Some(target) = target
+            && !self
+                .ignored_modules
+                .is_some_and(|ignored| ignored.contains(&target))
+        {
             if !self.modules.contains_key(&target) {
                 let Some(source) = self.reader.read_resolved(&target)? else {
                     return Ok(None);

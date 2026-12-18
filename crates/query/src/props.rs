@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use anyhow::Result;
 use oxc_allocator::Allocator;
@@ -129,10 +129,12 @@ pub(crate) fn collect_props(
     program: &Program<'_>,
     source: &str,
     signature: Signature<'_, '_>,
+    ignored_modules: &BTreeSet<String>,
 ) -> Result<ComponentProps> {
     let mut props = Props {
         project,
         resolver: Resolver::new(project),
+        ignored_modules,
         active: HashSet::new(),
         type_parameters: Vec::new(),
         recording: 0,
@@ -240,6 +242,7 @@ enum Declared {
 struct Props<'a> {
     project: &'a Project,
     resolver: Resolver<'a>,
+    ignored_modules: &'a BTreeSet<String>,
     active: HashSet<(String, String, bool)>,
     type_parameters: Vec<HashSet<String>>,
     /// Builds type trees without collecting props while positive.
@@ -529,6 +532,12 @@ impl Props<'_> {
 
     fn import(&mut self, from: &str, specifier: &str, name: &str) -> Result<Declared> {
         let path = self.resolver.resolve(from, specifier)?;
+        if path
+            .as_ref()
+            .is_some_and(|path| self.ignored_modules.contains(path))
+        {
+            return Ok(Declared::Unresolved);
+        }
         let external = path
             .as_deref()
             .is_none_or(|path| path.split('/').any(|segment| segment == "node_modules"));

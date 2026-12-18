@@ -24,7 +24,19 @@ pub(super) fn tempdir() -> io::Result<tempfile::TempDir> {
 
 fn git(repo: &Path) -> Command {
     let mut command = Command::new("git");
-    command.current_dir(repo).env("GIT_NO_LAZY_FETCH", "1");
+    command
+        .current_dir(repo)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_NAMESPACE")
+        .env_remove("GIT_PREFIX")
+        .env_remove("GIT_CEILING_DIRECTORIES")
+        .env_remove("GIT_DISCOVERY_ACROSS_FILESYSTEM");
     command
 }
 
@@ -72,8 +84,46 @@ pub(super) fn commit(repo: &Path, revision: &str) -> Result<String> {
     .with_context(|| format!("resolve Git commit {revision:?}"))
 }
 
-pub(super) fn materialize(repo: &Path, revision: &str, destination: &Path) -> Result<()> {
-    let tree = git_bytes(repo, &["ls-tree", "-r", "-z", revision])?;
+pub(super) fn materialize(
+    repo: &Path,
+    revision: &str,
+    scope: &Path,
+    destination: &Path,
+) -> Result<()> {
+    let segments = scope
+        .components()
+        .filter_map(|component| match component {
+            Component::CurDir => None,
+            Component::Normal(name) => Some(
+                name.to_str()
+                    .context("project root is not valid UTF-8")
+                    .map(str::to_owned),
+            ),
+            _ => Some(Err(anyhow::anyhow!("invalid project root path"))),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let scope = segments.join("/");
+    let mut args = vec![
+        "--literal-pathspecs".to_owned(),
+        "ls-tree".to_owned(),
+        "-r".to_owned(),
+        "-z".to_owned(),
+        revision.to_owned(),
+        "--".to_owned(),
+    ];
+    if !scope.is_empty() {
+        args.push(scope.clone());
+        for depth in (0..segments.len()).rev() {
+            let ignore = if depth == 0 {
+                ".gitignore".to_owned()
+            } else {
+                format!("{}/.gitignore", segments[..depth].join("/"))
+            };
+            args.push(ignore);
+        }
+    }
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let tree = git_bytes(repo, &args)?;
     fs::create_dir(destination)?;
     // Read raw blobs, without running checkout filters or following committed symlinks.
     let mut child = git(repo)
@@ -155,17 +205,59 @@ fn safe_segment(segment: &str) -> bool {
     matches!(Path::new(segment).components().next(), Some(Component::Normal(name)) if name == segment)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use super::*;
+    use std::fs;
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_directory_is_private() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let snapshot = tempdir()?;
+        assert_eq!(
+            fs::metadata(snapshot.path())?.permissions().mode() & 0o777,
+            0o700
+        );
+        Ok(())
+    }
 
     #[test]
-    fn snapshot_directory_is_private() -> std::io::Result<()> {
-        let directory = super::tempdir()?;
-        assert_eq!(
-            fs::metadata(directory.path())?.permissions().mode() & 0o077,
-            0
-        );
+    fn materializes_only_the_selected_project_and_ancestor_ignore_files() -> Result<()> {
+        let repo = tempdir()?;
+        fs::create_dir(repo.path().join("ui"))?;
+        fs::create_dir(repo.path().join("outside"))?;
+        fs::write(repo.path().join(".gitignore"), "*.generated\n")?;
+        fs::write(
+            repo.path().join("ui/Views.tsx"),
+            "export const View = () => <div />;",
+        )?;
+        fs::write(repo.path().join("outside/Other.tsx"), "not in scope")?;
+        git_bytes(repo.path(), &["init", "-b", "main"])?;
+        git_bytes(repo.path(), &["add", "--all"])?;
+        git_bytes(
+            repo.path(),
+            &[
+                "-c",
+                "user.name=Query Test",
+                "-c",
+                "user.email=query@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "-m",
+                "Snapshot test",
+            ],
+        )?;
+        let revision = git_text(repo.path(), &["rev-parse", "HEAD"])?;
+
+        let snapshots = tempdir()?;
+        let destination = snapshots.path().join("tree");
+        materialize(repo.path(), &revision, Path::new("ui"), &destination)?;
+        assert!(destination.join(".gitignore").is_file());
+        assert!(destination.join("ui/Views.tsx").is_file());
+        assert!(!destination.join("outside/Other.tsx").exists());
         Ok(())
     }
 }

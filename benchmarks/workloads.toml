@@ -62,6 +62,13 @@ name = "primer-react/project-component-list"
 project = "primer-react"
 args = ["component", "list"]
 
+# Query-bench prepares `HEAD~1` and `HEAD` with the same pinned tree. This
+# measures snapshot creation and the full diff analysis on every run.
+[[workload]]
+name = "primer-react/component-diff"
+project = "primer-react"
+args = ["--root", "packages/react", "component", "diff", "--base", "HEAD~1", "--head", "HEAD"]
+
 # Isolate import resolution, barrel traversal, component discovery, and rendering.
 [[workload]]
 name = "primer-react/module-imports"
