@@ -11,8 +11,7 @@
   "files": [
     "bin",
     "index.cjs",
-    "index.d.ts",
-    "skills"
+    "index.d.ts"
   ],
   "bin": {
     "query": "./bin/query.cjs"

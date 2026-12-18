@@ -10,6 +10,20 @@ its structure as JSON by default. Use it instead of `grep` or reading many files
 when the answer depends on imports, exports, re-exports, JSX, or workspaces. It follows
 aliases, barrel files, and workspace links that text search misses.
 
+## Install
+
+Install from GitHub with the GitHub CLI:
+
+```bash
+gh skill install joshblack/query query-cli --allow-hidden-dirs
+```
+
+Or use skills.sh:
+
+```bash
+npx skills add joshblack/query --skill query-cli
+```
+
 ## Run it
 
 ```bash
