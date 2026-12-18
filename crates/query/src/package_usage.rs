@@ -708,6 +708,10 @@ fn dependent_modules<'a>(
         };
         let name = &binding.name;
         let direct = binding.members.as_ref().is_some_and(Vec::is_empty);
+        let source = match &target {
+            Target::Module(module) => Some(module.as_str()),
+            Target::Package(_) => entry.as_ref().map(|entry| entry.module),
+        };
         for (path, uses) in consumers {
             // A trace that returns to the entry module continues through the
             // selected public specifier, not every path to that file.
@@ -751,7 +755,11 @@ fn dependent_modules<'a>(
                     Consumer::Star { .. }
                         if name != "default"
                             && !exports.has_explicit_export(path, name)?
-                            && (!local_trace || exports.has_unambiguous_export(path, name)?) =>
+                            && (!local_trace
+                                || match source {
+                                    Some(source) => exports.star_forwards(path, source, name)?,
+                                    None => false,
+                                }) =>
                     {
                         modules.entry(path).or_default();
                         forward(binding.clone());

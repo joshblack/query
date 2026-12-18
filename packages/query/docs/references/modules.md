@@ -124,8 +124,8 @@ For a module with six exports, the first page is:
 Lists files that statically import or re-export a binding from a module, directly
 or through local re-exports. Pass the exported name (not the consumer's alias),
 or `default`. Named type imports and static namespace member reads count,
-including through namespace re-exports. A star re-export does not forward an
-ambiguous name.
+including destructuring (`const { format } = ns`) and reads through namespace
+re-exports. A star re-export does not forward an ambiguous name.
 Side-effect imports, dynamic imports, and computed namespace access do not count.
 
 ```ts

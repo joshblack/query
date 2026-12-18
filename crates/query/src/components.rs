@@ -656,9 +656,58 @@ impl<'a> ImportMemberPaths<'a, '_> {
             self.paths.entry(local).or_default().insert(members);
         }
     }
+
+    /// Records each static key that an object pattern reads, such as
+    /// `format` in `const { format: run } = tools`, including nested keys.
+    fn add_pattern(
+        &mut self,
+        root: &IdentifierReference<'a>,
+        pattern: &BindingPattern<'a>,
+        path: &mut Vec<&'a str>,
+    ) {
+        let pattern = match pattern {
+            BindingPattern::AssignmentPattern(assignment) => &assignment.left,
+            pattern => pattern,
+        };
+        let BindingPattern::ObjectPattern(object) = pattern else {
+            return;
+        };
+        for property in &object.properties {
+            let name = match &property.key {
+                PropertyKey::StaticIdentifier(key) if !property.computed => key.name.as_str(),
+                PropertyKey::StringLiteral(key) => {
+                    let Some(name) = key.value.as_str() else {
+                        continue;
+                    };
+                    name
+                }
+                _ => continue,
+            };
+            path.push(name);
+            self.add(root, path.iter().rev().copied().collect());
+            self.add_pattern(root, &property.value, path);
+            path.pop();
+        }
+    }
 }
 
 impl<'a> Visit<'a> for ImportMemberPaths<'a, '_> {
+    fn visit_variable_declarator(&mut self, declarator: &VariableDeclarator<'a>) {
+        if let Some(init) = &declarator.init {
+            let mut members = Vec::new();
+            let mut object = init.get_inner_expression();
+            while let Expression::StaticMemberExpression(member) = object {
+                members.push(member.property.name.as_str());
+                object = member.object.get_inner_expression();
+            }
+            if let Expression::Identifier(root) = object {
+                members.reverse();
+                self.add_pattern(root, &declarator.id, &mut members);
+            }
+        }
+        walk::walk_variable_declarator(self, declarator);
+    }
+
     fn visit_static_member_expression(&mut self, member: &StaticMemberExpression<'a>) {
         let mut members = vec![member.property.name.as_str()];
         let mut object = member.object.get_inner_expression();

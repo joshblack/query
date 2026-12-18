@@ -66,14 +66,77 @@ enum ExportOrigin {
 
 impl ExportOrigin {
     fn unresolved(path: &str, source: &str, name: &str) -> Self {
-        // Built-ins are the same module wherever they are imported from.
-        let scope = if source.starts_with("node:") {
-            ""
-        } else {
-            parent(path)
-        };
-        Self::Unresolved(scope.into(), source.into(), name.into())
+        // Built-ins are the same module wherever, and however, they are
+        // imported.
+        match builtin(source) {
+            Some(module) => Self::Unresolved(String::new(), format!("node:{module}"), name.into()),
+            None => Self::Unresolved(parent(path).into(), source.into(), name.into()),
+        }
     }
+}
+
+/// Node.js built-in modules that are also available without `node:`.
+const BUILTINS: &[&str] = &[
+    "assert",
+    "assert/strict",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "dns/promises",
+    "domain",
+    "events",
+    "fs",
+    "fs/promises",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "inspector/promises",
+    "module",
+    "net",
+    "os",
+    "path",
+    "path/posix",
+    "path/win32",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "readline/promises",
+    "repl",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "stream/web",
+    "string_decoder",
+    "sys",
+    "timers",
+    "timers/promises",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "util/types",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+];
+
+fn builtin(source: &str) -> Option<&str> {
+    source
+        .strip_prefix("node:")
+        .or_else(|| BUILTINS.contains(&source).then_some(source))
 }
 
 #[derive(Clone)]
@@ -433,10 +496,17 @@ impl ExportReader<'_> {
         )
     }
 
-    pub(crate) fn has_unambiguous_export(&mut self, path: &str, name: &str) -> Result<bool> {
+    /// Whether `barrel` exports `name` as the same binding that `source`
+    /// exports, so an `export * from source` in `barrel` forwards it.
+    pub(crate) fn star_forwards(&mut self, barrel: &str, source: &str, name: &str) -> Result<bool> {
+        let ExportResolution::Found(forwarded) =
+            self.export_origin(barrel, name, &mut ExportLookup::default())?
+        else {
+            return Ok(false);
+        };
         Ok(matches!(
-            self.export_origin(path, name, &mut ExportLookup::default())?,
-            ExportResolution::Found(_)
+            self.export_origin(source, name, &mut ExportLookup::default())?,
+            ExportResolution::Found(origin) if origin == forwarded
         ))
     }
 
@@ -544,12 +614,20 @@ impl ExportReader<'_> {
                     Binding::Remote { source, name } => {
                         return Ok(match self.resolver.resolve(path, source)? {
                             Some(target) => match self.export_origin(&target, name, lookup)? {
-                                // Package declarations can export through
-                                // forms that this reader does not inspect.
+                                // A source that cannot be inspected, or a
+                                // package declaration that can export through
+                                // forms this reader does not read, is the
+                                // binding's origin as far as we can tell.
+                                ExportResolution::Unknown => ExportResolution::Found(
+                                    ExportOrigin::Binding(target, name.clone()),
+                                ),
                                 ExportResolution::Missing
                                     if target.split('/').any(|part| part == "node_modules") =>
                                 {
-                                    ExportResolution::Unknown
+                                    ExportResolution::Found(ExportOrigin::Binding(
+                                        target,
+                                        name.clone(),
+                                    ))
                                 }
                                 resolution => resolution,
                             },

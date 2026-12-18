@@ -773,11 +773,30 @@ fn local_export_trace_follows_namespaces_and_entrypoint_cycles() -> Result<()> {
             "loop-other.ts",
             "import * as loop from './loop'; loop.a.b.other();",
         ),
+        (
+            "destructure.ts",
+            "import * as ns from './source'; const { format: run } = ns; run();",
+        ),
+        (
+            "nested-destructure.ts",
+            "import * as ns from './tools'; const { tools: { format: run } = {} } = ns; run();",
+        ),
+        (
+            "destructure-other.ts",
+            "import * as ns from './tools'; const { tools: { other } } = ns; other();",
+        ),
     ])?;
     let project = query::Project::open(read.path())?;
     assert_eq!(
         module_export_dependents(&project, "source.ts", "format")?,
-        ["loop-user.ts", "loop.ts", "parenthesized.ts", "tools.ts"]
+        [
+            "destructure.ts",
+            "loop-user.ts",
+            "loop.ts",
+            "nested-destructure.ts",
+            "parenthesized.ts",
+            "tools.ts"
+        ]
     );
 
     let entry = export_trace_project(&[
@@ -868,6 +887,20 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
         ("missing.ts", "export { missing } from './source';"),
         ("broken.ts", "export const value = "),
         ("unreadable.ts", "export { value } from './broken';"),
+        ("unreadable-barrel.ts", "export * from './unreadable';"),
+        (
+            "unreadable-user.ts",
+            "import { value } from './unreadable-barrel'; value;",
+        ),
+        ("other-value.ts", "export const value = 1;"),
+        (
+            "shadow-barrel.ts",
+            "export * from './unreadable'; export * from './other-value';",
+        ),
+        (
+            "shadow-user.ts",
+            "import { value } from './shadow-barrel'; value;",
+        ),
         (
             "linked-barrel.ts",
             "export * from './source'; export * from './linked';",
@@ -886,6 +919,15 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
             "fs-user.ts",
             "import { readFile } from './fs-barrel'; readFile;",
         ),
+        ("bare-fs.ts", "export { readFile } from 'fs';"),
+        (
+            "mixed-fs-barrel.ts",
+            "export * from './left/fs'; export * from './bare-fs';",
+        ),
+        (
+            "mixed-fs-user.ts",
+            "import { readFile } from './mixed-fs-barrel'; readFile;",
+        ),
     ])?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(
@@ -896,20 +938,26 @@ fn local_export_trace_checks_reexport_sources() -> Result<()> {
 
     // A name that an inspected source does not export is an error.
     assert!(module_export_dependents(&project, "missing.ts", "missing").is_err());
-    // A source that cannot be inspected still allows its explicit export.
+    // A source that cannot be inspected still allows its explicit export,
+    // which a star export forwards only while no other source shadows it.
     assert_eq!(
         module_export_dependents(&project, "unreadable.ts", "value")?,
-        Vec::<String>::new()
+        ["unreadable-barrel.ts", "unreadable-user.ts"]
     );
     // A resolver candidate outside the project provides no exports.
     assert_eq!(
         module_export_dependents(&project, "source.ts", "format")?,
         ["linked-barrel.ts", "linked-user.ts"]
     );
-    // A built-in is one module wherever it is imported from.
+    // A built-in is one module wherever, and however, it is imported.
     assert_eq!(
         module_export_dependents(&project, "left/fs.ts", "readFile")?,
-        ["fs-barrel.ts", "fs-user.ts"]
+        [
+            "fs-barrel.ts",
+            "fs-user.ts",
+            "mixed-fs-barrel.ts",
+            "mixed-fs-user.ts"
+        ]
     );
     Ok(())
 }
