@@ -26,26 +26,25 @@ type CallResult =
       message: string;
     };
 
+type Query = Exclude<keyof typeof Native, "nodeParents">;
+type QueryOptions = Parameters<(typeof Native)[Query]>[0];
+
 /**
- * Calls a binding function once per project commit and arguments. Failures
+ * Calls a binding function once per project commit and options. Failures
  * come back as values because errors lose their messages across the cache.
  */
 async function callBinding(
-  root: string,
   revision: string,
-  name: string,
-  args: string,
+  name: Query,
+  options: QueryOptions,
 ): Promise<CallResult> {
   "use cache";
   cacheLife("max");
   try {
-    const fn = native()[name as keyof typeof Native] as (
-      root: string,
-      ...args: Array<unknown>
-    ) => Promise<unknown>;
+    const fn = native()[name] as (options: QueryOptions) => Promise<unknown>;
     return {
       ok: true,
-      value: await fn(root, ...(JSON.parse(args) as Array<unknown>)),
+      value: await fn(options),
     };
   } catch (error) {
     return {
@@ -87,8 +86,8 @@ const binding = cache(async (root: string): Promise<typeof Native> => {
       if (typeof name !== "string" || typeof value !== "function" || name === "nodeParents") {
         return value;
       }
-      return async (callRoot: string, ...args: Array<unknown>) => {
-        const result = await callBinding(callRoot, revision, name, JSON.stringify(args));
+      return async (options: QueryOptions) => {
+        const result = await callBinding(revision, name as Query, options);
         if (!result.ok) {
           throw new Error(result.message);
         }
@@ -99,11 +98,17 @@ const binding = cache(async (root: string): Promise<typeof Native> => {
 });
 
 export function nodeParents(id: string) {
-  return native().nodeParents(id);
+  return native().nodeParents({
+    id,
+  });
 }
 
 export const projectWorkspaces = cache(async (root: string) => {
-  const { rows } = await (await binding(root)).listWorkspaces(root);
+  const { rows } = await (
+    await binding(root)
+  ).listWorkspaces({
+    root,
+  });
   return rows;
 });
 
@@ -117,17 +122,30 @@ export const projectWorkspaceIds = cache(async (root: string): Promise<ReadonlyS
 });
 
 export const lookupWorkspace = cache(async (project: Project, selector: string) => {
-  return (await binding(project.root)).lookupWorkspace(project.root, selector);
+  return (await binding(project.root)).lookupWorkspace({
+    root: project.root,
+    workspace: selector,
+  });
 });
 
 /** Finds the path of a module from its ID, or from its path for modules in `node_modules`. */
 export const lookupModulePath = cache(async (project: Project, module: string) => {
-  const { path } = await (await binding(project.root)).moduleSource(project.root, module);
+  const { path } = await (
+    await binding(project.root)
+  ).moduleSource({
+    root: project.root,
+    module,
+  });
   return path;
 });
 
 export const lookupComponent = cache(async (project: Project, module: string, id: string) => {
-  const { rows } = await (await binding(project.root)).listModuleComponents(project.root, module);
+  const { rows } = await (
+    await binding(project.root)
+  ).listModuleComponents({
+    root: project.root,
+    module,
+  });
   return rows.find((row) => {
     return row.id === id;
   });
@@ -136,7 +154,10 @@ export const lookupComponent = cache(async (project: Project, module: string, id
 export const lookupEntrypoint = cache(async (project: Project, workspace: string, id: string) => {
   const { rows } = await (
     await binding(project.root)
-  ).listWorkspaceEntrypoints(project.root, workspace);
+  ).listWorkspaceEntrypoints({
+    root: project.root,
+    workspace,
+  });
   return rows.find((row) => {
     return row.id === id;
   });
@@ -146,8 +167,12 @@ export const lookupEntrypoint = cache(async (project: Project, workspace: string
 export const componentUsage = cache(async (project: Project) => {
   const query = await binding(project.root);
   const [components, reuse] = await Promise.all([
-    query.listProjectComponents(project.root),
-    query.listComponentReuse(project.root),
+    query.listProjectComponents({
+      root: project.root,
+    }),
+    query.listComponentReuse({
+      root: project.root,
+    }),
   ]);
   const counts = new Map(
     reuse.rows.flatMap(({ id, consumers }) => {
@@ -159,18 +184,29 @@ export const componentUsage = cache(async (project: Project) => {
   });
 });
 
-export async function listProjectComponents(project: Project, options?: Native.PageOptions) {
-  return (await binding(project.root)).listProjectComponents(project.root, options);
+export async function listProjectComponents(
+  project: Project,
+  options?: Pick<Native.ProjectPageOptions, "page" | "pageSize">,
+) {
+  return (await binding(project.root)).listProjectComponents({
+    root: project.root,
+    ...options,
+  });
 }
 
 export async function listStyleImpact(
   project: Project,
   stylesheet: string,
   selector: string,
-  options?: Native.StyleImpactOptions,
+  options?: Omit<Native.StyleImpactOptions, "root" | "stylesheet" | "selector">,
 ) {
   const query = await binding(project.root);
-  return query.listStyleImpact(project.root, stylesheet, selector, options);
+  return query.listStyleImpact({
+    root: project.root,
+    stylesheet,
+    selector,
+    ...options,
+  });
 }
 
 export async function queryLocalProject(

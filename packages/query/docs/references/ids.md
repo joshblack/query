@@ -24,11 +24,11 @@ IDs are hashes of project-relative paths, subpaths, and bindings:
 
 ## Finding parents with `nodeParents`
 
-`nodeParents` returns the owning workspace and module of an ID without opening
-the project. It runs synchronously.
+Pass `{ id }` to `nodeParents` to get the owning workspace and module without
+opening the project. It runs synchronously and does not take `root`.
 
 ```ts
-function nodeParents(id: string): {
+function nodeParents(options: { id: string }): {
   workspaceId?: string;
   moduleId?: string;
 };
@@ -37,13 +37,19 @@ function nodeParents(id: string): {
 ```ts
 import { nodeParents } from "@joshblack/query";
 
-nodeParents("c_OxtEyuHeqVAMyqKJ2NU3h0iWyU_0Hoh_A");
+nodeParents({
+  id: "c_OxtEyuHeqVAMyqKJ2NU3h0iWyU_0Hoh_A",
+});
 // { workspaceId: "w_OxtEyuHeqVA", moduleId: "m_OxtEyuHeqVAMyqKJ2NU3h0" }
 
-nodeParents("m_OxtEyuHeqVAMyqKJ2NU3h0");
+nodeParents({
+  id: "m_OxtEyuHeqVAMyqKJ2NU3h0",
+});
 // { workspaceId: "w_OxtEyuHeqVA" }
 
-nodeParents("w_OxtEyuHeqVA");
+nodeParents({
+  id: "w_OxtEyuHeqVA",
+});
 // {}
 ```
 
@@ -58,8 +64,8 @@ nodeParents("w_OxtEyuHeqVA");
 A module outside every workspace has no `workspaceId`. A module in an
 installed package (under `node_modules`) gets a `workspaceId` for its package
 directory instead. That ID is not a project workspace, so workspace queries
-reject it. `nodeParents` never throws; anything that is not a valid ID returns
-`{}`.
+reject it. A string that is not a valid ID returns `{}`. Missing or non-string
+`id` fields throw an error.
 
 Pass the returned IDs to `lookupWorkspace`, `listWorkspaceModules`,
 `moduleSource`, and other queries to walk up from a result.

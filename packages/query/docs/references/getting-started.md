@@ -45,7 +45,7 @@ import { listWorkspaces, nodeParents } from "@joshblack/query";
 const { listWorkspaces, nodeParents } = require("@joshblack/query");
 ```
 
-Types come from `index.d.ts`. Option and result types such as `PageOptions`,
+Types come from `index.d.ts`. Option and result types such as `ProjectPageOptions`,
 `WorkspacePage`, and `Workspace` are exported as types:
 
 ```ts
@@ -54,13 +54,15 @@ import type { Workspace } from "@joshblack/query";
 
 ## 3. Run a first query
 
-Pass the project root (the directory with the root `package.json`). A relative
-root resolves against `process.cwd()`.
+Pass an object with `root`, the directory with the root `package.json`. A
+relative root resolves against `process.cwd()`.
 
 ```ts
 import { listWorkspaceModules, listWorkspaces } from "@joshblack/query";
 
-const data = await listWorkspaces("/path/to/project");
+const data = await listWorkspaces({
+  root: "/path/to/project",
+});
 ```
 
 For a monorepo with a few packages, `data` looks like this:
@@ -112,7 +114,10 @@ if (!workspace) {
   throw new Error("Expected the packages/t1 workspace");
 }
 
-const modules = await listWorkspaceModules("/path/to/project", workspace.id);
+const modules = await listWorkspaceModules({
+  root: "/path/to/project",
+  workspace: workspace.id,
+});
 ```
 
 ```json

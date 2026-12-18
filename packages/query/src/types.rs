@@ -39,83 +39,164 @@ fn int(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// Selects one page of a list. Omit `page` to return every row.
-#[napi(object, object_to_js = false)]
-#[derive(Default)]
-pub struct PageOptions {
-    /// The 1-based page to return.
-    pub page: Option<f64>,
-    /// The number of rows per page. Defaults to 10 and requires `page`.
-    pub page_size: Option<f64>,
+macro_rules! paged_options {
+    ($(#[$doc:meta])* $name:ident { $($fields:tt)* }) => {
+        $(#[$doc])*
+        #[napi(object, object_to_js = false)]
+        pub struct $name {
+            /// The project directory, absolute or relative to the current working directory.
+            pub root: String,
+            $($fields)*
+            /// The 1-based page to return. Omit to return every row.
+            pub page: Option<f64>,
+            /// The number of rows per page. Defaults to 10 and requires `page`.
+            pub page_size: Option<f64>,
+        }
+    };
 }
 
-/// Limits a dependency walk and selects one page of its rows.
 #[napi(object, object_to_js = false)]
-#[derive(Default)]
-pub struct DependencyOptions {
+pub struct WorkspaceOptions {
+    pub root: String,
+    /// A workspace ID, package name, or project-relative path.
+    pub workspace: String,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct ModuleSourceOptions {
+    pub root: String,
+    /// A module ID or project-relative path.
+    pub module: String,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct ComponentOptions {
+    pub root: String,
+    /// A component ID or `module#binding`.
+    pub component: String,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct NodeParentsOptions {
+    /// An opaque module, component, or entrypoint ID.
+    pub id: String,
+}
+
+paged_options!(ProjectPageOptions {});
+
+paged_options!(WorkspacePageOptions {
+    pub workspace: String,
+});
+
+paged_options!(WorkspaceEntrypointOptions {
+    pub entrypoint: String,
+});
+
+paged_options!(WorkspaceEntrypointExportDependentsOptions {
+    pub entrypoint: String,
+    pub imported: String,
+});
+
+paged_options!(ModulePageOptions {
+    pub module: String,
+});
+
+paged_options!(ModuleExportDependentsOptions {
+    pub module: String,
+    pub imported: String,
+});
+
+paged_options!(ModuleDependencyOptions {
+    pub module: String,
+    /// The most import hops to follow. Omit to walk every dependency.
+    pub max_depth: Option<f64>,
+});
+
+paged_options!(ComponentDependencyOptions {
+    /// A component ID, `module#binding`, or a module selector.
+    pub component: String,
     /// The most reference hops to follow. Omit to walk every dependency.
     pub max_depth: Option<f64>,
-    /// The 1-based page to return.
-    pub page: Option<f64>,
-    /// The number of rows per page. Defaults to 10 and requires `page`.
-    pub page_size: Option<f64>,
+});
+
+paged_options! {
+    /// Narrows a component impact analysis and selects one page of its rows.
+    ComponentImpactOptions {
+        /// A component ID, `module#binding`, or component name.
+        pub component: String,
+        /// The package that exports the component, such as `@primer/react`.
+        pub package: Option<String>,
+        /// Only count render sites that pass this prop.
+        pub prop: Option<String>,
+        /// Trace this string value through wrappers. Requires `prop`.
+        pub value: Option<String>,
+    }
 }
 
-/// Narrows a component impact analysis and selects one page of its rows.
-#[napi(object, object_to_js = false)]
-#[derive(Default)]
-pub struct ComponentImpactOptions {
+paged_options!(ComponentImpactsOptions {
+    /// Component IDs, `module#binding` selectors, or component names.
+    pub components: Vec<String>,
     /// The package that exports the component, such as `@primer/react`.
     pub package: Option<String>,
     /// Only count render sites that pass this prop.
     pub prop: Option<String>,
     /// Trace this string value through wrappers. Requires `prop`.
     pub value: Option<String>,
-    /// The 1-based page to return.
-    pub page: Option<f64>,
-    /// The number of rows per page. Defaults to 10 and requires `page`.
-    pub page_size: Option<f64>,
+});
+
+paged_options! {
+    /// Selects public component exports from one package or workspace.
+    ComponentExportCandidateOptions {
+        pub exported_name: String,
+        /// Search every installed version of this package in the project.
+        pub package: Option<String>,
+        /// Search public entrypoints from this workspace.
+        pub workspace: Option<String>,
+    }
 }
 
-/// Selects public component exports from one package or workspace.
-#[napi(object, object_to_js = false)]
-#[derive(Default)]
-pub struct ComponentExportCandidateOptions {
-    /// Search every installed version of this package in the project.
-    pub package: Option<String>,
-    /// Search public entrypoints from this workspace.
-    pub workspace: Option<String>,
-    /// The 1-based page to return.
-    pub page: Option<f64>,
-    /// The number of rows per page. Defaults to 10 and requires `page`.
-    pub page_size: Option<f64>,
-}
+paged_options!(StyleImpactOptions {
+    pub stylesheet: String,
+    pub selector: String,
+    /// Limit matching to a CSS property as declared.
+    pub property: Option<String>,
+});
 
-/// Selects evidence and controls completeness for an exact package export impact report.
-#[napi(object, object_to_js = false)]
-#[derive(Default)]
-pub struct PackageExportImpactOptions {
+paged_options!(PackageVersionOptions {
+    pub name: String,
+    pub version: String,
+});
+
+paged_options!(PackageEntrypointOptions {
+    pub name: String,
+    pub version: String,
+    pub subpath: String,
+});
+
+paged_options!(PackageExportOptions {
+    pub name: String,
+    pub version: String,
+    pub subpath: String,
+    pub imported: String,
+});
+
+paged_options!(PackageExportImpactOptions {
+    pub name: String,
+    pub version: String,
+    pub subpath: String,
+    pub imported: String,
     /// Only match render sites that pass this prop, including possible prop spreads.
     pub prop: Option<String>,
     /// Fail when the export cannot be resolved or any module is skipped.
     pub strict: Option<bool>,
-    /// The 1-based page to return.
-    pub page: Option<f64>,
-    /// The number of rows per page. Defaults to 10 and requires `page`.
-    pub page_size: Option<f64>,
-}
+});
 
-/// Narrows used package exports to one subpath and selects one page of its rows.
-#[napi(object, object_to_js = false)]
-#[derive(Default)]
-pub struct UsedPackageExportsOptions {
+paged_options!(UsedPackageExportsOptions {
+    pub name: String,
+    pub version: String,
     /// The public subpath, such as `.` or `./button`.
     pub subpath: Option<String>,
-    /// The 1-based page to return.
-    pub page: Option<f64>,
-    /// The number of rows per page. Defaults to 10 and requires `page`.
-    pub page_size: Option<f64>,
-}
+});
 
 #[napi(object, object_from_js = false)]
 pub struct Position {
@@ -814,15 +895,6 @@ pub struct PackageExportImpactReport {
     pub trace_sites: PackageExportTraceSitePage,
     pub components: super::ComponentImpactPage,
     pub sites: ComponentImpactSitePage,
-}
-
-#[derive(Default)]
-#[napi(object, object_to_js = false)]
-pub struct StyleImpactOptions {
-    /// Limit matching to a CSS property as declared.
-    pub property: Option<String>,
-    pub page: Option<f64>,
-    pub page_size: Option<f64>,
 }
 
 #[napi(object, object_from_js = false)]

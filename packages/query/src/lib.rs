@@ -282,9 +282,8 @@ fn component<'a>(project: &Project, component: &'a str) -> Result<ComponentSelec
 
 /// Lists the workspaces in a project, starting with the root workspace.
 #[napi]
-pub fn list_workspaces(root: String, options: Option<PageOptions>) -> AsyncTask<WorkspacePageTask> {
-    let options = options.unwrap_or_default();
-    WorkspacePageTask::spawn(root, move |project| {
+pub fn list_workspaces(options: ProjectPageOptions) -> AsyncTask<WorkspacePageTask> {
+    WorkspacePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_workspaces(paging.pagination())?;
         Ok(WorkspacePage::new(
@@ -298,24 +297,21 @@ pub fn list_workspaces(root: String, options: Option<PageOptions>) -> AsyncTask<
 
 /// Finds a workspace by its ID, `package.json` name, or project-relative path.
 #[napi]
-pub fn lookup_workspace(root: String, selector: String) -> AsyncTask<WorkspaceTask> {
-    WorkspaceTask::spawn(root, move |project| {
-        Ok(project.lookup_workspace(&selector)?.into())
+pub fn lookup_workspace(options: WorkspaceOptions) -> AsyncTask<WorkspaceTask> {
+    WorkspaceTask::spawn(options.root, move |project| {
+        Ok(project.lookup_workspace(&options.workspace)?.into())
     })
 }
 
 /// Lists the modules that a workspace owns.
 #[napi]
-pub fn list_workspace_modules(
-    root: String,
-    workspace: String,
-    options: Option<PageOptions>,
-) -> AsyncTask<WorkspaceModulePageTask> {
-    let options = options.unwrap_or_default();
-    WorkspaceModulePageTask::spawn(root, move |project| {
+pub fn list_workspace_modules(options: WorkspacePageOptions) -> AsyncTask<WorkspaceModulePageTask> {
+    WorkspaceModulePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project
-            .list_workspace_modules(&workspace_id(project, &workspace)?, paging.pagination())?;
+        let list = project.list_workspace_modules(
+            &workspace_id(project, &options.workspace)?,
+            paging.pagination(),
+        )?;
         Ok(WorkspaceModulePage::new(
             &paging,
             list,
@@ -328,15 +324,14 @@ pub fn list_workspace_modules(
 /// Lists the components defined in a workspace's modules.
 #[napi]
 pub fn list_workspace_components(
-    root: String,
-    workspace: String,
-    options: Option<PageOptions>,
+    options: WorkspacePageOptions,
 ) -> AsyncTask<ProjectComponentPageTask> {
-    let options = options.unwrap_or_default();
-    ProjectComponentPageTask::spawn(root, move |project| {
+    ProjectComponentPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let result = project
-            .list_workspace_components(&workspace_id(project, &workspace)?, paging.pagination())?;
+        let result = project.list_workspace_components(
+            &workspace_id(project, &options.workspace)?,
+            paging.pagination(),
+        )?;
         Ok(ProjectComponentPage::new(
             &paging,
             result.page,
@@ -349,15 +344,12 @@ pub fn list_workspace_components(
 /// Lists the dependencies a workspace declares in its `package.json`.
 #[napi]
 pub fn list_workspace_dependencies(
-    root: String,
-    workspace: String,
-    options: Option<PageOptions>,
+    options: WorkspacePageOptions,
 ) -> AsyncTask<WorkspaceDependencyPageTask> {
-    let options = options.unwrap_or_default();
-    WorkspaceDependencyPageTask::spawn(root, move |project| {
+    WorkspaceDependencyPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_workspace_dependencies(
-            &workspace_id(project, &workspace)?,
+            &workspace_id(project, &options.workspace)?,
             paging.pagination(),
         )?;
         Ok(WorkspaceDependencyPage::new(
@@ -371,16 +363,13 @@ pub fn list_workspace_dependencies(
 
 /// Lists the installed packages a workspace resolves through the lockfile.
 #[napi]
-pub fn list_workspace_packages(
-    root: String,
-    workspace: String,
-    options: Option<PageOptions>,
-) -> AsyncTask<PackagePageTask> {
-    let options = options.unwrap_or_default();
-    PackagePageTask::spawn(root, move |project| {
+pub fn list_workspace_packages(options: WorkspacePageOptions) -> AsyncTask<PackagePageTask> {
+    PackagePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project
-            .list_workspace_packages(&workspace_id(project, &workspace)?, paging.pagination())?;
+        let list = project.list_workspace_packages(
+            &workspace_id(project, &options.workspace)?,
+            paging.pagination(),
+        )?;
         Ok(PackagePage::new(&paging, list, Vec::new(), Package::from))
     })
 }
@@ -388,15 +377,14 @@ pub fn list_workspace_packages(
 /// Lists the public entrypoints a workspace exposes through its `package.json`.
 #[napi]
 pub fn list_workspace_entrypoints(
-    root: String,
-    workspace: String,
-    options: Option<PageOptions>,
+    options: WorkspacePageOptions,
 ) -> AsyncTask<WorkspaceEntrypointPageTask> {
-    let options = options.unwrap_or_default();
-    WorkspaceEntrypointPageTask::spawn(root, move |project| {
+    WorkspaceEntrypointPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project
-            .list_workspace_entrypoints(&workspace_id(project, &workspace)?, paging.pagination())?;
+        let list = project.list_workspace_entrypoints(
+            &workspace_id(project, &options.workspace)?,
+            paging.pagination(),
+        )?;
         Ok(WorkspaceEntrypointPage::new(
             &paging,
             list,
@@ -409,15 +397,12 @@ pub fn list_workspace_entrypoints(
 /// Lists the exports of a workspace entrypoint, given its ID or `workspace#subpath`.
 #[napi]
 pub fn list_workspace_entrypoint_exports(
-    root: String,
-    entrypoint: String,
-    options: Option<PageOptions>,
+    options: WorkspaceEntrypointOptions,
 ) -> AsyncTask<ExportPageTask> {
-    let options = options.unwrap_or_default();
-    ExportPageTask::spawn(root, move |project| {
+    ExportPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_workspace_entrypoint_exports(
-            &entrypoint_id(project, &entrypoint)?,
+            &entrypoint_id(project, &options.entrypoint)?,
             paging.pagination(),
         )?;
         Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
@@ -427,17 +412,13 @@ pub fn list_workspace_entrypoint_exports(
 /// Lists the modules that use an export through a workspace's public entrypoint.
 #[napi]
 pub fn list_workspace_entrypoint_export_dependents(
-    root: String,
-    entrypoint: String,
-    imported: String,
-    options: Option<PageOptions>,
+    options: WorkspaceEntrypointExportDependentsOptions,
 ) -> AsyncTask<WorkspaceModulePageTask> {
-    let options = options.unwrap_or_default();
-    WorkspaceModulePageTask::spawn(root, move |project| {
+    WorkspaceModulePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let result = project.list_workspace_entrypoint_export_dependents(
-            &entrypoint_id(project, &entrypoint)?,
-            &imported,
+            &entrypoint_id(project, &options.entrypoint)?,
+            &options.imported,
             paging.pagination(),
         )?;
         Ok(WorkspaceModulePage::new(
@@ -451,38 +432,32 @@ pub fn list_workspace_entrypoint_export_dependents(
 
 /// Reads a module's source, given its ID or project-relative path.
 #[napi]
-pub fn module_source(root: String, module: String) -> AsyncTask<ModuleSourceTask> {
-    ModuleSourceTask::spawn(root, move |project| {
-        Ok(project.module_source(&module_id(project, &module)?)?.into())
+pub fn module_source(options: ModuleSourceOptions) -> AsyncTask<ModuleSourceTask> {
+    ModuleSourceTask::spawn(options.root, move |project| {
+        Ok(project
+            .module_source(&module_id(project, &options.module)?)?
+            .into())
     })
 }
 
 /// Lists a module's imports, given its ID or project-relative path.
 #[napi]
-pub fn list_module_imports(
-    root: String,
-    module: String,
-    options: Option<PageOptions>,
-) -> AsyncTask<ImportPageTask> {
-    let options = options.unwrap_or_default();
-    ImportPageTask::spawn(root, move |project| {
+pub fn list_module_imports(options: ModulePageOptions) -> AsyncTask<ImportPageTask> {
+    ImportPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_imports(&module_id(project, &module)?, paging.pagination())?;
+        let list =
+            project.list_imports(&module_id(project, &options.module)?, paging.pagination())?;
         Ok(ImportPage::new(&paging, list, Vec::new(), Import::from))
     })
 }
 
 /// Lists a module's exports, given its ID or project-relative path.
 #[napi]
-pub fn list_module_exports(
-    root: String,
-    module: String,
-    options: Option<PageOptions>,
-) -> AsyncTask<ExportPageTask> {
-    let options = options.unwrap_or_default();
-    ExportPageTask::spawn(root, move |project| {
+pub fn list_module_exports(options: ModulePageOptions) -> AsyncTask<ExportPageTask> {
+    ExportPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_exports(&module_id(project, &module)?, paging.pagination())?;
+        let list =
+            project.list_exports(&module_id(project, &options.module)?, paging.pagination())?;
         Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
     })
 }
@@ -490,17 +465,13 @@ pub fn list_module_exports(
 /// Lists the modules that import or re-export a binding, including through local re-exports.
 #[napi]
 pub fn list_module_export_dependents(
-    root: String,
-    module: String,
-    imported: String,
-    options: Option<PageOptions>,
+    options: ModuleExportDependentsOptions,
 ) -> AsyncTask<WorkspaceModulePageTask> {
-    let options = options.unwrap_or_default();
-    WorkspaceModulePageTask::spawn(root, move |project| {
+    WorkspaceModulePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let result = project.list_module_export_dependents(
-            &module_id(project, &module)?,
-            &imported,
+            &module_id(project, &options.module)?,
+            &options.imported,
             paging.pagination(),
         )?;
         Ok(WorkspaceModulePage::new(
@@ -515,15 +486,12 @@ pub fn list_module_export_dependents(
 /// Lists the modules a module depends on, at their shortest import distance.
 #[napi]
 pub fn list_module_dependencies(
-    root: String,
-    module: String,
-    options: Option<DependencyOptions>,
+    options: ModuleDependencyOptions,
 ) -> AsyncTask<ModuleDependencyPageTask> {
-    let options = options.unwrap_or_default();
-    ModuleDependencyPageTask::spawn(root, move |project| {
+    ModuleDependencyPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_dependencies(
-            &module_id(project, &module)?,
+            &module_id(project, &options.module)?,
             count(options.max_depth, "maxDepth")?,
             paging.pagination(),
         )?;
@@ -538,15 +506,10 @@ pub fn list_module_dependencies(
 
 /// Lists the components a module defines, given its ID or project-relative path.
 #[napi]
-pub fn list_module_components(
-    root: String,
-    module: String,
-    options: Option<PageOptions>,
-) -> AsyncTask<ComponentPageTask> {
-    let options = options.unwrap_or_default();
-    ComponentPageTask::spawn(root, move |project| {
+pub fn list_module_components(options: ModulePageOptions) -> AsyncTask<ComponentPageTask> {
+    ComponentPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let module = module_id(project, &module)?;
+        let module = module_id(project, &options.module)?;
         let path = project.module_source(&module)?.path;
         let list = project.list_components(&module, paging.pagination())?;
         Ok(ComponentPage::new(&paging, list, Vec::new(), |component| {
@@ -557,12 +520,8 @@ pub fn list_module_components(
 
 /// Lists the components defined anywhere in the project.
 #[napi]
-pub fn list_project_components(
-    root: String,
-    options: Option<PageOptions>,
-) -> AsyncTask<ProjectComponentPageTask> {
-    let options = options.unwrap_or_default();
-    ProjectComponentPageTask::spawn(root, move |project| {
+pub fn list_project_components(options: ProjectPageOptions) -> AsyncTask<ProjectComponentPageTask> {
+    ProjectComponentPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let result = project.list_project_components(paging.pagination())?;
         Ok(ProjectComponentPage::new(
@@ -576,9 +535,9 @@ pub fn list_project_components(
 
 /// Gets a component's declared props, given its ID or `module#binding`.
 #[napi]
-pub fn component_props(root: String, component: String) -> AsyncTask<ComponentPropsTask> {
-    ComponentPropsTask::spawn(root, move |project| {
-        let props = match self::component(project, &component)? {
+pub fn component_props(options: ComponentOptions) -> AsyncTask<ComponentPropsTask> {
+    ComponentPropsTask::spawn(options.root, move |project| {
+        let props = match component(project, &options.component)? {
             ComponentSelector::Id(id) => project.props_by_id(&id)?,
             ComponentSelector::Binding(module, binding) => project.props(&module, binding)?,
         };
@@ -588,9 +547,9 @@ pub fn component_props(root: String, component: String) -> AsyncTask<ComponentPr
 
 /// Lists the JSX trees a component may return, given its ID or `module#binding`.
 #[napi]
-pub fn component_render(root: String, component: String) -> AsyncTask<RenderNodesTask> {
-    RenderNodesTask::spawn(root, move |project| {
-        let nodes = match self::component(project, &component)? {
+pub fn component_render(options: ComponentOptions) -> AsyncTask<RenderNodesTask> {
+    RenderNodesTask::spawn(options.root, move |project| {
+        let nodes = match component(project, &options.component)? {
             ComponentSelector::Id(id) => project.render_by_id(&id)?,
             ComponentSelector::Binding(module, binding) => project.render(&module, binding)?,
         };
@@ -604,18 +563,16 @@ pub fn component_render(root: String, component: String) -> AsyncTask<RenderNode
 /// its exports and top-level statements.
 #[napi]
 pub fn list_component_dependencies(
-    root: String,
-    component: String,
-    options: Option<DependencyOptions>,
+    options: ComponentDependencyOptions,
 ) -> AsyncTask<ComponentDependencyPageTask> {
-    let options = options.unwrap_or_default();
-    ComponentDependencyPageTask::spawn(root, move |project| {
+    ComponentDependencyPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let max_depth = count(options.max_depth, "maxDepth")?;
-        let selector = if component.contains('#') || component.parse::<ComponentId>().is_ok() {
-            self::component(project, &component)?
+        let target = &options.component;
+        let selector = if target.contains('#') || target.parse::<ComponentId>().is_ok() {
+            component(project, target)?
         } else {
-            let module = module_id(project, &component)?;
+            let module = module_id(project, target)?;
             let list = project.list_module_component_dependencies(
                 &module,
                 max_depth,
@@ -650,12 +607,8 @@ pub fn list_component_dependencies(
 
 /// Ranks components by how many other components render them.
 #[napi]
-pub fn list_component_reuse(
-    root: String,
-    options: Option<PageOptions>,
-) -> AsyncTask<ComponentReusePageTask> {
-    let options = options.unwrap_or_default();
-    ComponentReusePageTask::spawn(root, move |project| {
+pub fn list_component_reuse(options: ProjectPageOptions) -> AsyncTask<ComponentReusePageTask> {
+    ComponentReusePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let result = project.list_component_reuse(paging.pagination())?;
         Ok(ComponentReusePage::new(
@@ -671,19 +624,16 @@ pub fn list_component_reuse(
 /// name, ID, or `module#binding`.
 #[napi]
 pub fn list_component_impact(
-    root: String,
-    component: String,
-    options: Option<ComponentImpactOptions>,
+    options: ComponentImpactOptions,
 ) -> AsyncTask<ComponentImpactPageTask> {
-    let options = options.unwrap_or_default();
-    ComponentImpactPageTask::spawn(root, move |project| {
+    ComponentImpactPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let filter = query::ComponentPropFilter::from_options(
             options.prop.as_deref(),
             options.value.as_deref(),
         )?;
         let result = project.list_component_impact_with_filter(
-            &component,
+            &options.component,
             options.package.as_deref(),
             filter,
             paging.pagination(),
@@ -700,12 +650,9 @@ pub fn list_component_impact(
 /// Finds all package or workspace public exports matching a component name.
 #[napi]
 pub fn list_component_export_candidates(
-    root: String,
-    exported_name: String,
-    options: Option<ComponentExportCandidateOptions>,
+    options: ComponentExportCandidateOptions,
 ) -> AsyncTask<ComponentExportCandidatePageTask> {
-    let options = options.unwrap_or_default();
-    ComponentExportCandidatePageTask::spawn(root, move |project| {
+    ComponentExportCandidatePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let workspace = options
             .workspace
@@ -715,7 +662,7 @@ pub fn list_component_export_candidates(
         let list = project.list_component_export_candidates(
             options.package.as_deref(),
             workspace.as_ref(),
-            &exported_name,
+            &options.exported_name,
             paging.pagination(),
         )?;
         Ok(ComponentExportCandidatePage::new(
@@ -730,19 +677,16 @@ pub fn list_component_export_candidates(
 /// Lists impact for multiple component selectors using one project analysis.
 #[napi]
 pub fn list_component_impacts(
-    root: String,
-    components: Vec<String>,
-    options: Option<ComponentImpactOptions>,
+    options: ComponentImpactsOptions,
 ) -> AsyncTask<ComponentImpactBatchTask> {
-    let options = options.unwrap_or_default();
-    ComponentImpactBatchTask::spawn(root, move |project| {
+    ComponentImpactBatchTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let filter = query::ComponentPropFilter::from_options(
             options.prop.as_deref(),
             options.value.as_deref(),
         )?;
         let result = project.list_component_impacts_with_filter(
-            &components,
+            &options.components,
             options.package.as_deref(),
             filter,
             paging.pagination(),
@@ -762,18 +706,12 @@ pub fn list_component_impacts(
 
 /// Trace a CSS Modules selector to JSX and find possible declaration overrides.
 #[napi]
-pub fn list_style_impact(
-    root: String,
-    stylesheet: String,
-    selector: String,
-    options: Option<StyleImpactOptions>,
-) -> AsyncTask<StyleImpactPageTask> {
-    let options = options.unwrap_or_default();
-    StyleImpactPageTask::spawn(root, move |project| {
+pub fn list_style_impact(options: StyleImpactOptions) -> AsyncTask<StyleImpactPageTask> {
+    StyleImpactPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let result = project.list_style_impact(
-            &stylesheet,
-            &selector,
+            &options.stylesheet,
+            &options.selector,
             options.property.as_deref(),
             paging.pagination(),
         )?;
@@ -795,9 +733,8 @@ pub fn list_style_impact(
 
 /// Lists the installed packages in the project's lockfile.
 #[napi]
-pub fn list_packages(root: String, options: Option<PageOptions>) -> AsyncTask<PackagePageTask> {
-    let options = options.unwrap_or_default();
-    PackagePageTask::spawn(root, move |project| {
+pub fn list_packages(options: ProjectPageOptions) -> AsyncTask<PackagePageTask> {
+    PackagePageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_packages(paging.pagination())?;
         Ok(PackagePage::new(&paging, list, Vec::new(), Package::from))
@@ -807,15 +744,15 @@ pub fn list_packages(root: String, options: Option<PageOptions>) -> AsyncTask<Pa
 /// Lists the public entrypoints of an installed package version.
 #[napi]
 pub fn list_package_entrypoints(
-    root: String,
-    name: String,
-    version: String,
-    options: Option<PageOptions>,
+    options: PackageVersionOptions,
 ) -> AsyncTask<PackageEntrypointPageTask> {
-    let options = options.unwrap_or_default();
-    PackageEntrypointPageTask::spawn(root, move |project| {
+    PackageEntrypointPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_package_entrypoints(&name, &version, paging.pagination())?;
+        let list = project.list_package_entrypoints(
+            &options.name,
+            &options.version,
+            paging.pagination(),
+        )?;
         Ok(PackageEntrypointPage::new(
             &paging,
             list,
@@ -828,19 +765,14 @@ pub fn list_package_entrypoints(
 /// Lists the exports of one entrypoint of an installed package version.
 #[napi]
 pub fn list_package_entrypoint_exports(
-    root: String,
-    name: String,
-    version: String,
-    subpath: String,
-    options: Option<PageOptions>,
+    options: PackageEntrypointOptions,
 ) -> AsyncTask<ExportPageTask> {
-    let options = options.unwrap_or_default();
-    ExportPageTask::spawn(root, move |project| {
+    ExportPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_package_entrypoint_exports(
-            &name,
-            &version,
-            &subpath,
+            &options.name,
+            &options.version,
+            &options.subpath,
             paging.pagination(),
         )?;
         Ok(ExportPage::new(&paging, list, Vec::new(), Export::from))
@@ -850,15 +782,15 @@ pub fn list_package_entrypoint_exports(
 /// Lists the workspaces, modules, and components that depend on a package version.
 #[napi]
 pub fn list_package_dependents(
-    root: String,
-    name: String,
-    version: String,
-    options: Option<PageOptions>,
+    options: PackageVersionOptions,
 ) -> AsyncTask<PackageDependentPageTask> {
-    let options = options.unwrap_or_default();
-    PackageDependentPageTask::spawn(root, move |project| {
+    PackageDependentPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_package_dependents(&name, &version, paging.pagination())?;
+        let list = project.list_package_dependents(
+            &options.name,
+            &options.version,
+            paging.pagination(),
+        )?;
         Ok(PackageDependentPage::new(
             &paging,
             list,
@@ -871,21 +803,15 @@ pub fn list_package_dependents(
 /// Lists the modules and components that import one export of a package entrypoint.
 #[napi]
 pub fn list_package_import_dependents(
-    root: String,
-    name: String,
-    version: String,
-    subpath: String,
-    imported: String,
-    options: Option<PageOptions>,
+    options: PackageExportOptions,
 ) -> AsyncTask<PackageDependentPageTask> {
-    let options = options.unwrap_or_default();
-    PackageDependentPageTask::spawn(root, move |project| {
+    PackageDependentPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_package_import_dependents(
-            &name,
-            &version,
-            &subpath,
-            &imported,
+            &options.name,
+            &options.version,
+            &options.subpath,
+            &options.imported,
             paging.pagination(),
         )?;
         Ok(PackageDependentPage::new(
@@ -900,15 +826,15 @@ pub fn list_package_import_dependents(
 /// Lists the entrypoints of a package version that the project imports.
 #[napi]
 pub fn list_used_package_entrypoints(
-    root: String,
-    name: String,
-    version: String,
-    options: Option<PageOptions>,
+    options: PackageVersionOptions,
 ) -> AsyncTask<UsedPackageEntrypointPageTask> {
-    let options = options.unwrap_or_default();
-    UsedPackageEntrypointPageTask::spawn(root, move |project| {
+    UsedPackageEntrypointPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
-        let list = project.list_used_package_entrypoints(&name, &version, paging.pagination())?;
+        let list = project.list_used_package_entrypoints(
+            &options.name,
+            &options.version,
+            paging.pagination(),
+        )?;
         Ok(UsedPackageEntrypointPage::new(
             &paging,
             list,
@@ -921,17 +847,13 @@ pub fn list_used_package_entrypoints(
 /// Lists the exports of a package version that the project imports.
 #[napi]
 pub fn list_used_package_exports(
-    root: String,
-    name: String,
-    version: String,
-    options: Option<UsedPackageExportsOptions>,
+    options: UsedPackageExportsOptions,
 ) -> AsyncTask<UsedPackageExportPageTask> {
-    let options = options.unwrap_or_default();
-    UsedPackageExportPageTask::spawn(root, move |project| {
+    UsedPackageExportPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_used_package_exports(
-            &name,
-            &version,
+            &options.name,
+            &options.version,
             options.subpath.as_deref(),
             paging.pagination(),
         )?;
@@ -948,21 +870,15 @@ pub fn list_used_package_exports(
 /// through re-exports.
 #[napi]
 pub fn list_package_export_dependents(
-    root: String,
-    name: String,
-    version: String,
-    subpath: String,
-    imported: String,
-    options: Option<PageOptions>,
+    options: PackageExportOptions,
 ) -> AsyncTask<PackageDependentPageTask> {
-    let options = options.unwrap_or_default();
-    PackageDependentPageTask::spawn(root, move |project| {
+    PackageDependentPageTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let list = project.list_package_export_dependents(
-            &name,
-            &version,
-            &subpath,
-            &imported,
+            &options.name,
+            &options.version,
+            &options.subpath,
+            &options.imported,
             paging.pagination(),
         )?;
         Ok(PackageDependentPage::new(
@@ -985,21 +901,15 @@ pub struct NodeParents {
 /// Reports exact package-export dependents, JSX impact, source sites, and scan coverage.
 #[napi]
 pub fn list_package_export_impact(
-    root: String,
-    name: String,
-    version: String,
-    subpath: String,
-    imported: String,
-    options: Option<PackageExportImpactOptions>,
+    options: PackageExportImpactOptions,
 ) -> AsyncTask<PackageExportImpactTask> {
-    let options = options.unwrap_or_default();
-    PackageExportImpactTask::spawn(root, move |project| {
+    PackageExportImpactTask::spawn(options.root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let result = project.list_package_export_impact(
-            &name,
-            &version,
-            &subpath,
-            &imported,
+            &options.name,
+            &options.version,
+            &options.subpath,
+            &options.imported,
             options.prop.as_deref(),
             options.strict.unwrap_or(false),
             paging.pagination(),
@@ -1028,7 +938,8 @@ pub fn list_package_export_impact(
 /// Gets the parent workspace and module IDs of an opaque module, component, or
 /// entrypoint ID without opening the project.
 #[napi]
-pub fn node_parents(id: String) -> NodeParents {
+pub fn node_parents(options: NodeParentsOptions) -> NodeParents {
+    let id = options.id;
     let module_id = id.parse::<ComponentId>().ok().map(|id| id.module());
     let workspace_id = module_id
         .or_else(|| id.parse::<ModuleId>().ok())

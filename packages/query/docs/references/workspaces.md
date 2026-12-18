@@ -3,7 +3,7 @@
 **Use when:** listing a project's workspaces, the modules or components a
 workspace owns, its manifest dependencies, or its public entrypoints.
 
-Workspace functions take a workspace selector after `root`: a workspace ID, a
+The `workspace` field takes a workspace ID, a
 project-relative directory (`.` for the root), or a unique `name` from
 `package.json`. See [Overview](overview.md#workspaces) for how workspaces are
 discovered.
@@ -13,7 +13,9 @@ discovered.
 Lists every workspace, sorted by `path`.
 
 ```ts
-const data = await listWorkspaces(root);
+const data = await listWorkspaces({
+  root,
+});
 ```
 
 For a pnpm workspace with two packages:
@@ -52,7 +54,10 @@ For a pnpm workspace with two packages:
 Looks up one workspace and resolves with the same shape as a `listWorkspaces` row.
 
 ```ts
-const data = await lookupWorkspace(root, "packages/t1");
+const data = await lookupWorkspace({
+  root,
+  workspace: "packages/t1",
+});
 // { id: "w_61D7T4YOmFU", path: "packages/t1", name: "t1" }
 ```
 
@@ -91,7 +96,10 @@ by path, then binding. Modules with syntax errors are skipped and reported in
 `diagnostics`.
 
 ```ts
-const data = await listWorkspaceComponents(root, "ui");
+const data = await listWorkspaceComponents({
+  root,
+  workspace: "ui",
+});
 ```
 
 ## `listWorkspaceDependencies`
@@ -100,7 +108,10 @@ Lists the dependencies declared in the workspace's `package.json`, sorted by
 name and then manifest field.
 
 ```ts
-const data = await listWorkspaceDependencies(root, "packages/app");
+const data = await listWorkspaceDependencies({
+  root,
+  workspace: "packages/app",
+});
 ```
 
 ```json
@@ -195,7 +206,10 @@ Lists the exports of one entrypoint's module. The entrypoint argument is an ID o
 `<workspace>#<subpath>`, where `<workspace>` is any workspace selector.
 
 ```ts
-const data = await listWorkspaceEntrypointExports(root, ".#./feature");
+const data = await listWorkspaceEntrypointExports({
+  root,
+  entrypoint: ".#./feature",
+});
 ```
 
 ```json
@@ -230,7 +244,11 @@ public entrypoint. Pass an entrypoint ID or `<workspace>#<subpath>`, plus the
 exported binding name (or `default`).
 
 ```ts
-const data = await listWorkspaceEntrypointExportDependents(root, "@fixture/tools#.", "limit");
+const data = await listWorkspaceEntrypointExportDependents({
+  root,
+  entrypoint: "@fixture/tools#.",
+  imported: "limit",
+});
 ```
 
 The initial import or re-export must resolve to the selected workspace

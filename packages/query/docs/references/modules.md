@@ -3,7 +3,7 @@
 **Use when:** reading a module's source, imports, or exports, or walking its
 static dependency graph.
 
-Module functions take a module selector after `root`: a module ID or a
+The `module` field takes a module ID or a
 project-relative file path such as `src/index.ts`. Modules are JS and TS files
 (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`). To list
 components in a module, see
@@ -14,7 +14,10 @@ components in a module, see
 Resolves with the module's path and full text.
 
 ```ts
-const data = await moduleSource(root, "input.ts");
+const data = await moduleSource({
+  root,
+  module: "input.ts",
+});
 ```
 
 ```json
@@ -30,7 +33,10 @@ Lists one row per imported binding, sorted by specifier and then imported
 name.
 
 ```ts
-const data = await listModuleImports(root, "values.ts");
+const data = await listModuleImports({
+  root,
+  module: "values.ts",
+});
 ```
 
 ```json
@@ -83,7 +89,9 @@ path.
 Lists the module's own named and default exports, sorted by binding.
 
 ```ts
-const data = await listModuleExports(root, "input.ts", {
+const data = await listModuleExports({
+  root,
+  module: "input.ts",
   page: 1,
   pageSize: 1,
 });
@@ -129,7 +137,11 @@ re-exports. A star re-export does not forward an ambiguous name.
 Side-effect imports, dynamic imports, and computed namespace access do not count.
 
 ```ts
-const data = await listModuleExportDependents(root, "packages/lib/source.ts", "format");
+const data = await listModuleExportDependents({
+  root,
+  module: "packages/lib/source.ts",
+  imported: "format",
+});
 ```
 
 Each row contains the consuming module's `id` and project-relative `path`.
@@ -147,7 +159,10 @@ Lists every module that the target reaches through static imports and
 re-exports, sorted by `degree` and then path.
 
 ```ts
-const data = await listModuleDependencies(root, "input.ts");
+const data = await listModuleDependencies({
+  root,
+  module: "input.ts",
+});
 ```
 
 ```json

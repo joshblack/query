@@ -229,7 +229,9 @@ test("lists components that nothing renders in component reuse with zero counts"
   const data = await query("component-splash-zone", {
     query: "component-reuse",
   });
-  const components = await native.listProjectComponents(fixture("component-splash-zone"));
+  const components = await native.listProjectComponents({
+    root: fixture("component-splash-zone"),
+  });
   const ids = new Set(
     data.rows.map((row) => {
       return row.id;

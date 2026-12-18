@@ -26,13 +26,15 @@ with Node.js 26.
 
 ## Usage
 
-Each query is an async function that opens a project root and resolves with
-plain, typed objects.
+Pass one object with the project `root`, the query's required inputs, and any
+optional fields. Each query is async and resolves with plain, typed objects.
 
 ```ts
 import { listModuleImports } from "@joshblack/query";
 
-const data = await listModuleImports("/path/to/project", "input.ts", {
+const data = await listModuleImports({
+  root: "/path/to/project",
+  module: "input.ts",
   page: 1,
   pageSize: 1,
 });
@@ -87,7 +89,10 @@ scanning the project for each one.
 ```ts
 import { listComponentImpacts } from "@joshblack/query";
 
-const { pages } = await listComponentImpacts("/path/to/project", ["Button", "Checkbox"]);
+const { pages } = await listComponentImpacts({
+  root: "/path/to/project",
+  components: ["Button", "Checkbox"],
+});
 ```
 
 ### Find what uses an export
@@ -100,11 +105,11 @@ to limit the trace to one public entrypoint of a workspace package.
 ```ts
 import { listWorkspaceEntrypointExportDependents } from "@joshblack/query";
 
-const { rows } = await listWorkspaceEntrypointExportDependents(
-  "/path/to/project",
-  "@fixture/tools#.",
-  "limit",
-);
+const { rows } = await listWorkspaceEntrypointExportDependents({
+  root: "/path/to/project",
+  entrypoint: "@fixture/tools#.",
+  imported: "limit",
+});
 ```
 
 ### Trace a CSS Modules selector
@@ -116,7 +121,10 @@ and the selector as written in the stylesheet.
 ```ts
 import { listStyleImpact } from "@joshblack/query";
 
-const impact = await listStyleImpact("/path/to/project", "src/Button.module.css", ".root:hover", {
+const impact = await listStyleImpact({
+  root: "/path/to/project",
+  stylesheet: "Button.module.css",
+  selector: ".root:hover",
   property: "background-color",
 });
 ```
@@ -131,24 +139,21 @@ Resolve a public name across all installed package versions, or trace one exact
 package export with coverage and source-site evidence:
 
 ```ts
-import {
-  listComponentExportCandidates,
-  listPackageExportImpact,
-} from "@joshblack/query";
+import { listComponentExportCandidates, listPackageExportImpact } from "@joshblack/query";
 
-const candidates = await listComponentExportCandidates(
-  "/path/to/project",
-  "Button",
-  { package: "@primer/react" },
-);
-const impact = await listPackageExportImpact(
-  "/path/to/project",
-  "@primer/react",
-  "37.0.0",
-  ".",
-  "Button",
-  { strict: true },
-);
+const candidates = await listComponentExportCandidates({
+  root: "/path/to/project",
+  exportedName: "Button",
+  package: "@fixture/ui",
+});
+const impact = await listPackageExportImpact({
+  root: "/path/to/project",
+  name: "@fixture/ui",
+  version: "1.0.0",
+  subpath: "./controls",
+  imported: "Button",
+  strict: true,
+});
 ```
 
 Inspect `impact.coverage` before treating an empty result as complete. See the

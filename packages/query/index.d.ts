@@ -22,6 +22,19 @@ export interface ComponentDependency {
   modulePath: string;
 }
 
+export interface ComponentDependencyOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  /** r" A component ID, `module#binding`, or a module selector. */
+  component: string;
+  /** r" The most reference hops to follow. Omit to walk every dependency. */
+  maxDepth?: number;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
 /** A page of component dependencies. */
 export interface ComponentDependencyPage {
   rows: Array<ComponentDependency>;
@@ -44,13 +57,16 @@ export interface ComponentExportCandidate {
   definingSelector?: string;
 }
 
-/** Selects public component exports from one package or workspace. */
+/** r" Selects public component exports from one package or workspace. */
 export interface ComponentExportCandidateOptions {
-  /** Search every installed version of this package in the project. */
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  exportedName: string;
+  /** r" Search every installed version of this package in the project. */
   package?: string;
-  /** Search public entrypoints from this workspace. */
+  /** r" Search public entrypoints from this workspace. */
   workspace?: string;
-  /** The 1-based page to return. */
+  /** The 1-based page to return. Omit to return every row. */
   page?: number;
   /** The number of rows per page. Defaults to 10 and requires `page`. */
   pageSize?: number;
@@ -93,15 +109,19 @@ export interface ComponentImpactBatch {
   diagnostics: Array<string>;
 }
 
-/** Narrows a component impact analysis and selects one page of its rows. */
+/** r" Narrows a component impact analysis and selects one page of its rows. */
 export interface ComponentImpactOptions {
-  /** The package that exports the component, such as `@primer/react`. */
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  /** r" A component ID, `module#binding`, or component name. */
+  component: string;
+  /** r" The package that exports the component, such as `@primer/react`. */
   package?: string;
-  /** Only count render sites that pass this prop. */
+  /** r" Only count render sites that pass this prop. */
   prop?: string;
-  /** Trace this string value through wrappers. Requires `prop`. */
+  /** r" Trace this string value through wrappers. Requires `prop`. */
   value?: string;
-  /** The 1-based page to return. */
+  /** The 1-based page to return. Omit to return every row. */
   page?: number;
   /** The number of rows per page. Defaults to 10 and requires `page`. */
   pageSize?: number;
@@ -139,6 +159,29 @@ export interface ComponentImpactSitePage {
   pageSize: number;
 }
 
+export interface ComponentImpactsOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  /** r" Component IDs, `module#binding` selectors, or component names. */
+  components: Array<string>;
+  /** r" The package that exports the component, such as `@primer/react`. */
+  package?: string;
+  /** r" Only count render sites that pass this prop. */
+  prop?: string;
+  /** r" Trace this string value through wrappers. Requires `prop`. */
+  value?: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
+export interface ComponentOptions {
+  root: string;
+  /** A component ID or `module#binding`. */
+  component: string;
+}
+
 /** A page of components defined in one module. */
 export interface ComponentPage {
   rows: Array<Component>;
@@ -153,7 +196,7 @@ export interface ComponentPage {
 }
 
 /** Gets a component's declared props, given its ID or `module#binding`. */
-export declare function componentProps(root: string, component: string): Promise<ComponentProps>;
+export declare function componentProps(options: ComponentOptions): Promise<ComponentProps>;
 
 export interface ComponentProps {
   /** The props type annotation, if the component declares one. */
@@ -166,10 +209,7 @@ export interface ComponentProps {
 }
 
 /** Lists the JSX trees a component may return, given its ID or `module#binding`. */
-export declare function componentRender(
-  root: string,
-  component: string,
-): Promise<Array<RenderNode>>;
+export declare function componentRender(options: ComponentOptions): Promise<Array<RenderNode>>;
 
 export interface ComponentReuse {
   binding: string;
@@ -226,16 +266,6 @@ export type DependencyKind =
   | "devDependencies"
   | "optionalDependencies"
   | "peerDependencies";
-
-/** Limits a dependency walk and selects one page of its rows. */
-export interface DependencyOptions {
-  /** The most reference hops to follow. Omit to walk every dependency. */
-  maxDepth?: number;
-  /** The 1-based page to return. */
-  page?: number;
-  /** The number of rows per page. Defaults to 10 and requires `page`. */
-  pageSize?: number;
-}
 
 export interface Deprecated {
   message: string | null;
@@ -343,16 +373,12 @@ export interface JsDocTag {
  * its exports and top-level statements.
  */
 export declare function listComponentDependencies(
-  root: string,
-  component: string,
-  options?: DependencyOptions | undefined | null,
+  options: ComponentDependencyOptions,
 ): Promise<ComponentDependencyPage>;
 
 /** Finds all package or workspace public exports matching a component name. */
 export declare function listComponentExportCandidates(
-  root: string,
-  exportedName: string,
-  options?: ComponentExportCandidateOptions | undefined | null,
+  options: ComponentExportCandidateOptions,
 ): Promise<ComponentExportCandidatePage>;
 
 /**
@@ -360,83 +386,51 @@ export declare function listComponentExportCandidates(
  * name, ID, or `module#binding`.
  */
 export declare function listComponentImpact(
-  root: string,
-  component: string,
-  options?: ComponentImpactOptions | undefined | null,
+  options: ComponentImpactOptions,
 ): Promise<ComponentImpactPage>;
 
 /** Lists impact for multiple component selectors using one project analysis. */
 export declare function listComponentImpacts(
-  root: string,
-  components: Array<string>,
-  options?: ComponentImpactOptions | undefined | null,
+  options: ComponentImpactsOptions,
 ): Promise<ComponentImpactBatch>;
 
 /** Ranks components by how many other components render them. */
 export declare function listComponentReuse(
-  root: string,
-  options?: PageOptions | undefined | null,
+  options: ProjectPageOptions,
 ): Promise<ComponentReusePage>;
 
 /** Lists the components a module defines, given its ID or project-relative path. */
-export declare function listModuleComponents(
-  root: string,
-  module: string,
-  options?: PageOptions | undefined | null,
-): Promise<ComponentPage>;
+export declare function listModuleComponents(options: ModulePageOptions): Promise<ComponentPage>;
 
 /** Lists the modules a module depends on, at their shortest import distance. */
 export declare function listModuleDependencies(
-  root: string,
-  module: string,
-  options?: DependencyOptions | undefined | null,
+  options: ModuleDependencyOptions,
 ): Promise<ModuleDependencyPage>;
 
 /** Lists the modules that import or re-export a binding, including through local re-exports. */
 export declare function listModuleExportDependents(
-  root: string,
-  module: string,
-  imported: string,
-  options?: PageOptions | undefined | null,
+  options: ModuleExportDependentsOptions,
 ): Promise<WorkspaceModulePage>;
 
 /** Lists a module's exports, given its ID or project-relative path. */
-export declare function listModuleExports(
-  root: string,
-  module: string,
-  options?: PageOptions | undefined | null,
-): Promise<ExportPage>;
+export declare function listModuleExports(options: ModulePageOptions): Promise<ExportPage>;
 
 /** Lists a module's imports, given its ID or project-relative path. */
-export declare function listModuleImports(
-  root: string,
-  module: string,
-  options?: PageOptions | undefined | null,
-): Promise<ImportPage>;
+export declare function listModuleImports(options: ModulePageOptions): Promise<ImportPage>;
 
 /** Lists the workspaces, modules, and components that depend on a package version. */
 export declare function listPackageDependents(
-  root: string,
-  name: string,
-  version: string,
-  options?: PageOptions | undefined | null,
+  options: PackageVersionOptions,
 ): Promise<PackageDependentPage>;
 
 /** Lists the exports of one entrypoint of an installed package version. */
 export declare function listPackageEntrypointExports(
-  root: string,
-  name: string,
-  version: string,
-  subpath: string,
-  options?: PageOptions | undefined | null,
+  options: PackageEntrypointOptions,
 ): Promise<ExportPage>;
 
 /** Lists the public entrypoints of an installed package version. */
 export declare function listPackageEntrypoints(
-  root: string,
-  name: string,
-  version: string,
-  options?: PageOptions | undefined | null,
+  options: PackageVersionOptions,
 ): Promise<PackageEntrypointPage>;
 
 /**
@@ -444,128 +438,78 @@ export declare function listPackageEntrypoints(
  * through re-exports.
  */
 export declare function listPackageExportDependents(
-  root: string,
-  name: string,
-  version: string,
-  subpath: string,
-  imported: string,
-  options?: PageOptions | undefined | null,
+  options: PackageExportOptions,
 ): Promise<PackageDependentPage>;
 
 /** Reports exact package-export dependents, JSX impact, source sites, and scan coverage. */
 export declare function listPackageExportImpact(
-  root: string,
-  name: string,
-  version: string,
-  subpath: string,
-  imported: string,
-  options?: PackageExportImpactOptions | undefined | null,
+  options: PackageExportImpactOptions,
 ): Promise<PackageExportImpactReport>;
 
 /** Lists the modules and components that import one export of a package entrypoint. */
 export declare function listPackageImportDependents(
-  root: string,
-  name: string,
-  version: string,
-  subpath: string,
-  imported: string,
-  options?: PageOptions | undefined | null,
+  options: PackageExportOptions,
 ): Promise<PackageDependentPage>;
 
 /** Lists the installed packages in the project's lockfile. */
-export declare function listPackages(
-  root: string,
-  options?: PageOptions | undefined | null,
-): Promise<PackagePage>;
+export declare function listPackages(options: ProjectPageOptions): Promise<PackagePage>;
 
 /** Lists the components defined anywhere in the project. */
 export declare function listProjectComponents(
-  root: string,
-  options?: PageOptions | undefined | null,
+  options: ProjectPageOptions,
 ): Promise<ProjectComponentPage>;
 
 /** Trace a CSS Modules selector to JSX and find possible declaration overrides. */
-export declare function listStyleImpact(
-  root: string,
-  stylesheet: string,
-  selector: string,
-  options?: StyleImpactOptions | undefined | null,
-): Promise<StyleImpactPage>;
+export declare function listStyleImpact(options: StyleImpactOptions): Promise<StyleImpactPage>;
 
 /** Lists the entrypoints of a package version that the project imports. */
 export declare function listUsedPackageEntrypoints(
-  root: string,
-  name: string,
-  version: string,
-  options?: PageOptions | undefined | null,
+  options: PackageVersionOptions,
 ): Promise<UsedPackageEntrypointPage>;
 
 /** Lists the exports of a package version that the project imports. */
 export declare function listUsedPackageExports(
-  root: string,
-  name: string,
-  version: string,
-  options?: UsedPackageExportsOptions | undefined | null,
+  options: UsedPackageExportsOptions,
 ): Promise<UsedPackageExportPage>;
 
 /** Lists the components defined in a workspace's modules. */
 export declare function listWorkspaceComponents(
-  root: string,
-  workspace: string,
-  options?: PageOptions | undefined | null,
+  options: WorkspacePageOptions,
 ): Promise<ProjectComponentPage>;
 
 /** Lists the dependencies a workspace declares in its `package.json`. */
 export declare function listWorkspaceDependencies(
-  root: string,
-  workspace: string,
-  options?: PageOptions | undefined | null,
+  options: WorkspacePageOptions,
 ): Promise<WorkspaceDependencyPage>;
 
 /** Lists the modules that use an export through a workspace's public entrypoint. */
 export declare function listWorkspaceEntrypointExportDependents(
-  root: string,
-  entrypoint: string,
-  imported: string,
-  options?: PageOptions | undefined | null,
+  options: WorkspaceEntrypointExportDependentsOptions,
 ): Promise<WorkspaceModulePage>;
 
 /** Lists the exports of a workspace entrypoint, given its ID or `workspace#subpath`. */
 export declare function listWorkspaceEntrypointExports(
-  root: string,
-  entrypoint: string,
-  options?: PageOptions | undefined | null,
+  options: WorkspaceEntrypointOptions,
 ): Promise<ExportPage>;
 
 /** Lists the public entrypoints a workspace exposes through its `package.json`. */
 export declare function listWorkspaceEntrypoints(
-  root: string,
-  workspace: string,
-  options?: PageOptions | undefined | null,
+  options: WorkspacePageOptions,
 ): Promise<WorkspaceEntrypointPage>;
 
 /** Lists the modules that a workspace owns. */
 export declare function listWorkspaceModules(
-  root: string,
-  workspace: string,
-  options?: PageOptions | undefined | null,
+  options: WorkspacePageOptions,
 ): Promise<WorkspaceModulePage>;
 
 /** Lists the installed packages a workspace resolves through the lockfile. */
-export declare function listWorkspacePackages(
-  root: string,
-  workspace: string,
-  options?: PageOptions | undefined | null,
-): Promise<PackagePage>;
+export declare function listWorkspacePackages(options: WorkspacePageOptions): Promise<PackagePage>;
 
 /** Lists the workspaces in a project, starting with the root workspace. */
-export declare function listWorkspaces(
-  root: string,
-  options?: PageOptions | undefined | null,
-): Promise<WorkspacePage>;
+export declare function listWorkspaces(options: ProjectPageOptions): Promise<WorkspacePage>;
 
 /** Finds a workspace by its ID, `package.json` name, or project-relative path. */
-export declare function lookupWorkspace(root: string, selector: string): Promise<Workspace>;
+export declare function lookupWorkspace(options: WorkspaceOptions): Promise<Workspace>;
 
 export interface ModuleDependency {
   id: string;
@@ -573,6 +517,18 @@ export interface ModuleDependency {
   degree: number;
   /** Project-relative path of the dependency. */
   modulePath: string;
+}
+
+export interface ModuleDependencyOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  module: string;
+  /** r" The most import hops to follow. Omit to walk every dependency. */
+  maxDepth?: number;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
 }
 
 /** A page of module dependencies. */
@@ -588,6 +544,27 @@ export interface ModuleDependencyPage {
   diagnostics: Array<string>;
 }
 
+export interface ModuleExportDependentsOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  module: string;
+  imported: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
+export interface ModulePageOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  module: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
 export interface ModulePropOrigin {
   module: string;
   /** Project-relative path of the module. */
@@ -595,12 +572,18 @@ export interface ModulePropOrigin {
 }
 
 /** Reads a module's source, given its ID or project-relative path. */
-export declare function moduleSource(root: string, module: string): Promise<ModuleSource>;
+export declare function moduleSource(options: ModuleSourceOptions): Promise<ModuleSource>;
 
 export interface ModuleSource {
   /** Project-relative path of the module. */
   path: string;
   source: string;
+}
+
+export interface ModuleSourceOptions {
+  root: string;
+  /** A module ID or project-relative path. */
+  module: string;
 }
 
 export interface ModuleTypeOrigin {
@@ -617,13 +600,18 @@ export interface NamedAttribute {
  * Gets the parent workspace and module IDs of an opaque module, component, or
  * entrypoint ID without opening the project.
  */
-export declare function nodeParents(id: string): NodeParents;
+export declare function nodeParents(options: NodeParentsOptions): NodeParents;
 
 export interface NodeParents {
   /** The workspace that contains the node, if any. */
   workspaceId?: string;
   /** The module that defines a component. */
   moduleId?: string;
+}
+
+export interface NodeParentsOptions {
+  /** An opaque module, component, or entrypoint ID. */
+  id: string;
 }
 
 export interface Package {
@@ -658,6 +646,18 @@ export interface PackageEntrypoint {
   modulePath: string;
 }
 
+export interface PackageEntrypointOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  name: string;
+  version: string;
+  subpath: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
 /** A page of package entrypoints. */
 export interface PackageEntrypointPage {
   rows: Array<PackageEntrypoint>;
@@ -671,13 +671,18 @@ export interface PackageEntrypointPage {
   diagnostics: Array<string>;
 }
 
-/** Selects evidence and controls completeness for an exact package export impact report. */
 export interface PackageExportImpactOptions {
-  /** Only match render sites that pass this prop, including possible prop spreads. */
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  name: string;
+  version: string;
+  subpath: string;
+  imported: string;
+  /** r" Only match render sites that pass this prop, including possible prop spreads. */
   prop?: string;
-  /** Fail when the export cannot be resolved or any module is skipped. */
+  /** r" Fail when the export cannot be resolved or any module is skipped. */
   strict?: boolean;
-  /** The 1-based page to return. */
+  /** The 1-based page to return. Omit to return every row. */
   page?: number;
   /** The number of rows per page. Defaults to 10 and requires `page`. */
   pageSize?: number;
@@ -698,6 +703,19 @@ export interface PackageExportImpactTarget {
   subpath: string;
   binding: string;
   resolution: TargetResolution;
+}
+
+export interface PackageExportOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  name: string;
+  version: string;
+  subpath: string;
+  imported: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
 }
 
 export type PackageExportTraceEvidence = "import" | "reexport" | "star-reexport";
@@ -741,9 +759,12 @@ export interface PackageTypeOrigin {
   export: string;
 }
 
-/** Selects one page of a list. Omit `page` to return every row. */
-export interface PageOptions {
-  /** The 1-based page to return. */
+export interface PackageVersionOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  name: string;
+  version: string;
+  /** The 1-based page to return. Omit to return every row. */
   page?: number;
   /** The number of rows per page. Defaults to 10 and requires `page`. */
   pageSize?: number;
@@ -779,6 +800,15 @@ export interface ProjectComponentPage {
   pageSize: number;
   /** Problems the query skipped over, such as modules that failed to parse. */
   diagnostics: Array<string>;
+}
+
+export interface ProjectPageOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
 }
 
 export interface Prop {
@@ -874,9 +904,15 @@ export interface StyleImpact {
 }
 
 export interface StyleImpactOptions {
-  /** Limit matching to a CSS property as declared. */
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  stylesheet: string;
+  selector: string;
+  /** r" Limit matching to a CSS property as declared. */
   property?: string;
+  /** The 1-based page to return. Omit to return every row. */
   page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
   pageSize?: number;
 }
 
@@ -940,11 +976,14 @@ export interface UsedPackageExportPage {
   diagnostics: Array<string>;
 }
 
-/** Narrows used package exports to one subpath and selects one page of its rows. */
 export interface UsedPackageExportsOptions {
-  /** The public subpath, such as `.` or `./button`. */
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  name: string;
+  version: string;
+  /** r" The public subpath, such as `.` or `./button`. */
   subpath?: string;
-  /** The 1-based page to return. */
+  /** The 1-based page to return. Omit to return every row. */
   page?: number;
   /** The number of rows per page. Defaults to 10 and requires `page`. */
   pageSize?: number;
@@ -991,6 +1030,27 @@ export interface WorkspaceEntrypoint {
   modulePath: string;
 }
 
+export interface WorkspaceEntrypointExportDependentsOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  entrypoint: string;
+  imported: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
+export interface WorkspaceEntrypointOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  entrypoint: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
+}
+
 /** A page of workspace entrypoints. */
 export interface WorkspaceEntrypointPage {
   rows: Array<WorkspaceEntrypoint>;
@@ -1024,6 +1084,12 @@ export interface WorkspaceModulePage {
   diagnostics: Array<string>;
 }
 
+export interface WorkspaceOptions {
+  root: string;
+  /** A workspace ID, package name, or project-relative path. */
+  workspace: string;
+}
+
 /** A page of workspaces. */
 export interface WorkspacePage {
   rows: Array<Workspace>;
@@ -1035,4 +1101,14 @@ export interface WorkspacePage {
   pageSize: number;
   /** Problems the query skipped over, such as modules that failed to parse. */
   diagnostics: Array<string>;
+}
+
+export interface WorkspacePageOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  workspace: string;
+  /** The 1-based page to return. Omit to return every row. */
+  page?: number;
+  /** The number of rows per page. Defaults to 10 and requires `page`. */
+  pageSize?: number;
 }
