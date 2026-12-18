@@ -720,18 +720,20 @@ impl ExportReader<'_> {
     }
 
     /// The exports of a module, including names reached through `export * from`.
-    /// Namespace exports resolve to the module they expose.
+    /// Namespace exports resolve to the project module they expose.
     pub(crate) fn module_exports(&mut self, path: &str) -> Result<Vec<ModuleExport>> {
         let mut names = BTreeSet::new();
         self.collect_export_names(path, &mut HashSet::new(), &mut names)?;
         let mut exports = Vec::new();
         for name in names {
-            exports.push(
-                match self.namespace_origin(path, &name, &mut HashSet::new())? {
-                    Some(target) => ModuleExport::Namespace(target),
-                    None => ModuleExport::Value(name),
-                },
-            );
+            match self.runtime_export_origin(path, &name, &mut HashSet::new())? {
+                Some(ExportOrigin::Namespace(target)) => {
+                    if !target.split('/').any(|part| part == "node_modules") {
+                        exports.push(ModuleExport::Namespace(target));
+                    }
+                }
+                _ => exports.push(ModuleExport::Value(name)),
+            }
         }
         Ok(exports)
     }
@@ -763,49 +765,53 @@ impl ExportReader<'_> {
         Ok(())
     }
 
-    /// The module that export `name` of `path` exposes as a namespace. Follows
-    /// the same precedence and `export *` conflict rules as `value_origin`.
-    fn namespace_origin(
+    /// Resolves runtime exports for component traversal. An exported namespace
+    /// import points to the module it exposes, not the local import binding.
+    fn runtime_export_origin(
         &mut self,
         path: &str,
         name: &str,
         active: &mut HashSet<(String, String)>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<ExportOrigin>> {
         let key = (path.to_owned(), name.to_owned());
         if !active.insert(key.clone()) {
             return Ok(None);
         }
-        let result = self.own_namespace_origin(path, name, active);
+        let result = self.own_runtime_export_origin(path, name, active);
         active.remove(&key);
         result
     }
 
-    fn own_namespace_origin(
+    fn own_runtime_export_origin(
         &mut self,
         path: &str,
         name: &str,
         active: &mut HashSet<(String, String)>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Option<ExportOrigin>> {
         let module = self.module(path)?;
         if let Some((binding, _)) = module.named.get(name) {
-            let binding = match binding {
-                Binding::Local(local) => module.locals.get(local),
-                binding => Some(binding),
+            let (local, binding) = match binding {
+                Binding::Local(local) => (local.as_str(), module.locals.get(local)),
+                binding => (name, Some(binding)),
             };
-            let (source, remote) = match binding {
-                Some(Binding::Remote { source, name }) => (source, Some(name)),
+            return match binding {
                 Some(Binding::Namespace {
                     source,
                     kind: ExportKind::Value,
-                }) => (source, None),
-                _ => return Ok(None),
-            };
-            let Some(target) = self.project_module(path, source)? else {
-                return Ok(None);
-            };
-            return match remote {
-                Some(name) => self.namespace_origin(&target, name, active),
-                None => Ok(Some(target)),
+                }) => Ok(self
+                    .resolve_source(path, source)?
+                    .map(ExportOrigin::Namespace)),
+                Some(Binding::Remote { source, name }) => {
+                    match self.resolve_source(path, source)? {
+                        Some(target) => self.runtime_export_origin(&target, name, active),
+                        None => Ok(None),
+                    }
+                }
+                Some(Binding::Declared(ExportKind::Value)) => Ok(Some(ExportOrigin::Binding(
+                    path.to_owned(),
+                    local.to_owned(),
+                ))),
+                _ => Ok(None),
             };
         }
         if name == "default" {
@@ -816,23 +822,38 @@ impl ExportReader<'_> {
             if *type_only {
                 continue;
             }
-            let Some(target) = self.project_module(path, source)? else {
+            let Some(target) = self.resolve_source(path, source)? else {
                 continue;
             };
-            // An ordinary value of the same name makes a namespace ambiguous too.
-            let found = match self.namespace_origin(&target, name, active)? {
-                Some(namespace) => Ok(namespace),
-                None => match self.value_origin(&target, name)? {
-                    Some(value) => Err(value),
-                    None => continue,
-                },
-            };
-            if origin.as_ref().is_some_and(|existing| existing != &found) {
-                return Ok(None);
+            if let Some(found) = self.runtime_export_origin(&target, name, active)? {
+                if origin.as_ref().is_some_and(|existing| existing != &found) {
+                    return Ok(None);
+                }
+                origin = Some(found);
             }
-            origin = Some(found);
         }
-        Ok(origin.and_then(Result::ok))
+        Ok(origin)
+    }
+
+    /// The parsed module that `source` resolves to from `path`, including
+    /// installed packages but not ignored modules.
+    fn resolve_source(&mut self, path: &str, source: &str) -> Result<Option<String>> {
+        let Some(target) = self.resolver.resolve(path, source)? else {
+            return Ok(None);
+        };
+        if self
+            .ignored_modules
+            .is_some_and(|ignored| ignored.contains(&target))
+        {
+            return Ok(None);
+        }
+        if !self.modules.contains_key(&target) {
+            let Some(source) = self.reader.read_resolved(&target)? else {
+                return Ok(None);
+            };
+            self.parse_module(&target, &source)?;
+        }
+        Ok(Some(target))
     }
 
     /// The project module that `source` resolves to from `path`, outside
