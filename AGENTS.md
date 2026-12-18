@@ -26,6 +26,11 @@ Keep the docs in sync with the code in the same change. When a change affects th
 
 Check that the examples you touch still run against our fixtures and that relative links still resolve.
 
+## Crate boundaries
+
+Keep query behavior and analysis in `crates/query`. `query-cli` should only
+parse CLI inputs, call `query`, and format output.
+
 ## Performance
 
 Before finishing a change to project discovery, parsing, resolution, or query

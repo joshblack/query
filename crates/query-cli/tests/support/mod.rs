@@ -25,9 +25,7 @@ fn clear_git_environment(command: &mut Command, names: &[String]) {
 
 pub fn isolated_test(name: &str) -> Result<bool> {
     let names = git_local_environment()?;
-    if std::env::var_os("QUERY_TEST_GIT_ISOLATED").is_some()
-        && names.iter().all(|name| std::env::var_os(name).is_none())
-    {
+    if std::env::var_os("QUERY_TEST_GIT_ISOLATED").is_some() {
         return Ok(false);
     }
     let mut command = Command::new(std::env::current_exe()?);

@@ -45,10 +45,10 @@ not counted in their parent. A module outside every workspace has no owner.
 
 ## Modules
 
-Module discovery respects `.gitignore` and `.ignore` files and skips hidden
-files and directories, `node_modules`, and `.git`. Entrypoints can still point
-at ignored files, such as build output, and those modules can be queried by
-ID.
+Module discovery respects `.gitignore` and `.ignore` files. It skips hidden
+files and directories unless an ignore rule explicitly includes them, and
+always skips `node_modules` and `.git`. Entrypoints can still point at ignored
+files, such as build output, and those modules can be queried by ID.
 
 Imports resolve relative paths, aliases from the nearest `tsconfig.json`, and
 package entrypoints from `node_modules` or from a workspace with that package

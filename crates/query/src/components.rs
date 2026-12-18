@@ -58,6 +58,13 @@ pub struct ComponentDependency {
     pub degree: usize,
 }
 
+pub(crate) struct ComponentInspection {
+    pub definition: String,
+    pub render: Vec<RenderNode>,
+    pub props: ComponentProps,
+    pub dependencies: Vec<ComponentDependency>,
+}
+
 impl Project {
     /// Lists exported JSX components and the local components they reference.
     pub fn list_components(
@@ -74,7 +81,15 @@ impl Project {
     /// Lists components across the project's source modules, ordered by path and binding.
     /// Reports syntax errors without dropping results from other modules.
     pub fn list_project_components(&self, pagination: Pagination) -> Result<ProjectComponents> {
-        self.components_in_files(self.module_files(".")?, pagination)
+        Ok(self
+            .components_in_files(self.module_files(".")?, pagination)?
+            .0)
+    }
+
+    pub(crate) fn list_project_components_for_diff(
+        &self,
+    ) -> Result<(ProjectComponents, BTreeMap<String, String>)> {
+        self.components_in_files(self.module_files(".")?, Pagination::default())
     }
 
     /// Lists components in the modules a workspace owns, ordered by path and binding.
@@ -84,14 +99,16 @@ impl Project {
         workspace: &WorkspaceId,
         pagination: Pagination,
     ) -> Result<ProjectComponents> {
-        self.components_in_files(self.workspace_module_files(workspace)?, pagination)
+        Ok(self
+            .components_in_files(self.workspace_module_files(workspace)?, pagination)?
+            .0)
     }
 
     fn components_in_files(
         &self,
         files: BTreeSet<String>,
         pagination: Pagination,
-    ) -> Result<ProjectComponents> {
+    ) -> Result<(ProjectComponents, BTreeMap<String, String>)> {
         let paths: Vec<_> = files.into_iter().collect();
         let modules: Vec<_> = paths
             .into_par_iter()
@@ -100,12 +117,17 @@ impl Project {
                     .map(|components| (path, components))
             })
             .collect();
-        let mut diagnostics = Vec::new();
+        let mut invalid_modules = BTreeMap::new();
         let mut rows = Vec::new();
         for module in modules {
             let (path, components) = match module {
                 Err(error) if error.is::<InvalidModule>() => {
-                    diagnostics.push(error.to_string());
+                    let path = error
+                        .downcast_ref::<InvalidModule>()
+                        .expect("error was checked as InvalidModule")
+                        .path
+                        .clone();
+                    invalid_modules.insert(path, error.to_string());
                     continue;
                 }
                 module => module?,
@@ -118,10 +140,14 @@ impl Project {
                 span: component.span,
             }));
         }
-        Ok(ProjectComponents {
-            page: pagination.collect(rows.into_iter()),
-            diagnostics,
-        })
+        let diagnostics = invalid_modules.values().cloned().collect();
+        Ok((
+            ProjectComponents {
+                page: pagination.collect(rows.into_iter()),
+                diagnostics,
+            },
+            invalid_modules,
+        ))
     }
 
     /// Lists the possible JSX trees returned by a component in the module.
@@ -163,7 +189,7 @@ impl Project {
         pagination: Pagination,
     ) -> Result<ListPage<ComponentDependency>> {
         let path = self.module_path(module)?;
-        let (binding, graph) = self.with_components(&path, |components, program, _| {
+        let binding = self.with_components(&path, |components, program, _| {
             let key = components.component_key(selection)?;
             let binding = components.definitions[&key].binding;
             ensure!(
@@ -172,54 +198,16 @@ impl Project {
             );
             Ok((binding.to_owned(), components.reference_graph(program)))
         })?;
-        let mut graphs = HashMap::from([(path.clone(), graph)]);
-        let mut resolver = Resolver::new(self);
-        let mut exports = ExportReader::new(self);
-        let mut rows = breadth_first((path, binding), max_depth, |(path, binding)| {
-            let references = graphs[path].definitions[binding].clone();
-            let mut neighbors = Vec::new();
-            for reference in references {
-                match reference {
-                    ComponentReference::Local(binding) => {
-                        neighbors.push((path.clone(), binding));
-                    }
-                    ComponentReference::Imported { source, name } => {
-                        let Some(target) = resolver.resolve(path, &source)? else {
-                            continue;
-                        };
-                        if target.split('/').any(|part| part == "node_modules")
-                            || self.module_file(&target).is_err()
-                        {
-                            continue;
-                        }
-                        let Some((target, name)) = exports.value_origin(&target, &name)? else {
-                            continue;
-                        };
-                        if target.split('/').any(|part| part == "node_modules") {
-                            continue;
-                        }
-                        if !graphs.contains_key(&target) {
-                            let graph = self
-                                .with_components(&target, |components, program, _| {
-                                    Ok(components.reference_graph(program))
-                                })?;
-                            graphs.insert(target.clone(), graph);
-                        }
-                        let graph = &graphs[&target];
-                        let binding = if name == "default" {
-                            graph.default_binding.as_deref().unwrap_or(&name)
-                        } else {
-                            &name
-                        };
-                        if graph.definitions.contains_key(binding) {
-                            neighbors.push((target, binding.to_owned()));
-                        }
-                    }
-                }
-            }
-            Ok(neighbors)
-        })?;
-        rows.sort_unstable_by(|(a, da), (b, db)| da.cmp(db).then_with(|| a.cmp(b)));
+        let (binding, graph) = binding;
+        let ignored_modules = BTreeSet::new();
+        let mut context = ComponentDependencyContext {
+            project: self,
+            graphs: HashMap::from([(path.clone(), graph)]),
+            resolver: Resolver::new(self),
+            exports: ExportReader::new(self),
+            ignored_modules: &ignored_modules,
+        };
+        let rows = context.rows(&path, &binding, max_depth)?;
         Ok(
             pagination.collect(rows.into_iter().map(|((path, binding), degree)| {
                 let module_id = self.module_id(&path);
@@ -232,6 +220,78 @@ impl Project {
                 }
             })),
         )
+    }
+
+    pub(crate) fn inspect_components_for_diff(
+        &self,
+        rows: &[&ProjectComponent],
+        ignored_modules: &BTreeSet<String>,
+    ) -> Result<HashMap<ComponentId, ComponentInspection>> {
+        let mut modules = BTreeMap::<String, Vec<&ProjectComponent>>::new();
+        for row in rows {
+            modules.entry(row.path.clone()).or_default().push(*row);
+        }
+
+        let mut graphs = HashMap::new();
+        let mut inspections = HashMap::new();
+        for (path, rows) in modules {
+            self.with_components(&path, |components, program, source| {
+                graphs.insert(path.clone(), components.reference_graph(program));
+                for row in rows {
+                    let key = components.component_key(Selection::Id(row.id))?;
+                    let definition = &components.definitions[&key];
+                    let inspection = ComponentInspection {
+                        definition: source
+                            [definition.span.start as usize..definition.span.end as usize]
+                            .to_owned(),
+                        render: components.render(key, source)?,
+                        props: props_for_key(
+                            self,
+                            &path,
+                            components,
+                            program,
+                            source,
+                            key,
+                            PropsOptions {
+                                resolve: false,
+                                ignored_modules,
+                            },
+                        )?,
+                        dependencies: Vec::new(),
+                    };
+                    inspections.insert(row.id, inspection);
+                }
+                Ok(())
+            })?;
+        }
+
+        let mut context = ComponentDependencyContext {
+            project: self,
+            graphs,
+            resolver: Resolver::new(self),
+            exports: ExportReader::new_ignoring(self, ignored_modules),
+            ignored_modules,
+        };
+        for row in rows {
+            let dependencies = context.rows(&row.path, &row.binding, Some(1))?;
+            inspections
+                .get_mut(&row.id)
+                .context("missing component inspection")?
+                .dependencies = dependencies
+                .into_iter()
+                .map(|((path, binding), degree)| {
+                    let module_id = self.module_id(&path);
+                    ComponentDependency {
+                        id: ComponentId::new(module_id, &binding),
+                        binding,
+                        module_id,
+                        path,
+                        degree,
+                    }
+                })
+                .collect();
+        }
+        Ok(inspections)
     }
 
     fn render_selected(
@@ -269,46 +329,18 @@ impl Project {
         let path = self.module_path(module)?;
         self.with_components(&path, |components, program, source| {
             let key = components.component_key(selection)?;
-            let binding = components.definitions[&key].binding;
-            ensure!(
-                components.is_component(key),
-                "{binding:?} is not a JSX component"
-            );
-            let mut wrapper_type = None;
-            let implementation = components.implementation(key, |call, wrapper| {
-                let index = usize::from(matches!(wrapper, Wrapper::ForwardRef));
-                if let Some(ty) = call
-                    .type_arguments
-                    .as_ref()
-                    .and_then(|arguments| arguments.params.get(index))
-                {
-                    wrapper_type = Some(ty);
-                }
-            });
-            let parameter = match implementation {
-                Some(Implementation::Function(function)) => function.params.items.first(),
-                Some(Implementation::Arrow(function)) => function.params.items.first(),
-                _ => None,
-            };
-            let cast = match components.definitions[&key].value {
-                Value::Expression(expression) => outermost_cast(expression),
-                Value::Function(_) => None,
-            };
-            let mut props = collect_props(
+            props_for_key(
                 self,
                 &path,
+                components,
                 program,
                 source,
-                Signature {
-                    parameter,
-                    wrapper_type,
-                    cast,
+                key,
+                PropsOptions {
+                    resolve,
+                    ignored_modules: &BTreeSet::new(),
                 },
-            )?;
-            if resolve {
-                props.resolved = resolve_props(self, &path, binding, props.type_span);
-            }
-            Ok(props)
+            )
         })
     }
 
@@ -476,6 +508,63 @@ fn with_component_program<'a, T>(
         program,
         source,
     )
+}
+
+struct PropsOptions<'a> {
+    resolve: bool,
+    ignored_modules: &'a BTreeSet<String>,
+}
+
+fn props_for_key<'a>(
+    project: &Project,
+    path: &str,
+    components: &Components<'a>,
+    program: &'a Program<'a>,
+    source: &'a str,
+    key: Key,
+    options: PropsOptions<'_>,
+) -> Result<ComponentProps> {
+    let binding = components.definitions[&key].binding;
+    ensure!(
+        components.is_component(key),
+        "{binding:?} is not a JSX component"
+    );
+    let mut wrapper_type = None;
+    let implementation = components.implementation(key, |call, wrapper| {
+        let index = usize::from(matches!(wrapper, Wrapper::ForwardRef));
+        if let Some(ty) = call
+            .type_arguments
+            .as_ref()
+            .and_then(|arguments| arguments.params.get(index))
+        {
+            wrapper_type = Some(ty);
+        }
+    });
+    let parameter = match implementation {
+        Some(Implementation::Function(function)) => function.params.items.first(),
+        Some(Implementation::Arrow(function)) => function.params.items.first(),
+        _ => None,
+    };
+    let cast = match components.definitions[&key].value {
+        Value::Expression(expression) => outermost_cast(expression),
+        Value::Function(_) => None,
+    };
+    let mut props = collect_props(
+        project,
+        path,
+        program,
+        source,
+        Signature {
+            parameter,
+            wrapper_type,
+            cast,
+        },
+        options.ignored_modules,
+    )?;
+    if options.resolve {
+        props.resolved = resolve_props(project, path, binding, props.type_span);
+    }
+    Ok(props)
 }
 
 /// Lists static members read from each namespace import, such as `Button`
@@ -980,6 +1069,89 @@ pub(crate) enum ComponentReference {
 impl ComponentReference {
     fn is_namespace(&self) -> bool {
         matches!(self, Self::Imported { name, .. } if name == "*")
+    }
+}
+
+struct ComponentDependencyContext<'a> {
+    project: &'a Project,
+    graphs: HashMap<String, ComponentGraph>,
+    resolver: Resolver<'a>,
+    exports: ExportReader<'a>,
+    ignored_modules: &'a BTreeSet<String>,
+}
+
+impl ComponentDependencyContext<'_> {
+    fn rows(
+        &mut self,
+        path: &str,
+        binding: &str,
+        max_depth: Option<usize>,
+    ) -> Result<Vec<((String, String), usize)>> {
+        let start = (path.to_owned(), binding.to_owned());
+        ensure!(
+            self.graphs
+                .get(path)
+                .is_some_and(|graph| graph.definitions.contains_key(binding)),
+            "unknown component {binding:?}"
+        );
+        let mut rows = breadth_first(start, max_depth, |(path, binding)| {
+            let references = self
+                .graphs
+                .get(path)
+                .context("missing component reference graph")?
+                .definitions
+                .get(binding)
+                .context("missing component reference definition")?
+                .clone();
+            let mut neighbors = Vec::new();
+            for reference in references {
+                match reference {
+                    ComponentReference::Local(binding) => {
+                        neighbors.push((path.clone(), binding));
+                    }
+                    ComponentReference::Imported { source, name } => {
+                        let Some(target) = self.resolver.resolve(path, &source)? else {
+                            continue;
+                        };
+                        if self.ignored_modules.contains(&target)
+                            || target.split('/').any(|part| part == "node_modules")
+                            || self.project.module_file(&target).is_err()
+                        {
+                            continue;
+                        }
+                        let Some((target, name)) = self.exports.value_origin(&target, &name)?
+                        else {
+                            continue;
+                        };
+                        if self.ignored_modules.contains(&target)
+                            || target.split('/').any(|part| part == "node_modules")
+                        {
+                            continue;
+                        }
+                        if !self.graphs.contains_key(&target) {
+                            let graph = self
+                                .project
+                                .with_components(&target, |components, program, _| {
+                                    Ok(components.reference_graph(program))
+                                })?;
+                            self.graphs.insert(target.clone(), graph);
+                        }
+                        let graph = &self.graphs[&target];
+                        let binding = if name == "default" {
+                            graph.default_binding.as_deref().unwrap_or(&name)
+                        } else {
+                            &name
+                        };
+                        if graph.definitions.contains_key(binding) {
+                            neighbors.push((target, binding.to_owned()));
+                        }
+                    }
+                }
+            }
+            Ok(neighbors)
+        })?;
+        rows.sort_unstable_by(|(a, da), (b, db)| da.cmp(db).then_with(|| a.cmp(b)));
+        Ok(rows)
     }
 }
 

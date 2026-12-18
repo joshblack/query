@@ -62,6 +62,7 @@ pub struct Package {
 /// A project rooted at one directory. Workspace and module IDs are opaque.
 pub struct Project {
     pub(crate) root: PathBuf,
+    snapshot_root: Option<PathBuf>,
     /// Manifests load on first use, so discovery only checks that they exist.
     workspaces: BTreeMap<String, OnceLock<Manifest>>,
     ids: HashMap<WorkspaceId, String>,
@@ -237,18 +238,35 @@ struct PnpmWorkspace {
 impl Project {
     /// Discover workspace manifests without scanning source modules.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with_boundary(root.as_ref(), false)
+        Self::open_with_boundary(root.as_ref(), None)
     }
 
-    pub(crate) fn open_confined(root: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with_boundary(root.as_ref(), true)
+    pub(crate) fn open_confined(
+        root: impl AsRef<Path>,
+        snapshot_root: impl AsRef<Path>,
+    ) -> Result<Self> {
+        Self::open_with_boundary(root.as_ref(), Some(snapshot_root.as_ref()))
     }
 
-    fn open_with_boundary(root: &Path, confined: bool) -> Result<Self> {
+    fn open_with_boundary(root: &Path, snapshot_root: Option<&Path>) -> Result<Self> {
         let root = root
             .canonicalize()
             .with_context(|| format!("resolve project root {}", root.display()))?;
         ensure!(root.is_dir(), "{} is not a directory", root.display());
+        let snapshot_root = match snapshot_root {
+            Some(snapshot_root) => {
+                let snapshot_root = snapshot_root.canonicalize().with_context(|| {
+                    format!("resolve snapshot root {}", snapshot_root.display())
+                })?;
+                ensure!(
+                    root.starts_with(&snapshot_root),
+                    "project root is outside snapshot root"
+                );
+                Some(snapshot_root)
+            }
+            None => None,
+        };
+        let confined = snapshot_root.is_some();
         let root_manifest: Option<Manifest> = read_optional(&root.join("package.json"), json)?;
         let pnpm: Option<PnpmWorkspace> = read_optional(&root.join("pnpm-workspace.yaml"), yaml)?;
         let mut includes = GlobSetBuilder::new();
@@ -322,6 +340,7 @@ impl Project {
             .collect();
         Ok(Self {
             root,
+            snapshot_root,
             workspaces,
             ids,
             module_paths: Mutex::default(),
@@ -583,13 +602,32 @@ impl Project {
     }
 
     fn walk_modules(&self, directory: &str, ignore_rules: bool) -> Result<BTreeSet<String>> {
-        let walker = WalkBuilder::new(self.root.join(directory))
-            .standard_filters(ignore_rules)
-            .filter_entry(|entry| {
-                if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+        let target = self.root.join(directory);
+        let snapshot_root = self.snapshot_root.as_deref().filter(|_| ignore_rules);
+        let mut builder = WalkBuilder::new(snapshot_root.unwrap_or(&target));
+        builder.standard_filters(ignore_rules);
+        if snapshot_root.is_some() {
+            // Walk from the snapshot root to load committed ancestor rules only.
+            builder
+                .parents(false)
+                .git_global(false)
+                .git_exclude(false)
+                .require_git(false);
+        }
+        let scope = snapshot_root.filter(|root| *root != target).map(|_| target);
+        let walker = builder
+            .filter_entry(move |entry| {
+                let path = entry.path();
+                let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+                if let Some(scope) = &scope
+                    && !path.starts_with(scope)
+                {
+                    return is_dir && scope.starts_with(path);
+                }
+                if is_dir {
                     return !matches!(entry.file_name().to_str(), Some("node_modules" | ".git"));
                 }
-                is_module(entry.path())
+                is_module(path)
             })
             .build();
         let mut files = BTreeSet::new();
@@ -1204,7 +1242,7 @@ mod tests {
             .collect::<Result<Vec<_>>>()?;
         assert_eq!(paths, [".", "../sibling", "packages/inside"]);
 
-        let error = match Project::open_confined(&project_root) {
+        let error = match Project::open_confined(&project_root, &project_root) {
             Ok(_) => anyhow::bail!("confined open accepted an escaping workspace pattern"),
             Err(error) => error,
         };
@@ -1268,7 +1306,7 @@ importers:
         )?;
         symlink(&outside, project_root.join("link"))?;
 
-        let project = Project::open_confined(&project_root)?;
+        let project = Project::open_confined(&project_root, &project_root)?;
         let paths = project
             .workspaces()
             .map(|workspace| workspace.map(|workspace| workspace.path))
