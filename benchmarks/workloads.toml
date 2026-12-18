@@ -223,16 +223,6 @@ project = "base-ui"
 args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "25"]
 
 [[workload]]
-name = "base-ui/barrel-exports"
-project = "base-ui"
-args = ["module", "export", "list", "packages/react/src/button/index.ts"]
-
-[[workload]]
-name = "base-ui/barrel-exports-page"
-project = "base-ui"
-args = ["module", "export", "list", "packages/react/src/button/index.ts", "--page", "1", "--per-page", "25"]
-
-[[workload]]
 name = "react-spectrum/workspace-list"
 project = "react-spectrum"
 args = ["workspace", "list", "--page", "1"]
@@ -266,11 +256,6 @@ args = ["component", "impact", "list", "Button", "--page", "1", "--per-page", "2
 name = "react-spectrum/barrel-exports"
 project = "react-spectrum"
 args = ["module", "export", "list", "packages/react-aria-components/exports/Button.ts"]
-
-[[workload]]
-name = "react-spectrum/barrel-exports-page"
-project = "react-spectrum"
-args = ["module", "export", "list", "packages/react-aria-components/exports/Button.ts", "--page", "1", "--per-page", "25"]
 
 [[workload]]
 name = "material-ui/workspace-list"
