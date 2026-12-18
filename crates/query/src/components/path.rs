@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque, btree_map::Entry, hash_map};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque, btree_map::Entry, hash_map};
 
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -46,8 +46,13 @@ impl Project {
             ValueOrigin::Module(path, _) if is_installed(path) => Some(path.as_str()),
             _ => None,
         };
+        // Non-component definitions, such as component maps and route arrays,
+        // pass the path through without adding a step. Every edge into a node
+        // has the same cost, so the first visit in this 0-1 breadth-first
+        // search is along a path with the fewest components.
         let mut queue = VecDeque::from([start.clone()]);
         let mut predecessors = BTreeMap::from([(start, None)]);
+        let mut helpers = BTreeSet::new();
         while !predecessors.contains_key(&target) {
             let Some(node) = queue.pop_front() else {
                 return Ok(None);
@@ -105,26 +110,61 @@ impl Project {
                 }
             }
             neighbors.sort_unstable();
+            let mut components = Vec::new();
+            let mut pass_through = Vec::new();
             for neighbor in neighbors {
-                if let Entry::Vacant(entry) = predecessors.entry(neighbor.clone()) {
-                    entry.insert(Some(node.clone()));
-                    queue.push_back(neighbor);
+                let Entry::Vacant(entry) = predecessors.entry(neighbor.clone()) else {
+                    continue;
+                };
+                entry.insert(Some(node.clone()));
+                if self.is_helper(&mut graphs, &neighbor)? {
+                    helpers.insert(neighbor.clone());
+                    pass_through.push(neighbor);
+                } else {
+                    components.push(neighbor);
                 }
             }
+            for neighbor in pass_through.into_iter().rev() {
+                queue.push_front(neighbor);
+            }
+            queue.extend(components);
         }
         let mut steps = Vec::new();
         let mut current = Some(&target);
         while let Some(origin) = current {
-            steps.push(match origin.clone() {
-                ValueOrigin::Module(path, binding) => ComponentPathStep::Module { path, binding },
-                ValueOrigin::Package(package, binding) => {
-                    ComponentPathStep::Package { package, binding }
-                }
-            });
+            if !helpers.contains(origin) {
+                steps.push(match origin.clone() {
+                    ValueOrigin::Module(path, binding) => {
+                        ComponentPathStep::Module { path, binding }
+                    }
+                    ValueOrigin::Package(package, binding) => {
+                        ComponentPathStep::Package { package, binding }
+                    }
+                });
+            }
             current = predecessors[origin].as_ref();
         }
         steps.reverse();
         Ok(Some(steps))
+    }
+
+    fn is_helper(
+        &self,
+        graphs: &mut HashMap<String, ComponentGraph>,
+        origin: &ValueOrigin,
+    ) -> Result<bool> {
+        let ValueOrigin::Module(path, binding) = origin else {
+            return Ok(false);
+        };
+        match self.path_graph(graphs, path) {
+            Ok(graph) => Ok(graph
+                .definitions
+                .get(binding)
+                .is_some_and(|node| !node.component)),
+            // Report invalid modules only if the search expands them.
+            Err(error) if error.is::<InvalidModule>() => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn path_graph<'a>(

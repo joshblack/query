@@ -1,0 +1,10 @@
+[
+  {
+    "path": "input.tsx",
+    "binding": "Root"
+  },
+  {
+    "path": "leaf.tsx",
+    "binding": "Leaf"
+  }
+]
