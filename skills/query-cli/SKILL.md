@@ -118,4 +118,4 @@ query component list | jq -r '.rows[] | select(.id == "<c_id>") | "\(.path)#\(.b
 
 | Name                                  | Description                                                                                   |
 | :------------------------------------ | :-------------------------------------------------------------------------------------------- |
-| [Recipes](./references/recipes.md)    | Command chains for common tasks: orient in a project, trace package use, check change impact |
+| [Recipes](./references/recipes.md)    | Command chains for project orientation, package use, and downstream design-system change reviews |

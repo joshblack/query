@@ -4,12 +4,13 @@ Command chains for common tasks. Each recipe uses `jq` to keep output small.
 
 ## Table of Contents
 
-- [Orient in a project](#orient-in-a-project), L:14
-- [Find where a package export is used](#find-where-a-package-export-is-used), L:30
-- [Find unused package exports](#find-unused-package-exports), L:52
-- [Check the impact of a component or prop change](#check-the-impact-of-a-component-or-prop-change), L:82
-- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:99
-- [Understand a component](#understand-a-component), L:111
+- [Orient in a project](#orient-in-a-project), L:15
+- [Find where a package export is used](#find-where-a-package-export-is-used), L:31
+- [Find unused package exports](#find-unused-package-exports), L:53
+- [Check downstream effects of a design-system component change](#check-downstream-effects-of-a-design-system-component-change), L:83
+- [Check the impact of a prop change](#check-the-impact-of-a-prop-change), L:120
+- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:133
+- [Understand a component](#understand-a-component), L:147
 
 ## Orient in a project
 
@@ -79,22 +80,55 @@ Do not use this comparison for a linked workspace: `package export list` exclude
 imports resolved to project modules. Replacing only the first list with
 `workspace entrypoint export list` does not make the comparison workspace-aware.
 
-## Check the impact of a component or prop change
+## Check downstream effects of a design-system component change
+
+Run these queries in each consuming project you can access, preferably before
+renaming or removing the component or prop. Query only sees the project rooted
+at `--root`; results do not cover other repositories or deployed consumers.
+
+1. Identify the component and its public surface. For a workspace component,
+   inspect its props and relevant published entrypoints:
+
+   ```bash
+   query component props '<module>#<Binding>'
+   query workspace entrypoint list <workspace>
+   query workspace entrypoint export list '<workspace>#<subpath>'
+   ```
+
+2. Find all direct and downstream renderers before narrowing to a changed prop:
+
+   ```bash
+   query component impact list '<module>#<Binding>' \
+     | jq '.rows[] | {degree, evidence, path, binding, span}'
+   ```
+
+   For an installed design-system package in a consuming project, use
+   `query component impact list <Name> --package <pkg>` instead. Check each
+   relevant public import specifier or subpath.
+
+3. Inspect the returned JSX sites and their surrounding components. Prioritize
+   direct callers, then downstream wrappers and screens; use their existing
+   tests, stories, and examples to plan behavioral, accessibility, and visual
+   regression checks. Verify those checks manually: a render relationship does
+   not establish runtime behavior or identify all affected tests.
+
+For a specific prop or CSS change, narrow the review with the recipes below.
+Inspect stderr for skipped invalid modules, and independently check dynamic
+usage, non-JSX consumers, and consumers outside the scanned project. An empty
+result is not proof that a change is safe.
+
+## Check the impact of a prop change
 
 ```bash
-query component impact list <Name> --package <pkg> --prop <prop> \
-  | jq -r '.rows[] | "\(.degree)\t\(.evidence)\t\(.path)#\(.binding)"'
+query component impact list '<module>#<Binding>' --prop <prop> \
+  | jq '.rows[] | {degree, evidence, path, binding, span}'
 ```
 
-- `degree` `1` rows render the component directly. Higher degrees render it
-  through other components.
-- `evidence` tells how a row matched. `possible-spread` means the caller
-  spreads props, so it may pass the prop. Check these by hand.
-- Omit `--package` for a project component, or select it by
-  `<module>#<Binding>`.
-
-Before you remove or rename a prop, read the current props with
-`query component props <module>#<Binding>`.
+For an installed package, replace the selector with `<Name> --package <pkg>`.
+`--prop` filters the first render hop, so also use the unfiltered query above
+for default, behavior, or visual changes that can affect every caller.
+`degree` 1 is direct; higher degrees are downstream. Check `possible-spread`
+and `possible-downstream` manually: a spread may not include the prop.
 
 ## Check the impact of a CSS Modules change
 
@@ -105,8 +139,10 @@ query style impact src/Button.module.css '.root:hover' --property background-col
 
 - `degree` `0` rows use a class from the selector directly.
 - Rows with `overrides` have competing declarations for the same property on
-  the same element.
+  the same element; inspect them and verify the actual cascade in a browser.
 - Quote the selector so the shell does not expand it.
+- Dynamic class names, CSS nesting, and third-party implementations may not
+  be traced. Inspect affected states, themes, and responsive conditions manually.
 
 ## Understand a component
 
