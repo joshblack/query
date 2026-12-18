@@ -347,6 +347,10 @@ impl ExportReader<'_> {
             && self.export_kind(path, name, &mut HashSet::new())? == ExportKind::Value)
     }
 
+    pub(crate) fn has_export(&mut self, path: &str, name: &str) -> Result<bool> {
+        Ok(self.find_export(path, name, &mut HashSet::new())?.is_some())
+    }
+
     pub(crate) fn value_origin(
         &mut self,
         path: &str,

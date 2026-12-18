@@ -390,6 +390,14 @@ export declare function listModuleDependencies(
   options?: DependencyOptions | undefined | null,
 ): Promise<ModuleDependencyPage>;
 
+/** Lists the modules that import or re-export a binding, including through local re-exports. */
+export declare function listModuleExportDependents(
+  root: string,
+  module: string,
+  imported: string,
+  options?: PageOptions | undefined | null,
+): Promise<WorkspaceModulePage>;
+
 /** Lists a module's exports, given its ID or project-relative path. */
 export declare function listModuleExports(
   root: string,
@@ -511,6 +519,14 @@ export declare function listWorkspaceDependencies(
   workspace: string,
   options?: PageOptions | undefined | null,
 ): Promise<WorkspaceDependencyPage>;
+
+/** Lists the modules that use an export through a workspace's public entrypoint. */
+export declare function listWorkspaceEntrypointExportDependents(
+  root: string,
+  entrypoint: string,
+  imported: string,
+  options?: PageOptions | undefined | null,
+): Promise<WorkspaceModulePage>;
 
 /** Lists the exports of a workspace entrypoint, given its ID or `workspace#subpath`. */
 export declare function listWorkspaceEntrypointExports(

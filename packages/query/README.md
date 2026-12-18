@@ -90,6 +90,23 @@ import { listComponentImpacts } from "@joshblack/query";
 const { pages } = await listComponentImpacts("/path/to/project", ["Button", "Checkbox"]);
 ```
 
+### Find what uses an export
+
+Use [`listModuleExportDependents`](./docs/references/modules.md#listmoduleexportdependents)
+to find files that import or re-export a binding from a module. Use
+[`listWorkspaceEntrypointExportDependents`](./docs/references/workspaces.md#listworkspaceentrypointexportdependents)
+to limit the trace to one public entrypoint of a workspace package.
+
+```ts
+import { listWorkspaceEntrypointExportDependents } from "@joshblack/query";
+
+const { rows } = await listWorkspaceEntrypointExportDependents(
+  "/path/to/project",
+  "@fixture/tools#.",
+  "limit",
+);
+```
+
 ### Trace a CSS Modules selector
 
 Before changing a CSS rule, find which components use its class and which

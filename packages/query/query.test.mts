@@ -14,6 +14,7 @@ const {
   listComponentImpacts,
   listComponentReuse,
   listModuleComponents,
+  listModuleExportDependents,
   listModuleImports,
   listPackageExportDependents,
   listPackageExportImpact,
@@ -22,6 +23,7 @@ const {
   listUsedPackageEntrypoints,
   listUsedPackageExports,
   listWorkspaceComponents,
+  listWorkspaceEntrypointExportDependents,
   listWorkspaceModules,
   listWorkspaces,
   lookupWorkspace,
@@ -47,6 +49,21 @@ test("exports every binding function by name", () => {
   for (const name of declared) {
     expect(native[name as keyof typeof native]).toBe(binding[name]);
   }
+});
+
+test("traces exports by module or public workspace entrypoint", async () => {
+  const root = fixture("workspace-export-impact");
+  const [module, entrypoint] = await Promise.all([
+    listModuleExportDependents(root, "packages/lib/index.ts", "formatValue", {
+      page: 1,
+      pageSize: 1,
+    }),
+    listWorkspaceEntrypointExportDependents(root, "@fixture/tools#./alternate", "formatValue"),
+  ]);
+  expect(module.totalRows).toBe(5);
+  expect(entrypoint.rows).toHaveLength(1);
+  expect(entrypoint.rows[0]?.path).toBe("packages/app/alternate.ts");
+  expect(module.rows).toStrictEqual(entrypoint.rows);
 });
 
 test("ranks JSX reuse and pages the splash zone", async () => {

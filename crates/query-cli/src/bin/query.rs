@@ -449,6 +449,22 @@ enum ModuleImportCommand {
 enum ModuleExportCommand {
     /// List the named and default exports of a module
     List(ModulePage),
+    /// Find modules that use one of this module's exports
+    #[command(subcommand)]
+    Dependent(ModuleExportDependentCommand),
+}
+
+#[derive(Subcommand)]
+enum ModuleExportDependentCommand {
+    /// List the modules that import or re-export a binding
+    List {
+        /// Module ID or project-relative module path
+        module: String,
+        /// Exported binding name, or "default"
+        imported: String,
+        #[command(flatten)]
+        page: Page,
+    },
 }
 
 #[derive(Subcommand)]
@@ -546,6 +562,22 @@ enum EntrypointExportCommand {
     List {
         /// Entrypoint ID, or <workspace ID, path, or name>#<subpath>
         entrypoint: String,
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Find modules that use an export through this public entrypoint
+    #[command(subcommand)]
+    Dependent(EntrypointExportDependentCommand),
+}
+
+#[derive(Subcommand)]
+enum EntrypointExportDependentCommand {
+    /// List the modules that import or re-export a public binding
+    List {
+        /// Entrypoint ID, or <workspace ID, path, or name>#<subpath>
+        entrypoint: String,
+        /// Exported binding name, or "default"
+        imported: String,
         #[command(flatten)]
         page: Page,
     },
@@ -887,6 +919,17 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             module,
             page,
         }))) => page.write(project.list_exports(&module_id(&module)?, page.pagination())?),
+        Command::Module(ModuleCommand::Export(ModuleExportCommand::Dependent(
+            ModuleExportDependentCommand::List {
+                module,
+                imported,
+                page,
+            },
+        ))) => page.write(project.list_module_export_dependents(
+            &module_id(&module)?,
+            &imported,
+            page.pagination(),
+        )?),
         Command::Module(ModuleCommand::Dependency(ModuleDependencyCommand::List {
             module,
             depth,
@@ -1042,6 +1085,17 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                 EntrypointExportCommand::List { entrypoint, page },
             )) => page.write(project.list_workspace_entrypoint_exports(
                 &entrypoint_id(&project, &entrypoint)?,
+                page.pagination(),
+            )?),
+            WorkspaceCommand::Entrypoint(EntrypointCommand::Export(
+                EntrypointExportCommand::Dependent(EntrypointExportDependentCommand::List {
+                    entrypoint,
+                    imported,
+                    page,
+                }),
+            )) => page.write(project.list_workspace_entrypoint_export_dependents(
+                &entrypoint_id(&project, &entrypoint)?,
+                &imported,
                 page.pagination(),
             )?),
             WorkspaceCommand::Module(WorkspaceModuleCommand::List(WorkspacePage {

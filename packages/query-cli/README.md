@@ -156,12 +156,14 @@ const workspaces = JSON.parse(
 | [`query workspace dependency list`](#query-workspace-dependency-list)               | List the dependencies declared in the selected workspace's package.json                 |
 | [`query workspace entrypoint list`](#query-workspace-entrypoint-list)               | List the public entrypoints of the selected workspace                                   |
 | [`query workspace entrypoint export list`](#query-workspace-entrypoint-export-list) | List the exports of a workspace entrypoint                                              |
+| [`query workspace entrypoint export dependent list`](#query-workspace-entrypoint-export-dependent-list) | Find files that use an export through a workspace entrypoint |
 | [`query workspace module list`](#query-workspace-module-list)                       | List modules owned by the selected workspace                                            |
 | [`query workspace component list`](#query-workspace-component-list)                 | List components in modules owned by the selected workspace                              |
 | [`query workspace package list`](#query-workspace-package-list)                     | List the direct external packages that the selected workspace declares                  |
 | [`query module source`](#query-module-source)                                       | Read a module's source and project-relative path                                        |
 | [`query module import list`](#query-module-import-list)                             | List the static import bindings of a module                                             |
 | [`query module export list`](#query-module-export-list)                             | List the named and default exports of a module                                          |
+| [`query module export dependent list`](#query-module-export-dependent-list)         | Find files that use an export from a module |
 | [`query module dependency list`](#query-module-dependency-list)                     | List a module's static dependencies                                                     |
 | [`query module component list`](#query-module-component-list)                       | List the JSX components defined in a module                                             |
 | [`query component list`](#query-component-list)                                     | List JSX components across the project                                                  |
@@ -395,6 +397,41 @@ query workspace entrypoint export list .#./feature
 ```
 
 Select an entrypoint by its ID, or by `<workspace>#<subpath>`.
+
+#### `query workspace entrypoint export dependent list`
+
+List files that import or re-export a binding through the selected public
+entrypoint, including files reached through local re-exports. Imports through
+another entrypoint are not included, even if it points to the same module.
+
+```text
+query workspace entrypoint export dependent list [OPTIONS] <ENTRYPOINT> <IMPORTED>
+```
+
+| Argument or option     | Description |
+| :--------------------- | :---------- |
+| `<ENTRYPOINT>`         | Entrypoint ID, or `<workspace>#<subpath>` (use `.` for the root subpath). |
+| `<IMPORTED>`           | Exported binding name, or `default`. |
+| `--page <PAGE>`        | One-based page number. See [Pagination](#pagination). |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when `--page` is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspace-export-impact -->
+
+```bash
+query workspace entrypoint export dependent list @fixture/tools#. limit
+```
+
+```json
+{
+  "rows": [
+    { "id": "m_dvDqfnvgy4M5v66iEZi_wI", "path": "packages/app/barrel.ts" },
+    { "id": "m_dvDqfnvgy4MGYRjNwKLLbg", "path": "packages/app/consumer.ts" }
+  ],
+  "totalRows": 2,
+  "page": 1,
+  "pageSize": 2
+}
+```
 
 #### `query workspace module list`
 
@@ -666,6 +703,40 @@ query module export list input.ts --page 1 --per-page 2
     }
   ],
   "totalRows": 6,
+  "page": 1,
+  "pageSize": 2
+}
+```
+
+#### `query module export dependent list`
+
+List files that import or re-export a named, default, or type binding from the
+selected module, including files reached through local re-exports.
+
+```text
+query module export dependent list [OPTIONS] <MODULE> <IMPORTED>
+```
+
+| Argument or option      | Description |
+| :---------------------- | :---------- |
+| `<MODULE>`              | Module ID or project-relative file path. |
+| `<IMPORTED>`            | Exported binding name, or `default`. |
+| `--page <PAGE>`         | One-based page number. See [Pagination](#pagination). |
+| `--per-page <PER_PAGE>` | Rows per page (defaults to 10 when `--page` is set). See [Pagination](#pagination). |
+
+<!-- fixture: workspace-export-impact -->
+
+```bash
+query module export dependent list packages/lib/source.ts format --page 1 --per-page 2
+```
+
+```json
+{
+  "rows": [
+    { "id": "m_dvDqfnvgy4MKknVt3My-dU", "path": "packages/app/alternate.ts" },
+    { "id": "m_dvDqfnvgy4M5v66iEZi_wI", "path": "packages/app/barrel.ts" }
+  ],
+  "totalRows": 7,
   "page": 1,
   "pageSize": 2
 }

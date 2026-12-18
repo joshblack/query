@@ -49,9 +49,11 @@ an error.
 | `listWorkspacePackages`          | `workspace`                                  | `PageOptions`                  | [Packages](packages.md#listpackages-and-listworkspacepackages)             |
 | `listWorkspaceEntrypoints`       | `workspace`                                  | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaceentrypoints)                       |
 | `listWorkspaceEntrypointExports` | `entrypoint`                                 | `PageOptions`                  | [Workspaces](workspaces.md#listworkspaceentrypointexports)                 |
+| `listWorkspaceEntrypointExportDependents` | `entrypoint`, `imported` | `PageOptions` | [Workspaces](workspaces.md#listworkspaceentrypointexportdependents) |
 | `moduleSource`                   | `module`                                     |                                | [Modules](modules.md#modulesource)                                         |
 | `listModuleImports`              | `module`                                     | `PageOptions`                  | [Modules](modules.md#listmoduleimports)                                    |
 | `listModuleExports`              | `module`                                     | `PageOptions`                  | [Modules](modules.md#listmoduleexports)                                    |
+| `listModuleExportDependents` | `module`, `imported` | `PageOptions` | [Modules](modules.md#listmoduleexportdependents) |
 | `listModuleDependencies`         | `module`                                     | `DependencyOptions`            | [Modules](modules.md#listmoduledependencies)                               |
 | `listModuleComponents`           | `module`                                     | `PageOptions`                  | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |
 | `listProjectComponents`          |                                              | `PageOptions`                  | [Components](components.md#listprojectcomponents-and-listmodulecomponents) |

@@ -395,6 +395,74 @@ fn package_fixtures() -> Result<()> {
     })
 }
 
+#[test]
+fn workspace_export_dependents() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workspace-export-impact");
+    let project = query::Project::open(root)?;
+    let workspace = project.lookup_workspace("@fixture/tools")?.id;
+    let entry = query::EntrypointId::new(workspace, ".");
+    let alternate = query::EntrypointId::new(workspace, "./alternate");
+    let module = project.module_id_for_path("packages/lib/source.ts")?;
+    let all = Pagination::default();
+    let paths = |page: query::ListPage<query::WorkspaceModule>| {
+        page.rows
+            .into_iter()
+            .map(|row| row.path)
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        paths(project.list_module_export_dependents(&module, "format", all)?),
+        [
+            "packages/app/alternate.ts",
+            "packages/app/barrel.ts",
+            "packages/app/consumer.ts",
+            "packages/app/direct.ts",
+            "packages/app/shadow.ts",
+            "packages/lib/index.ts",
+            "packages/lib/internal.ts",
+        ]
+    );
+    assert_eq!(
+        paths(project.list_workspace_entrypoint_export_dependents(&entry, "formatValue", all)?),
+        [
+            "packages/app/barrel.ts",
+            "packages/app/consumer.ts",
+            "packages/app/direct.ts",
+            "packages/app/shadow.ts",
+        ]
+    );
+    assert_eq!(
+        paths(project.list_workspace_entrypoint_export_dependents(
+            &alternate,
+            "formatValue",
+            all
+        )?),
+        ["packages/app/alternate.ts"]
+    );
+    assert_eq!(
+        paths(project.list_workspace_entrypoint_export_dependents(&entry, "limit", all)?),
+        ["packages/app/barrel.ts", "packages/app/consumer.ts"]
+    );
+    assert_eq!(
+        paths(project.list_workspace_entrypoint_export_dependents(&entry, "default", all)?),
+        ["packages/app/direct.ts"]
+    );
+    let types = project.list_workspace_entrypoint_export_dependents(
+        &entry,
+        "Options",
+        Pagination::new(1, Some(1)),
+    )?;
+    assert_eq!(types.total_rows, 3);
+    assert_eq!(paths(types), ["packages/app/consumer.ts"]);
+    assert!(
+        project
+            .list_workspace_entrypoint_export_dependents(&entry, "format", all)
+            .is_err()
+    );
+    Ok(())
+}
+
 fn assert_fixtures(group: &str, includes: impl Fn(&Request) -> bool) -> Result<()> {
     let mut failures = Vec::new();
     let mut count = 0;
