@@ -190,9 +190,10 @@ enum ModuleDependencyCommand {
 
 #[derive(Subcommand)]
 enum ComponentDependencyCommand {
-    /// List a component's dependencies
+    /// List the components that a component, value, or module references
     List {
-        /// Component ID, or a module ID or path followed by # and a binding name
+        /// Component ID, a module ID or path followed by # and a binding name, or a
+        /// module ID or path alone to start from its exports and top-level statements
         component: String,
         #[command(flatten)]
         depth: DepthPage,
@@ -900,11 +901,16 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             let pagination = depth.page.pagination();
             let rows = if let Ok(id) = component.parse::<ComponentId>() {
                 project.list_component_dependencies_by_id(&id, depth.max_depth, pagination)?
-            } else {
-                let (module, binding) = component_selector(&component)?;
+            } else if let Ok((module, binding)) = component_selector(&component) {
                 project.list_component_dependencies(
                     &module_id(module)?,
                     binding,
+                    depth.max_depth,
+                    pagination,
+                )?
+            } else {
+                project.list_module_component_dependencies(
+                    &module_id(&component)?,
                     depth.max_depth,
                     pagination,
                 )?

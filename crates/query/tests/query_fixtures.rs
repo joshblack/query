@@ -146,6 +146,9 @@ impl Request {
             | Self::ListDependencies(args)
             | Self::ListExports(args)
             | Self::ListImports(args) => validate_module(case, &args.module),
+            Self::ListComponentDependencies(args) if !args.component.contains('#') => {
+                validate_module(case, &args.component)
+            }
             Self::ListComponentDependencies(args) | Self::Props(args) | Self::Render(args) => {
                 let (module, _) = args
                     .component
@@ -1110,13 +1113,20 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
         ),
         Request::ListComponentDependencies(args) => (
             serde_json::to_value(
-                project
-                    .list_component_dependencies_by_id(
+                if args.component.contains('#') {
+                    project.list_component_dependencies_by_id(
                         &ids.component(&args.component)?,
                         args.max_depth,
                         pagination(args.offset, args.limit),
                     )?
-                    .rows,
+                } else {
+                    project.list_module_component_dependencies(
+                        &ids.module(&args.component)?,
+                        args.max_depth,
+                        pagination(args.offset, args.limit),
+                    )?
+                }
+                .rows,
             )?,
             expected("component")?,
         ),

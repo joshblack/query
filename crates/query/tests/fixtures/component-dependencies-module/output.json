@@ -1,0 +1,14 @@
+[
+  {
+    "id": "@input.tsx#T2",
+    "binding": "T2",
+    "moduleId": "@input.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@t1.tsx#T1",
+    "binding": "T1",
+    "moduleId": "@t1.tsx",
+    "degree": 1
+  }
+]

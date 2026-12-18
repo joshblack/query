@@ -171,7 +171,12 @@ impl Project {
         max_depth: Option<usize>,
         pagination: Pagination,
     ) -> Result<ListPage<ComponentDependency>> {
-        self.component_dependencies(module, Selection::Binding(binding), max_depth, pagination)
+        self.component_dependencies(
+            module,
+            Some(Selection::Binding(binding)),
+            max_depth,
+            pagination,
+        )
     }
 
     /// Lists the component dependencies of an opaque component ID.
@@ -181,24 +186,41 @@ impl Project {
         max_depth: Option<usize>,
         pagination: Pagination,
     ) -> Result<ListPage<ComponentDependency>> {
-        self.component_dependencies(&id.module(), Selection::Id(*id), max_depth, pagination)
+        self.component_dependencies(
+            &id.module(),
+            Some(Selection::Id(*id)),
+            max_depth,
+            pagination,
+        )
+    }
+
+    /// Lists the components a module's exports and top-level statements reference,
+    /// such as the component passed to `registerApp("name", () => App)`.
+    pub fn list_module_component_dependencies(
+        &self,
+        module: &ModuleId,
+        max_depth: Option<usize>,
+        pagination: Pagination,
+    ) -> Result<ListPage<ComponentDependency>> {
+        self.component_dependencies(module, None, max_depth, pagination)
     }
 
     fn component_dependencies(
         &self,
         module: &ModuleId,
-        selection: Selection<'_>,
+        selection: Option<Selection<'_>>,
         max_depth: Option<usize>,
         pagination: Pagination,
     ) -> Result<ListPage<ComponentDependency>> {
         let path = self.module_path(module)?;
         let binding = self.with_components(&path, |components, program, _| {
-            let key = components.component_key(selection)?;
-            let binding = components.definitions[&key].binding;
-            ensure!(
-                components.is_component(key),
-                "{binding:?} is not a JSX component"
-            );
+            let binding = match selection {
+                Some(selection) => {
+                    let key = components.component_key(selection)?;
+                    components.definitions[&key].binding
+                }
+                None => MODULE_NODE,
+            };
             Ok((binding.to_owned(), components.reference_graph(program)))
         })?;
         let (binding, graph) = binding;
@@ -1146,58 +1168,48 @@ impl<'a> Components<'a> {
 
     fn reference_graph(&self, program: &Program<'a>) -> ComponentGraph {
         let imports = self.imports(program);
-        let definitions = self
+        let mut definitions: HashMap<_, _> = self
             .definitions
             .iter()
             .map(|(&key, definition)| {
                 let mut references = Symbols::new(self.scoping);
                 definition.value.visit_references(&mut references);
-                let mut edges: Vec<_> = references
-                    .ids
-                    .into_iter()
-                    .filter_map(|symbol| {
-                        if let Some(target) = self.definitions.get(&Key::Local(symbol)) {
-                            Some(ComponentReference::Local(target.binding.into()))
-                        } else {
-                            imports
-                                .get(&symbol)
-                                .filter(|reference| !reference.is_namespace())
-                                .cloned()
-                        }
-                    })
-                    .collect();
-                edges.extend(
-                    references
-                        .members
-                        .into_iter()
-                        .filter_map(|(symbol, member)| match imports.get(&symbol)? {
-                            ComponentReference::Imported { source, name } if name == "*" => {
-                                Some(ComponentReference::Imported {
-                                    source: source.clone(),
-                                    name: member.into(),
-                                })
-                            }
-                            _ => None,
-                        }),
-                );
-                edges.extend(
-                    references
-                        .dynamic_imports
-                        .into_iter()
-                        .map(|(source, name)| ComponentReference::Imported {
-                            source: source.into(),
-                            name: name.into(),
-                        }),
-                );
                 (
                     definition.binding.to_owned(),
                     GraphNode {
                         component: self.is_component(key),
-                        references: edges,
+                        references: self.edges(&imports, references),
                     },
                 )
             })
             .collect();
+        let mut references = Symbols::new(self.scoping);
+        for statement in &program.body {
+            if !matches!(
+                statement,
+                Statement::ImportDeclaration(_)
+                    | Statement::ExportNamedDeclaration(_)
+                    | Statement::ExportDefaultDeclaration(_)
+                    | Statement::ExportAllDeclaration(_)
+            ) && !statement.is_declaration()
+            {
+                references.visit_statement(statement);
+            }
+        }
+        let mut edges = self.edges(&imports, references);
+        edges.extend(
+            self.exports
+                .values()
+                .filter_map(|key| self.definitions.get(key))
+                .map(|definition| ComponentReference::Local(definition.binding.into())),
+        );
+        definitions.insert(
+            MODULE_NODE.to_owned(),
+            GraphNode {
+                component: false,
+                references: edges,
+            },
+        );
         let default_binding = self
             .exports
             .get("default")
@@ -1207,6 +1219,51 @@ impl<'a> Components<'a> {
             definitions,
             default_binding,
         }
+    }
+
+    fn edges(
+        &self,
+        imports: &HashMap<SymbolId, ComponentReference>,
+        references: Symbols<'a, '_>,
+    ) -> Vec<ComponentReference> {
+        let mut edges: Vec<_> = references
+            .ids
+            .into_iter()
+            .filter_map(|symbol| {
+                if let Some(target) = self.definitions.get(&Key::Local(symbol)) {
+                    Some(ComponentReference::Local(target.binding.into()))
+                } else {
+                    imports
+                        .get(&symbol)
+                        .filter(|reference| !reference.is_namespace())
+                        .cloned()
+                }
+            })
+            .collect();
+        edges.extend(
+            references
+                .members
+                .into_iter()
+                .filter_map(|(symbol, member)| match imports.get(&symbol)? {
+                    ComponentReference::Imported { source, name } if name == "*" => {
+                        Some(ComponentReference::Imported {
+                            source: source.clone(),
+                            name: member.into(),
+                        })
+                    }
+                    _ => None,
+                }),
+        );
+        edges.extend(
+            references
+                .dynamic_imports
+                .into_iter()
+                .map(|(source, name)| ComponentReference::Imported {
+                    source: source.into(),
+                    name: name.into(),
+                }),
+        );
+        edges
     }
 
     fn imports(&self, program: &Program<'a>) -> HashMap<SymbolId, ComponentReference> {
@@ -1270,6 +1327,10 @@ impl<'a> Value<'a> {
         }
     }
 }
+
+/// The graph node for a module's exports and top-level statements. An empty
+/// name cannot collide with a binding.
+const MODULE_NODE: &str = "";
 
 struct ComponentGraph {
     definitions: HashMap<String, GraphNode>,
