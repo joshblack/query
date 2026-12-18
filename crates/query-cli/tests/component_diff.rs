@@ -59,6 +59,9 @@ fn component_diff_reports_pr_changes_without_touching_the_checkout() -> Result<(
     let status = support::git(root, &["status", "--porcelain"])?;
 
     let result = diff(&scope, &[])?;
+    let library_result = query::diff_components(&scope, None, "HEAD")?;
+    assert!(library_result.diagnostics.is_empty());
+    assert_eq!(serde_json::to_value(&library_result)?, result);
     assert_eq!(
         result["added"],
         json!([{"path": "Views.tsx", "binding": "Added"}])
@@ -131,6 +134,13 @@ fn component_diff_errors_for_invalid_refs_and_invalid_committed_source() -> Resu
     let shared = query(root, &[])?;
     assert!(shared.status.success());
     assert!(String::from_utf8_lossy(&shared.stderr).contains("(omitted from both revisions)"));
+    let library_result = query::diff_components(root, None, "HEAD")?;
+    assert_eq!(library_result.diagnostics.len(), 1);
+    assert!(library_result.diagnostics[0].contains("Broken.invalid.tsx"));
+    assert_eq!(
+        serde_json::to_value(&library_result)?,
+        serde_json::from_slice::<Value>(&shared.stdout)?
+    );
     let invalid = query(root, &["--head", "missing"])?;
     assert!(!invalid.status.success());
     assert!(invalid.stdout.is_empty());

@@ -4,62 +4,60 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::{Pagination, Position, Project, ProjectComponent};
 use anyhow::{Context, Result, bail};
-use clap::Args;
-use query::{Pagination, Position, Project, ProjectComponent};
 use serde::Serialize;
 use serde_json::Value;
 
 mod snapshot;
 
-#[derive(Args)]
-pub(super) struct Options {
-    /// Base Git ref (defaults to origin/main when present, otherwise main)
-    #[arg(long)]
-    base: Option<String>,
-    /// Git ref to compare against the merge base
-    #[arg(long, default_value = "HEAD")]
-    head: String,
-}
-
 #[derive(Default, Serialize)]
-pub(super) struct Diff {
-    added: Vec<Component>,
-    changed: Vec<ChangedComponent>,
-    removed: Vec<Component>,
+pub struct ComponentDiff {
+    pub added: Vec<DiffComponent>,
+    pub changed: Vec<ChangedComponent>,
+    pub removed: Vec<DiffComponent>,
+    /// Diagnostics for modules omitted from both revisions; excluded from serialized output.
+    #[serde(skip)]
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct Component {
-    path: String,
-    binding: String,
+pub struct DiffComponent {
+    pub path: String,
+    pub binding: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ChangedComponent {
+pub struct ChangedComponent {
     #[serde(flatten)]
-    component: Component,
-    source_changed: bool,
+    pub component: DiffComponent,
+    pub source_changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    render: Option<Change<Value>>,
+    pub render: Option<Change<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    props: Option<Change<Value>>,
+    pub props: Option<Change<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    dependencies: Option<Change<Vec<Component>>>,
+    pub dependencies: Option<Change<Vec<DiffComponent>>>,
 }
 
 #[derive(Serialize)]
-struct Change<T> {
-    before: T,
-    after: T,
+pub struct Change<T> {
+    pub before: T,
+    pub after: T,
 }
 
 fn change<T: PartialEq>(before: T, after: T) -> Option<Change<T>> {
     (before != after).then_some(Change { before, after })
 }
 
-pub(super) fn compare(root: &Path, options: Options) -> Result<Diff> {
+/// Compare components in the merge base of `base` and `head` with `head`.
+///
+/// When `base` is absent, use `origin/main` if available, otherwise `main`.
+/// Both refs must name commits; uncommitted source changes are ignored and
+/// the checkout is not modified.
+/// Shared parse diagnostics are returned in [`ComponentDiff::diagnostics`].
+pub fn diff_components(root: &Path, base: Option<&str>, head: &str) -> Result<ComponentDiff> {
     let root = root
         .canonicalize()
         .with_context(|| format!("resolve project root {}", root.display()))?;
@@ -68,16 +66,16 @@ pub(super) fn compare(root: &Path, options: Options) -> Result<Diff> {
     let scope = root
         .strip_prefix(&repo)
         .context("project root is outside the Git repository")?;
-    let base = match options.base {
-        Some(base) => base,
+    let base = match base {
+        Some(base) => base.to_owned(),
         None => snapshot::default_base(&repo)?,
     };
     let base = snapshot::commit(&repo, &base)?;
-    let head = snapshot::commit(&repo, &options.head)?;
+    let head = snapshot::commit(&repo, head)?;
     let base = snapshot::git_text(&repo, &["merge-base", &base, &head])
         .context("find a common ancestor of --base and --head")?;
     if base == head {
-        return Ok(Diff::default());
+        return Ok(ComponentDiff::default());
     }
 
     let snapshots = tempfile::tempdir().context("create temporary Git snapshots")?;
@@ -103,11 +101,10 @@ pub(super) fn compare(root: &Path, options: Options) -> Result<Diff> {
             bail!("analyze {revision}:\n{}", differences.join("\n"));
         }
     }
-    for diagnostic in before_errors {
-        eprintln!("warning: {diagnostic} (omitted from both revisions)");
-    }
-
-    let mut diff = Diff::default();
+    let mut diff = ComponentDiff {
+        diagnostics: before_errors.into_iter().collect(),
+        ..ComponentDiff::default()
+    };
     for (component, after_row) in after_rows {
         let Some(before_row) = before_rows.remove(&component) else {
             diff.added.push(component);
@@ -149,7 +146,7 @@ fn open_project(root: &Path) -> Result<Option<Project>> {
     }
 }
 
-type Components = BTreeMap<Component, ProjectComponent>;
+type Components = BTreeMap<DiffComponent, ProjectComponent>;
 
 fn components(project: Option<&Project>) -> Result<(Components, BTreeSet<String>)> {
     let Some(project) = project else {
@@ -162,7 +159,7 @@ fn components(project: Option<&Project>) -> Result<(Components, BTreeSet<String>
         .into_iter()
         .map(|row| {
             (
-                Component {
+                DiffComponent {
                     path: row.path.clone(),
                     binding: row.binding.clone(),
                 },
@@ -174,7 +171,7 @@ fn components(project: Option<&Project>) -> Result<(Components, BTreeSet<String>
 }
 
 fn compare_component(
-    component: Component,
+    component: DiffComponent,
     before: (&Project, ProjectComponent),
     after: (&Project, ProjectComponent),
 ) -> Result<ChangedComponent> {
@@ -189,7 +186,7 @@ fn compare_component(
             .list_component_dependencies_by_id(&row.id, Some(1), Pagination::default())?
             .rows
             .into_iter()
-            .map(|dep| Component {
+            .map(|dep| DiffComponent {
                 path: dep.path,
                 binding: dep.binding,
             })

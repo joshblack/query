@@ -5,7 +5,6 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use query::{ComponentId, EntrypointId, ListPage, ModuleId, Pagination, Project, WorkspaceId};
 use serde::Serialize;
 
-mod component_diff;
 mod render_tree;
 
 #[derive(Parser)]
@@ -187,7 +186,7 @@ enum ComponentCommand {
     /// List JSX components across the project
     List(Page),
     /// Compare JSX components between Git revisions
-    Diff(component_diff::Options),
+    Diff(ComponentDiffOptions),
     /// Query the modules and components that a component depends on
     #[command(subcommand)]
     Dependency(ComponentDependencyCommand),
@@ -210,6 +209,16 @@ enum ComponentCommand {
         /// Component ID, or a module ID or path followed by # and a binding name
         component: String,
     },
+}
+
+#[derive(Args)]
+struct ComponentDiffOptions {
+    /// Base Git ref (defaults to origin/main when present, otherwise main)
+    #[arg(long)]
+    base: Option<String>,
+    /// Git ref to compare against the merge base
+    #[arg(long, default_value = "HEAD")]
+    head: String,
 }
 
 #[derive(Subcommand)]
@@ -455,7 +464,11 @@ fn component_selector(component: &str) -> Result<(&str, &str)> {
 
 fn run(cli: Cli) -> Result<()> {
     if let Command::Component(ComponentCommand::Diff(options)) = cli.command {
-        return write_json(&component_diff::compare(&cli.root, options)?);
+        let diff = query::diff_components(&cli.root, options.base.as_deref(), &options.head)?;
+        for diagnostic in &diff.diagnostics {
+            eprintln!("warning: {diagnostic} (omitted from both revisions)");
+        }
+        return write_json(&diff);
     }
     let project = Project::open(cli.root)?;
     let module_id = |module: &str| -> Result<ModuleId> {
