@@ -1203,6 +1203,58 @@ export const MutatingPage = () => <Mutating tone="danger" />;
 }
 
 #[test]
+fn component_impact_keeps_spread_wrappers_with_matching_fallbacks() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    std::fs::write(
+        root.path().join("input.tsx"),
+        r#"
+function Button() { return <button>Action</button>; }
+export function Wrapper(props) { return <Button variant="danger" {...props} />; }
+function Relay(props) { return <Wrapper {...props} />; }
+export const Default = () => <Relay />;
+export const Plain = () => <Relay variant="plain" />;
+"#,
+    )?;
+    let result = query(
+        root.path(),
+        &[
+            "component",
+            "impact",
+            "list",
+            "Button",
+            "--prop",
+            "variant",
+            "--value",
+            "danger",
+        ],
+    )?;
+    let rows = result["rows"].as_array().context("component impact rows")?;
+    let evidence: Vec<_> = rows
+        .iter()
+        .map(|row| (row["binding"].as_str(), row["evidence"].as_str()))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            (Some("Wrapper"), Some("possible-prop-value")),
+            (Some("Relay"), Some("possible-prop-value")),
+            (Some("Default"), Some("prop-value-match")),
+        ],
+    );
+    let wrapper = &rows[0]["propTrace"];
+    assert_eq!(wrapper.as_array().map(Vec::len), Some(1));
+    assert_eq!(wrapper[0]["kind"], "literal");
+    assert_eq!(wrapper[0]["prop"], "variant");
+    let relay = &rows[1]["propTrace"];
+    assert_eq!(relay[0]["kind"], "omitted");
+    assert_eq!(relay[1]["kind"], "literal");
+    let default = &rows[2]["propTrace"];
+    assert_eq!(default[0]["kind"], "omitted");
+    assert_eq!(default[2]["kind"], "literal");
+    Ok(())
+}
+
+#[test]
 fn component_impact_list_many_matches_individually_paged_results() -> Result<()> {
     let root = fixture("component-splash-zone");
     let components = ["Button", "Missing", "Button"];

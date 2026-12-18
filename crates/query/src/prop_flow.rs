@@ -177,11 +177,18 @@ pub(crate) fn impact_rows(
         pending.push_back((target.clone(), demand, 0, None));
     }
     while let Some((target, demand, degree, trace)) = pending.pop_front() {
-        if demand.inputs.is_empty() {
-            let score = (demand.fallback, degree);
-            let candidate = best.entry(target.clone()).or_insert((score, trace));
-            if score < candidate.0 {
-                *candidate = (score, trace);
+        // An unresolved input may still be absent and fall back to a matching value.
+        let outcome = if demand.inputs.is_empty() {
+            demand.fallback
+        } else {
+            demand.fallback.max(Outcome::Possible)
+        };
+        if trace.is_some() && outcome != Outcome::Excluded {
+            let score = (outcome, degree);
+            let candidate = (score, trace, demand.inputs.len());
+            let entry = best.entry(target.clone()).or_insert(candidate);
+            if score < entry.0 {
+                *entry = candidate;
             }
         }
         let Some(usage) = graph.get(&target) else {
@@ -214,12 +221,11 @@ pub(crate) fn impact_rows(
         }
     }
     let mut rows = Vec::new();
-    for (target, ((outcome, degree), mut trace)) in best {
+    for (target, ((outcome, degree), mut trace, mut choice)) in best {
         let ValueOrigin::Module(path, binding) = target else {
             continue;
         };
         let mut prop_trace = Vec::with_capacity(degree);
-        let mut choice = 0;
         while let Some(index) = trace {
             let hop = &hops[index];
             let step = hop.steps[choice];

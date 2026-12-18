@@ -512,7 +512,9 @@ destructured rest props also carry the value. Later JSX attributes take
 precedence. If a spread omits the prop, the preceding attribute still supplies
 it. For `children`, JSX child content can override the attribute, and a single
 expression child can forward a value. Other expressions and spreads can
-produce possible matches.
+produce possible matches. A wrapper such as
+`<Button variant="danger" {...props} />` is a possible match, because its
+callers can override the value, and its callers are still traced.
 
 Value queries return one row per matching component and prefer a confirmed
 path to a possible path. Within each kind of match, they use the shortest
