@@ -7,9 +7,9 @@ Command chains for common tasks. Each recipe uses `jq` to keep output small.
 - [Orient in a project](#orient-in-a-project), L:14
 - [Find where a package export is used](#find-where-a-package-export-is-used), L:30
 - [Find unused package exports](#find-unused-package-exports), L:50
-- [Check the impact of a component or prop change](#check-the-impact-of-a-component-or-prop-change), L:73
-- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:90
-- [Understand a component](#understand-a-component), L:102
+- [Check the impact of a component or prop change](#check-the-impact-of-a-component-or-prop-change), L:80
+- [Check the impact of a CSS Modules change](#check-the-impact-of-a-css-modules-change), L:97
+- [Understand a component](#understand-a-component), L:109
 
 ## Orient in a project
 
@@ -55,9 +55,16 @@ This is not proof that an export is unused: `package export list` omits namespac
 member usage and star re-exports, and package scans silently skip invalid modules.
 
 ```bash
-query package entrypoint export list <pkg> <version> <subpath> | jq -r '.rows[].binding' | sort > all
-query package export list <pkg> <version> --subpath <subpath> | jq -r '.rows[].binding' | sort > used
-comm -23 all used
+(
+  set -o pipefail
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$tmp"' EXIT
+  query package entrypoint export list <pkg> <version> <subpath> \
+    | jq -r '.rows[].binding' | sort > "$tmp/all" &&
+  query package export list <pkg> <version> --subpath <subpath> \
+    | jq -r '.rows[].binding' | sort > "$tmp/used" &&
+  comm -23 "$tmp/all" "$tmp/used"
+)
 ```
 
 For each candidate, trace its users with
