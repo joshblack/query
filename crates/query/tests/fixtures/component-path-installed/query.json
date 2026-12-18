@@ -1,6 +1,7 @@
 {
-  "query": "list_component_dependencies",
+  "query": "component_path",
   "args": {
-    "component": "@app.tsx#App"
+    "from": "app.tsx#App",
+    "to": "@primer/react#ActionMenu"
   }
 }

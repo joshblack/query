@@ -107,6 +107,406 @@ fn component_dependents_lists_direct_or_transitive_renderers() -> Result<()> {
 }
 
 #[test]
+fn component_path_breaks_shortest_path_ties_by_binding() -> Result<()> {
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/routes.tsx#Tied",
+            "--to",
+            "@primer/react#ActionMenu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "Tied"},
+            {"path": "packages/issues/routes.tsx", "binding": "AnotherToolbar"},
+            {"path": "packages/issues/menu.tsx", "binding": "IssuesMenu"},
+            {"package": "@primer/react", "binding": "ActionMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_resolves_local_and_namespace_targets() -> Result<()> {
+    let root = fixture("component-path");
+    let path =
+        |from: &str, to: &str| query(&root, &["component", "path", "--from", from, "--to", to]);
+    assert_eq!(
+        path(
+            "packages/issues/routes.tsx#IssuesIndex",
+            "packages/issues/menu.tsx#IssuesMenu"
+        )?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "IssuesIndex"},
+            {"path": "packages/issues/menu.tsx", "binding": "IssuesMenu"}
+        ])
+    );
+    assert_eq!(
+        path(
+            "packages/issues/routes.tsx#Direct",
+            "@primer/react#ActionMenu"
+        )?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "Direct"},
+            {"package": "@primer/react", "binding": "ActionMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_returns_null_for_unreachable_targets() -> Result<()> {
+    for from in [
+        "packages/issues/routes.tsx#CycleStart",
+        "packages/issues/routes.tsx#Unrelated",
+    ] {
+        let response = query(
+            &fixture("component-path"),
+            &[
+                "component",
+                "path",
+                "--from",
+                from,
+                "--to",
+                "@primer/react#ActionMenu",
+            ],
+        )?;
+        assert_eq!(response, Value::Null, "{from}");
+    }
+    Ok(())
+}
+
+#[test]
+fn component_path_to_the_same_component_contains_one_step() -> Result<()> {
+    let root = fixture("component-path");
+    let path = "packages/issues/routes.tsx";
+    let project = Project::open(&root)?;
+    let module = project.module_id_for_path(path)?;
+    let id = project
+        .list_components(&module, Pagination::default())?
+        .rows
+        .into_iter()
+        .find(|row| row.binding == "IssuesIndex")
+        .context("missing IssuesIndex component")?
+        .id;
+    let response = query(
+        &root,
+        &[
+            "component",
+            "path",
+            "--from",
+            &id.to_string(),
+            "--to",
+            "packages/issues/routes.tsx#IssuesIndex",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([{"path": path, "binding": "IssuesIndex"}])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_follows_default_imports() -> Result<()> {
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/routes.tsx#WithHeader",
+            "--to",
+            "@primer/react#ActionMenu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "WithHeader"},
+            {"path": "packages/issues/header.tsx", "binding": "Header"},
+            {"package": "@primer/react", "binding": "ActionMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_matches_package_subpaths_exactly() -> Result<()> {
+    let root = fixture("component-path");
+    let path = |to: &str| {
+        query(
+            &root,
+            &[
+                "component",
+                "path",
+                "--from",
+                "packages/issues/routes.tsx#Experimental",
+                "--to",
+                to,
+            ],
+        )
+    };
+    assert_eq!(
+        path("@primer/react/experimental#SelectPanel")?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "Experimental"},
+            {"package": "@primer/react/experimental", "binding": "SelectPanel"}
+        ])
+    );
+    assert_eq!(path("@primer/react#SelectPanel")?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn component_path_treats_specifiers_with_extensions_as_packages() -> Result<()> {
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/routes.tsx#Deep",
+            "--to",
+            "@primer/react/lib/ActionMenu.js#ActionMenu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "Deep"},
+            {"package": "@primer/react/lib/ActionMenu.js", "binding": "ActionMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_matches_specifiers_that_resolve_to_project_source() -> Result<()> {
+    let response = query(
+        &fixture("component-dependencies-workspace-link"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/b/input.tsx#T1",
+            "--to",
+            "@fixture/a#T2",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/b/input.tsx", "binding": "T1"},
+            {"package": "@fixture/a", "binding": "T2"}
+        ])
+    );
+
+    let root = fixture("component-path");
+    let path =
+        |from: &str, to: &str| query(&root, &["component", "path", "--from", from, "--to", to]);
+    assert_eq!(
+        path("packages/issues/routes.tsx#WithHeader", "./header#default")?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "WithHeader"},
+            {"package": "./header", "binding": "default"}
+        ])
+    );
+    assert_eq!(
+        path(
+            "packages/issues/routes.tsx#ThroughBarrel",
+            "./menu#IssuesMenu"
+        )?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "ThroughBarrel"},
+            {"package": "./menu", "binding": "IssuesMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_treats_equivalent_star_exports_as_one_origin() -> Result<()> {
+    // `stars.ts` re-exports `./menu` twice, once as `././menu`.
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/routes.tsx#ThroughStars",
+            "--to",
+            "./menu#IssuesMenu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "ThroughStars"},
+            {"package": "./menu", "binding": "IssuesMenu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_matches_destinations_that_resolve_no_further() -> Result<()> {
+    // `./ui` re-exports `Menu` from `@primer/react`, which is not installed.
+    let response = query(
+        &fixture("component-path"),
+        &[
+            "component",
+            "path",
+            "--from",
+            "packages/issues/menu.tsx#IssuesMenu",
+            "--to",
+            "./ui#Menu",
+        ],
+    )?;
+    assert_eq!(
+        response,
+        serde_json::json!([
+            {"path": "packages/issues/menu.tsx", "binding": "IssuesMenu"},
+            {"package": "./ui", "binding": "Menu"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_ignores_matches_from_rejected_star_exports() -> Result<()> {
+    // `ambiguous/conflict.ts` exports `Button` from both `./target` and `./other`, so
+    // `ambiguous/index.ts` exports the `Button` from `./fallback` instead.
+    let root = fixture("component-path");
+    let path = |to: &str| {
+        query(
+            &root,
+            &[
+                "component",
+                "path",
+                "--from",
+                "packages/issues/routes.tsx#Ambiguous",
+                "--to",
+                to,
+            ],
+        )
+    };
+    assert_eq!(path("./target#Button")?, Value::Null);
+    assert_eq!(
+        path("./fallback#Button")?,
+        serde_json::json!([
+            {"path": "packages/issues/routes.tsx", "binding": "Ambiguous"},
+            {"package": "./fallback", "binding": "Button"}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn component_path_reaches_installed_component_modules() -> Result<()> {
+    let root = fixture("component-path-installed");
+    let path = "node_modules/@primer/react/lib/ActionMenu.jsx";
+    let project = Project::open(&root)?;
+    let id = project
+        .list_components(&project.module_id_for_path(path)?, Pagination::default())?
+        .rows
+        .into_iter()
+        .find(|row| row.binding == "ActionMenu")
+        .context("missing installed ActionMenu component")?
+        .id;
+    let expected = serde_json::json!([
+        {"path": "app.tsx", "binding": "App"},
+        {"path": "app.tsx", "binding": "Toolbar"},
+        {"path": path, "binding": "ActionMenu"}
+    ]);
+    for to in [format!("{path}#ActionMenu"), id.to_string()] {
+        let response = query(
+            &root,
+            &["component", "path", "--from", "app.tsx#App", "--to", &to],
+        )?;
+        assert_eq!(response, expected, "{to}");
+    }
+    Ok(())
+}
+
+#[test]
+fn component_path_accepts_ids_as_the_destination() -> Result<()> {
+    let root = fixture("component-path");
+    let project = Project::open(&root)?;
+    let module = project.module_id_for_path("packages/issues/menu.tsx")?;
+    let component = project
+        .list_components(&module, Pagination::default())?
+        .rows
+        .into_iter()
+        .find(|row| row.binding == "IssuesMenu")
+        .context("missing IssuesMenu component")?
+        .id;
+    let expected = serde_json::json!([
+        {"path": "packages/issues/routes.tsx", "binding": "IssuesIndex"},
+        {"path": "packages/issues/menu.tsx", "binding": "IssuesMenu"}
+    ]);
+    for to in [component.to_string(), format!("{module}#IssuesMenu")] {
+        let response = query(
+            &root,
+            &[
+                "component",
+                "path",
+                "--from",
+                "packages/issues/routes.tsx#IssuesIndex",
+                "--to",
+                &to,
+            ],
+        )?;
+        assert_eq!(response, expected, "{to}");
+    }
+    Ok(())
+}
+
+#[test]
+fn component_path_rejects_invalid_selectors() -> Result<()> {
+    let root = fixture("component-path");
+    let cases = [
+        (
+            "packages/issues/routes.tsx",
+            "@primer/react#ActionMenu",
+            "invalid source selector",
+        ),
+        (
+            "packages/issues/routes.tsx#Missing",
+            "@primer/react#ActionMenu",
+            "unknown component \"Missing\"",
+        ),
+        (
+            "packages/issues/routes.tsx#routeName",
+            "@primer/react#ActionMenu",
+            "\"routeName\" is not a JSX component",
+        ),
+        (
+            "packages/issues/routes.tsx#IssuesIndex",
+            "packages/issues/menu.tsx#Missing",
+            "invalid destination selector",
+        ),
+    ];
+    for (from, to, fragment) in cases {
+        let output = Command::new(env!("CARGO_BIN_EXE_query"))
+            .arg("--root")
+            .arg(&root)
+            .args(["component", "path", "--from", from, "--to", to])
+            .output()?;
+        assert!(!output.status.success(), "{from} -> {to}");
+        assert!(output.stdout.is_empty(), "{from} -> {to}");
+        let message = String::from_utf8(output.stderr)?;
+        assert!(message.contains(fragment), "{from} -> {to}: {message}");
+    }
+    Ok(())
+}
+
+#[test]
 fn component_impact_session_replies_while_input_is_still_open() -> Result<()> {
     let root = fixture("component-splash-zone");
     let page = ["--page", "2", "--per-page", "1"];

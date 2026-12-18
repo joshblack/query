@@ -230,6 +230,18 @@ enum ComponentCommand {
         #[command(flatten)]
         page: Page,
     },
+    /// Find a shortest path between two components
+    Path {
+        /// Source component ID or module#binding
+        #[arg(long)]
+        from: String,
+        /// Destination component ID, module#binding, or import specifier#export
+        #[arg(long)]
+        to: String,
+        /// Output format
+        #[arg(long, value_enum, default_value = "json")]
+        format: ComponentPathFormat,
+    },
     /// Query how often project components render each component
     #[command(subcommand)]
     Reuse(ComponentReuseCommand),
@@ -252,6 +264,11 @@ enum ComponentCommand {
         /// Component ID, or a module ID or path followed by # and a binding name
         component: String,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ComponentPathFormat {
+    Json,
 }
 
 #[derive(Args)]
@@ -707,6 +724,9 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             }
             page.write(result.page)
         }
+        Command::Component(ComponentCommand::Path { from, to, format }) => match format {
+            ComponentPathFormat::Json => write_json(&project.component_path(&from, &to)?),
+        },
         Command::Component(ComponentCommand::Reuse(ComponentReuseCommand::List(page))) => {
             let result = project.list_component_reuse(page.pagination())?;
             for diagnostic in result.diagnostics {

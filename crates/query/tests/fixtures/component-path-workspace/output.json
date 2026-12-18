@@ -1,14 +1,14 @@
 [
   {
-    "id": "@packages/ui/Panel.tsx#Panel",
-    "binding": "Panel",
-    "moduleId": "@packages/ui/Panel.tsx",
-    "degree": 1
+    "path": "packages/app/App.tsx",
+    "binding": "App"
   },
   {
-    "id": "@packages/ui/Button.tsx#Button",
-    "binding": "Button",
-    "moduleId": "@packages/ui/Button.tsx",
-    "degree": 2
+    "path": "packages/ui/Panel.tsx",
+    "binding": "Panel"
+  },
+  {
+    "package": "@fixture/ui",
+    "binding": "Button"
   }
 ]

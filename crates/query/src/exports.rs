@@ -1,5 +1,5 @@
 use std::{
-    cell::LazyCell,
+    cell::{Cell, LazyCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     rc::Rc,
 };
@@ -287,6 +287,27 @@ pub(crate) struct ExportReader<'a> {
     ignored_modules: Option<&'a BTreeSet<String>>,
 }
 
+/// Where import resolution stops instead of following an import to its defining module.
+#[derive(Clone, Copy)]
+enum Stop<'a> {
+    Never,
+    /// At installed packages, and at unresolved imports of declared packages.
+    Packages(&'a dyn Fn(&str) -> bool),
+    /// At installed packages. Sets `matched` when an accepted lookup passes through an
+    /// import of `export` from exactly `specifier`.
+    Specifier {
+        specifier: &'a str,
+        export: &'a str,
+        matched: &'a Cell<bool>,
+    },
+}
+
+impl Stop<'_> {
+    fn is_destination(&self, source: &str, name: &str) -> bool {
+        matches!(self, Stop::Specifier { specifier, export, .. } if *specifier == source && *export == name)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ValueOrigin {
     Module(String, String),
@@ -332,7 +353,7 @@ impl ExportReader<'_> {
         name: &str,
     ) -> Result<Option<(String, String)>> {
         Ok(self
-            .find_value_origin(path, name, None, &mut HashSet::new())?
+            .find_value_origin(path, name, Stop::Never, &mut HashSet::new())?
             .and_then(|origin| match origin {
                 ValueOrigin::Module(path, name) => Some((path, name)),
                 ValueOrigin::Package(_, _) => None,
@@ -350,9 +371,44 @@ impl ExportReader<'_> {
             path,
             source,
             name,
-            Some(is_declared_package),
+            Stop::Packages(is_declared_package),
             &mut HashSet::new(),
         )
+    }
+
+    /// Like `import_usage_origin`, but the origin is `export` from `specifier` when the
+    /// import reaches an import of `export` from exactly `specifier`, including a
+    /// re-export in a barrel, even when that import resolves to project source.
+    pub(crate) fn import_specifier_origin(
+        &mut self,
+        path: &str,
+        source: &str,
+        name: &str,
+        specifier: &str,
+        export: &str,
+    ) -> Result<Option<ValueOrigin>> {
+        let matched = Cell::new(false);
+        let stop = Stop::Specifier {
+            specifier,
+            export,
+            matched: &matched,
+        };
+        let origin = self.import_origin(path, source, name, stop, &mut HashSet::new())?;
+        Ok(if origin.is_some() && matched.get() {
+            Some(ValueOrigin::Package(specifier.into(), export.into()))
+        } else {
+            origin
+        })
+    }
+
+    /// The module that defines an imported value, following imports into installed packages.
+    pub(crate) fn import_value_origin(
+        &mut self,
+        path: &str,
+        source: &str,
+        name: &str,
+    ) -> Result<Option<ValueOrigin>> {
+        self.import_origin(path, source, name, Stop::Never, &mut HashSet::new())
     }
 
     fn import_origin(
@@ -360,7 +416,35 @@ impl ExportReader<'_> {
         path: &str,
         source: &str,
         name: &str,
-        is_declared_package: Option<&dyn Fn(&str) -> bool>,
+        stop: Stop<'_>,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ValueOrigin>> {
+        let Stop::Specifier { matched, .. } = stop else {
+            return self.resolve_import_origin(path, source, name, stop, active);
+        };
+        let before = matched.get();
+        // Resolution continues past the destination import, so star re-exports still
+        // compare the defining modules when checking for ambiguity.
+        let origin = self.resolve_import_origin(path, source, name, stop, active)?;
+        if stop.is_destination(source, name) {
+            matched.set(true);
+            // The destination identifies the origin when it resolves no further, such
+            // as a re-export from a package that is not installed.
+            return Ok(origin.or_else(|| Some(ValueOrigin::Package(source.into(), name.into()))));
+        }
+        if origin.is_none() {
+            // A rejected lookup, such as an ambiguous star export, leaves no match behind.
+            matched.set(before);
+        }
+        Ok(origin)
+    }
+
+    fn resolve_import_origin(
+        &mut self,
+        path: &str,
+        source: &str,
+        name: &str,
+        stop: Stop<'_>,
         active: &mut HashSet<(String, String)>,
     ) -> Result<Option<ValueOrigin>> {
         // All bindings imported from a source in this directory resolve to the
@@ -373,11 +457,12 @@ impl ExportReader<'_> {
             paths.insert(source.into(), target.clone());
             target
         };
-        if let Some(is_declared_package) = is_declared_package
+        if !matches!(stop, Stop::Never)
             && (target
                 .as_deref()
                 .is_some_and(|target| target.split('/').any(|part| part == "node_modules"))
-                || (target.is_none() && is_declared_package(source)))
+                || (target.is_none()
+                    && matches!(stop, Stop::Packages(is_declared_package) if is_declared_package(source))))
         {
             return Ok(Some(ValueOrigin::Package(source.into(), name.into())));
         }
@@ -392,7 +477,7 @@ impl ExportReader<'_> {
                 };
                 self.parse_module(&target, &source)?;
             }
-            return self.find_value_origin(&target, name, is_declared_package, active);
+            return self.find_value_origin(&target, name, stop, active);
         }
         Ok(None)
     }
@@ -401,14 +486,14 @@ impl ExportReader<'_> {
         &mut self,
         path: &str,
         name: &str,
-        is_declared_package: Option<&dyn Fn(&str) -> bool>,
+        stop: Stop<'_>,
         active: &mut HashSet<(String, String)>,
     ) -> Result<Option<ValueOrigin>> {
         let key = (path.to_owned(), name.to_owned());
         if !active.insert(key.clone()) {
             return Ok(None);
         }
-        let result = self.own_value_origin(path, name, is_declared_package, active);
+        let result = self.own_value_origin(path, name, stop, active);
         active.remove(&key);
         result
     }
@@ -417,7 +502,7 @@ impl ExportReader<'_> {
         &mut self,
         path: &str,
         name: &str,
-        is_declared_package: Option<&dyn Fn(&str) -> bool>,
+        stop: Stop<'_>,
         active: &mut HashSet<(String, String)>,
     ) -> Result<Option<ValueOrigin>> {
         let module = self.module(path)?;
@@ -432,7 +517,7 @@ impl ExportReader<'_> {
                     Ok(Some(ValueOrigin::Module(path.to_owned(), name.to_owned())))
                 }
                 Some(Binding::Remote { source, name }) => {
-                    self.import_origin(path, source, name, is_declared_package, active)
+                    self.import_origin(path, source, name, stop, active)
                 }
                 _ => Ok(None),
             };
@@ -441,8 +526,7 @@ impl ExportReader<'_> {
             let mut origin = None;
             for (source, type_only) in &module.stars {
                 if !type_only
-                    && let Some(found) =
-                        self.import_origin(path, source, name, is_declared_package, active)?
+                    && let Some(found) = self.import_origin(path, source, name, stop, active)?
                 {
                     if origin.as_ref().is_some_and(|existing| existing != &found) {
                         return Ok(None);

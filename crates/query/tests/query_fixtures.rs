@@ -19,6 +19,7 @@ enum Request {
     ListImports(ModuleArgs),
     ListProjectComponents(ProjectArgs),
     ListComponentDependencies(ComponentArgs),
+    ComponentPath(ComponentPathArgs),
     ListComponentImpact(ComponentImpactArgs),
     Props(ComponentArgs),
     Render(ComponentArgs),
@@ -72,6 +73,15 @@ struct ComponentImpactArgs {
     component: String,
     package: Option<String>,
     prop: Option<String>,
+}
+
+/// Selectors use the same syntax as `Project::component_path`: `path#binding`
+/// for a fixture module, or `package#export` for an external import.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ComponentPathArgs {
+    from: String,
+    to: String,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +154,20 @@ impl Request {
                     .with_context(|| format!("expected @path#binding, got {:?}", args.component))?;
                 validate_module(case, module)
             }
+            Self::ComponentPath(args) => {
+                let (from, _) = selector(&args.from)?;
+                ensure!(
+                    is_relative_path(from),
+                    "expected path#binding, got {:?}",
+                    args.from
+                );
+                fixture_file(case, &case.join(from))?;
+                let (to, _) = selector(&args.to)?;
+                if is_relative_path(to) && case.join(to).is_file() {
+                    fixture_file(case, &case.join(to))?;
+                }
+                Ok(())
+            }
             Self::ListWorkspaceDependencies(args)
             | Self::ListWorkspaceEntrypoints(args)
             | Self::ListWorkspaceModules(args)
@@ -202,6 +226,12 @@ fn is_public_subpath(subpath: &str) -> bool {
     subpath == "." || subpath.strip_prefix("./").is_some_and(is_relative_path)
 }
 
+fn selector(text: &str) -> Result<(&str, &str)> {
+    text.rsplit_once('#')
+        .filter(|(module, binding)| !module.is_empty() && !binding.is_empty())
+        .with_context(|| format!("expected a selector followed by #binding, got {text:?}"))
+}
+
 fn validate_module(case: &Path, selector: &str) -> Result<()> {
     let path = selector
         .strip_prefix('@')
@@ -249,10 +279,11 @@ fn validate_fixture(case: &Path) -> Result<()> {
     let case = case.canonicalize()?;
     let request: Request = read_json(&case.join("query.json"))?;
     let props = matches!(request, Request::Props(_));
+    let path = matches!(request, Request::ComponentPath(_));
     request.validate(&case)?;
 
     let output: Value = read_json(&case.join("output.json"))?;
-    if output.is_array() || props && output.get("props").is_some() {
+    if output.is_array() || props && output.get("props").is_some() || path && output.is_null() {
         return Ok(());
     }
     let error = output
@@ -342,6 +373,7 @@ fn dependency_fixtures() -> Result<()> {
             request,
             Request::ListDependencies(_)
                 | Request::ListComponentDependencies(_)
+                | Request::ComponentPath(_)
                 | Request::ListComponentImpact(_)
         )
     })
@@ -443,6 +475,10 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
                     .rows,
             )?,
             expected("component")?,
+        ),
+        Request::ComponentPath(args) => (
+            serde_json::to_value(project.component_path(&args.from, &args.to)?)?,
+            expected("path")?,
         ),
         Request::ListPackageEntrypoints(args) => (
             serde_json::to_value(

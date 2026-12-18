@@ -18,7 +18,9 @@ mod styles;
 mod syntax;
 
 pub use component_diff::{Change, ChangedComponent, ComponentDiff, DiffComponent, diff_components};
-pub use components::{Component, ComponentDependency, ProjectComponent, ProjectComponents};
+pub use components::{
+    Component, ComponentDependency, ComponentPathStep, ProjectComponent, ProjectComponents,
+};
 pub use dependencies::ModuleDependency;
 pub use entrypoints::WorkspaceEntrypoint;
 pub use exports::{Export, ExportKind};

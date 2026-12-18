@@ -9,6 +9,9 @@ use oxc_span::GetSpan;
 use rayon::prelude::*;
 use serde::Serialize;
 
+mod path;
+pub use path::ComponentPathStep;
+
 use crate::{
     ComponentId, ListPage, ModuleId, Pagination, Project, Span, WorkspaceId,
     dependencies::breadth_first,

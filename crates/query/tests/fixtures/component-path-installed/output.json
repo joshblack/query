@@ -1,8 +1,14 @@
 [
   {
-    "id": "@app.tsx#Toolbar",
-    "binding": "Toolbar",
-    "moduleId": "@app.tsx",
-    "degree": 1
+    "path": "app.tsx",
+    "binding": "App"
+  },
+  {
+    "path": "app.tsx",
+    "binding": "Toolbar"
+  },
+  {
+    "package": "@primer/react",
+    "binding": "ActionMenu"
   }
 ]
