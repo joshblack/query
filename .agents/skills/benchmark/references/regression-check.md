@@ -9,6 +9,7 @@ track how runtime and memory shift as features land.
 - [Run the check](#run-the-check), L:17
 - [Read the result](#read-the-result), L:35
 - [Record results](#record-results), L:54
+- [Measure live component impact](#measure-live-component-impact)
 - [Inputs and cache](#inputs-and-cache), L:71
 - [Add a workload](#add-a-workload), L:89
 - [Change an input revision](#change-an-input-revision), L:117
@@ -67,6 +68,23 @@ Commit the appended rows with the change they measure. Compare rows only when
 ```sh
 jq -c '{parent: .parent[:12], workload, ms: .time_ms.median, mib: (.peak_rss_bytes.median / 1048576 * 10 | round / 10)}' benchmarks/results.jsonl
 ```
+
+## Measure live component impact
+
+Use `query-bench impact-session` to time several selectors in the same Query
+process. It checks every page and the diagnostics against a fresh `list-many`
+call and reports the first and follow-up latencies separately, with peak RSS
+for the entire session. It runs one warmup session before the measured runs.
+
+```sh
+cargo build --locked --profile benchmark -p query-cli -p query-bench
+target/benchmark/query-bench impact-session --binary target/benchmark/query \
+  --root crates/query/tests/fixtures/component-splash-zone \
+  --package @fixture/ui Button Missing
+```
+
+For a real-world measurement, use `query-bench fetch --only kibana` and pass
+its checkout as `--root` with `--package @elastic/eui EuiButton EuiFlexGroup`.
 
 ## Inputs and cache
 

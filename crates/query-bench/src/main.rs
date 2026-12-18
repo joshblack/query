@@ -1,4 +1,5 @@
 mod binaries;
+mod impact_session;
 mod inputs;
 mod manifest;
 mod measure;
@@ -43,6 +44,8 @@ enum Command {
         #[arg(long)]
         only: Vec<String>,
     },
+    /// Measure first and follow-up responses in a live component impact session.
+    ImpactSession(impact_session::Args),
     /// Compare the working copy against a baseline revision.
     Check {
         /// Revision to compare against.
@@ -105,9 +108,10 @@ enum Verdict {
 }
 
 fn run(cli: Cli) -> Result<Verdict> {
-    let manifest = Manifest::load(&cli.manifest)?;
+    let load_manifest = || Manifest::load(&cli.manifest);
     match cli.command {
         Command::List => {
+            let manifest = load_manifest()?;
             for case in &manifest.cases {
                 println!(
                     "{}\t{}\t{}",
@@ -119,11 +123,16 @@ fn run(cli: Cli) -> Result<Verdict> {
             Ok(Verdict::Pass)
         }
         Command::Fetch { only } => {
+            let manifest = load_manifest()?;
             for project in selected_projects(&select(&manifest, &only)?) {
                 let project = &manifest.projects[project];
                 let dir = inputs::fetch(&cache_dir(), project)?;
                 println!("{}\t{}", project.name, dir.display());
             }
+            Ok(Verdict::Pass)
+        }
+        Command::ImpactSession(args) => {
+            args.run()?;
             Ok(Verdict::Pass)
         }
         Command::Check {
@@ -136,10 +145,12 @@ fn run(cli: Cli) -> Result<Verdict> {
                 threshold.is_finite() && threshold > 0.0,
                 "expected a positive --threshold"
             );
+            let manifest = load_manifest()?;
             let cases = select(&manifest, &only)?;
             check(&manifest, &cases, &baseline, runs.get(), threshold)
         }
         Command::Record { only, runs, log } => {
+            let manifest = load_manifest()?;
             let cases = select(&manifest, &only)?;
             record(&manifest, &cases, runs.get(), &log)?;
             Ok(Verdict::Pass)
