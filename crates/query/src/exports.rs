@@ -7,8 +7,8 @@ use std::{
 use anyhow::{Context, Result};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Declaration, ExportDefaultDeclarationKind, ImportDeclarationSpecifier, ImportOrExportKind,
-    Statement, TSNamespaceDeclarationBody,
+    Declaration, ExportDefaultDeclarationKind, Expression, ImportDeclarationSpecifier,
+    ImportOrExportKind, Statement, TSNamespaceDeclarationBody,
 };
 use oxc_span::GetSpan;
 use serde::Serialize;
@@ -178,6 +178,14 @@ struct Module {
     default_binding: Option<String>,
 }
 
+/// An export that a module dependency traversal starts from.
+pub(crate) enum ModuleExport {
+    /// A named or default export.
+    Value(String),
+    /// A namespace export of the module at this path.
+    Namespace(String),
+}
+
 /// The binding name ES modules give `export default <expression>`.
 const DEFAULT_BINDING: &str = "*default*";
 
@@ -307,13 +315,18 @@ impl Module {
                     module.default_binding =
                         Some(local.map_or(DEFAULT_BINDING, |(name, _)| name).to_owned());
                     let binding = match &node.declaration {
-                        ExportDefaultDeclarationKind::Identifier(identifier) => {
-                            Binding::Local(identifier.name.to_string())
-                        }
                         ExportDefaultDeclarationKind::TSInterfaceDeclaration(_) => {
                             Binding::Declared(ExportKind::Type)
                         }
-                        _ => Binding::Declared(ExportKind::Value),
+                        declaration => match declaration
+                            .as_expression()
+                            .map(Expression::get_inner_expression)
+                        {
+                            Some(Expression::Identifier(identifier)) => {
+                                Binding::Local(identifier.name.to_string())
+                            }
+                            _ => Binding::Declared(ExportKind::Value),
+                        },
                     };
                     module
                         .named
@@ -709,6 +722,165 @@ impl ExportReader<'_> {
                 ValueOrigin::Module(path, name) => Some((path, name)),
                 ValueOrigin::Package(_, _) => None,
             }))
+    }
+
+    /// The exports of a module, including names reached through `export * from`.
+    /// Namespace exports resolve to the project module they expose.
+    pub(crate) fn module_exports(&mut self, path: &str) -> Result<Vec<ModuleExport>> {
+        let mut names = BTreeSet::new();
+        self.collect_export_names(path, &mut HashSet::new(), &mut names)?;
+        let mut exports = Vec::new();
+        for name in names {
+            match self.runtime_export_origin(path, &name, &mut HashSet::new())? {
+                Some(ExportOrigin::Namespace(target)) => {
+                    if !target.split('/').any(|part| part == "node_modules") {
+                        exports.push(ModuleExport::Namespace(target));
+                    }
+                }
+                _ => exports.push(ModuleExport::Value(name)),
+            }
+        }
+        Ok(exports)
+    }
+
+    fn collect_export_names(
+        &mut self,
+        path: &str,
+        visited: &mut HashSet<String>,
+        names: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        if !visited.insert(path.to_owned()) {
+            return Ok(());
+        }
+        let module = self.module(path)?;
+        names.extend(module.named.keys().cloned());
+        for (source, type_only) in &module.stars {
+            if *type_only {
+                continue;
+            }
+            let Some(target) = self.project_module(path, source)? else {
+                continue;
+            };
+            // `export * from` does not re-export the default export.
+            let mut star_names = BTreeSet::new();
+            self.collect_export_names(&target, visited, &mut star_names)?;
+            star_names.remove("default");
+            names.extend(star_names);
+        }
+        Ok(())
+    }
+
+    /// Resolves runtime exports for component traversal. An exported namespace
+    /// import points to the module it exposes, not the local import binding.
+    fn runtime_export_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ExportOrigin>> {
+        let key = (path.to_owned(), name.to_owned());
+        if !active.insert(key.clone()) {
+            return Ok(None);
+        }
+        let result = self.own_runtime_export_origin(path, name, active);
+        active.remove(&key);
+        result
+    }
+
+    fn own_runtime_export_origin(
+        &mut self,
+        path: &str,
+        name: &str,
+        active: &mut HashSet<(String, String)>,
+    ) -> Result<Option<ExportOrigin>> {
+        let module = self.module(path)?;
+        if let Some((binding, _)) = module.named.get(name) {
+            let (local, binding) = match binding {
+                Binding::Local(local) => (local.as_str(), module.locals.get(local)),
+                binding => (name, Some(binding)),
+            };
+            return match binding {
+                Some(Binding::Namespace {
+                    source,
+                    kind: ExportKind::Value,
+                }) => Ok(self
+                    .resolve_source(path, source)?
+                    .map(ExportOrigin::Namespace)),
+                Some(Binding::Remote { source, name }) => {
+                    match self.resolve_source(path, source)? {
+                        Some(target) => self.runtime_export_origin(&target, name, active),
+                        None => Ok(None),
+                    }
+                }
+                Some(Binding::Declared(ExportKind::Value)) => Ok(Some(ExportOrigin::Binding(
+                    path.to_owned(),
+                    local.to_owned(),
+                ))),
+                _ => Ok(None),
+            };
+        }
+        if name == "default" {
+            return Ok(None);
+        }
+        let mut origin = None;
+        for (source, type_only) in &module.stars {
+            if *type_only {
+                continue;
+            }
+            let Some(target) = self.resolve_source(path, source)? else {
+                continue;
+            };
+            if let Some(found) = self.runtime_export_origin(&target, name, active)? {
+                if origin.as_ref().is_some_and(|existing| existing != &found) {
+                    return Ok(None);
+                }
+                origin = Some(found);
+            }
+        }
+        Ok(origin)
+    }
+
+    /// The parsed module that `source` resolves to from `path`, including
+    /// installed packages but not ignored modules.
+    fn resolve_source(&mut self, path: &str, source: &str) -> Result<Option<String>> {
+        let Some(target) = self.resolver.resolve(path, source)? else {
+            return Ok(None);
+        };
+        if self
+            .ignored_modules
+            .is_some_and(|ignored| ignored.contains(&target))
+        {
+            return Ok(None);
+        }
+        if !self.modules.contains_key(&target) {
+            let Some(source) = self.reader.read_resolved(&target)? else {
+                return Ok(None);
+            };
+            self.parse_module(&target, &source)?;
+        }
+        Ok(Some(target))
+    }
+
+    /// The project module that `source` resolves to from `path`, outside
+    /// installed packages and ignored modules.
+    fn project_module(&mut self, path: &str, source: &str) -> Result<Option<String>> {
+        let Some(target) = self.resolver.resolve(path, source)? else {
+            return Ok(None);
+        };
+        if target.split('/').any(|part| part == "node_modules")
+            || self
+                .ignored_modules
+                .is_some_and(|ignored| ignored.contains(&target))
+        {
+            return Ok(None);
+        }
+        if !self.modules.contains_key(&target) {
+            let Some(source) = self.reader.read_resolved(&target)? else {
+                return Ok(None);
+            };
+            self.parse_module(&target, &source)?;
+        }
+        Ok(Some(target))
     }
 
     pub(crate) fn import_usage_origin(

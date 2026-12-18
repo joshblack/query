@@ -170,7 +170,7 @@ const workspaces = JSON.parse(
 | [`query component diff`](#query-component-diff)                                     | Compare JSX component changes between Git revisions                                     |
 | [`query component props`](#query-component-props)                                   | Get a component's props                                                                 |
 | [`query component render`](#query-component-render)                                 | List possible JSX trees returned by a component                                         |
-| [`query component dependency list`](#query-component-dependency-list)               | List a component's dependencies                                                         |
+| [`query component dependency list`](#query-component-dependency-list)               | List the components that a component, value, or module references                       |
 | [`query component dependents`](#query-component-dependents)                         | List the JSX components that render a target                                             |
 | [`query component path`](#query-component-path)                                     | Find a shortest path between two components                                             |
 | [`query component reuse list`](#query-component-reuse-list)                         | Rank components by the number of project components that render them                    |
@@ -1124,7 +1124,7 @@ Each item is one JSX tree that the component can return. Use `--output tree` for
 
 #### `query component dependency list`
 
-List a component's dependencies.
+List the components that a component, value, or module references.
 
 ```text
 query component dependency list [OPTIONS] <COMPONENT>
@@ -1132,7 +1132,7 @@ query component dependency list [OPTIONS] <COMPONENT>
 
 | Argument or option        | Description                                                                       |
 | :------------------------ | :-------------------------------------------------------------------------------- |
-| `<COMPONENT>`             | Component ID, or a module ID or path followed by # and a binding name             |
+| `<COMPONENT>`             | Component ID, module ID or path followed by # and a binding name, or a module     |
 | `--max-depth <MAX_DEPTH>` | Maximum dependency distance (unlimited by default)                                |
 | `--page <PAGE>`           | One-based page number. See [Pagination](#pagination).                             |
 | `--per-page <PER_PAGE>`   | Rows per page (defaults to 10 when --page is set). See [Pagination](#pagination). |
@@ -1166,6 +1166,50 @@ query component dependency list input.tsx#T1 --max-depth 1
 ```
 
 `degree` is the number of render hops from the selected component.
+
+The binding can be a value that is not a component, such as a route config.
+Pass a module without `#` to start from its exports, including re-exports, and
+top-level statements, such as `registerApp("name", () => App)`.
+
+<!-- fixture: component-dependencies-module -->
+
+```bash
+query component dependency list input.tsx
+```
+
+```json
+{
+  "rows": [
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryoeO8zGDnVog8",
+      "binding": "T2",
+      "moduleId": "m_AAAAAAAAAAAcpV9xO84ryo",
+      "degree": 1
+    },
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryo7O-nsgpLJqE",
+      "binding": "T4",
+      "moduleId": "m_AAAAAAAAAAAcpV9xO84ryo",
+      "degree": 1
+    },
+    {
+      "id": "c_AAAAAAAAAAAMbgzi1gX07kv1H9vYBF33c",
+      "binding": "T1",
+      "moduleId": "m_AAAAAAAAAAAMbgzi1gX07k",
+      "degree": 1
+    },
+    {
+      "id": "c_AAAAAAAAAAAcpV9xO84ryoChM8ACIpjO0",
+      "binding": "T5",
+      "moduleId": "m_AAAAAAAAAAAcpV9xO84ryo",
+      "degree": 2
+    }
+  ],
+  "totalRows": 4,
+  "page": 1,
+  "pageSize": 4
+}
+```
 
 #### `query component dependents`
 

@@ -348,6 +348,11 @@ const data = await listComponentDependencies(root, "indirect.tsx#C");
   they reference without adding a `degree`. This includes component maps,
   route arrays, `Object.assign(Root, { Item })`, and wrapper calls such as
   `withLayout(Page)`.
+- The selector can name a value that is not a component, such as
+  `routes/issues.tsx#Route` for `createFileRoute("/")({ component: Issues })`.
+- A module ID or path without `#` starts from the module's exports,
+  including re-exports and namespace exports, and top-level statements, so
+  `registerApp("name", () => App)` depends on `App`.
 - `maxDepth` caps the traversal, like
   [`listModuleDependencies`](modules.md#listmoduledependencies).
 

@@ -338,7 +338,9 @@ export interface JsDocTag {
 
 /**
  * Lists the components a component references, directly or transitively, at their
- * shortest reference distance. Any reference counts, not only a JSX render.
+ * shortest reference distance. Any reference counts, not only a JSX render. The
+ * selector can also name a non-component value, or a module alone to start from
+ * its exports and top-level statements.
  */
 export declare function listComponentDependencies(
   root: string,

@@ -1,0 +1,44 @@
+[
+  {
+    "id": "@a.tsx#A",
+    "binding": "A",
+    "moduleId": "@a.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@b.tsx#B",
+    "binding": "B",
+    "moduleId": "@b.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@c.tsx#C",
+    "binding": "C",
+    "moduleId": "@c.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@listing.tsx#L",
+    "binding": "L",
+    "moduleId": "@listing.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@more.tsx#M",
+    "binding": "M",
+    "moduleId": "@more.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@pages.tsx#P",
+    "binding": "P",
+    "moduleId": "@pages.tsx",
+    "degree": 1
+  },
+  {
+    "id": "@shelf.tsx#S",
+    "binding": "S",
+    "moduleId": "@shelf.tsx",
+    "degree": 1
+  }
+]

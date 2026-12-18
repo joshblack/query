@@ -134,6 +134,11 @@ project = "primer-react"
 args = ["component", "path", "--from", "packages/react/src/ActionMenu/ActionMenu.tsx#Menu", "--to", "packages/react/src/Button/ButtonBase.tsx#ButtonBase"]
 
 [[workload]]
+name = "primer-react/module-component-dependencies"
+project = "primer-react"
+args = ["component", "dependency", "list", "packages/react/src/index.ts", "--page", "1"]
+
+[[workload]]
 name = "primer-react/component-reuse"
 project = "primer-react"
 args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]

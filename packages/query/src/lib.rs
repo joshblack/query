@@ -599,7 +599,9 @@ pub fn component_render(root: String, component: String) -> AsyncTask<RenderNode
 }
 
 /// Lists the components a component references, directly or transitively, at their
-/// shortest reference distance. Any reference counts, not only a JSX render.
+/// shortest reference distance. Any reference counts, not only a JSX render. The
+/// selector can also name a non-component value, or a module alone to start from
+/// its exports and top-level statements.
 #[napi]
 pub fn list_component_dependencies(
     root: String,
@@ -610,7 +612,23 @@ pub fn list_component_dependencies(
     ComponentDependencyPageTask::spawn(root, move |project| {
         let paging = Paging::new(options.page, options.page_size)?;
         let max_depth = count(options.max_depth, "maxDepth")?;
-        let list = match self::component(project, &component)? {
+        let selector = if component.contains('#') || component.parse::<ComponentId>().is_ok() {
+            self::component(project, &component)?
+        } else {
+            let module = module_id(project, &component)?;
+            let list = project.list_module_component_dependencies(
+                &module,
+                max_depth,
+                paging.pagination(),
+            )?;
+            return Ok(ComponentDependencyPage::new(
+                &paging,
+                list,
+                Vec::new(),
+                ComponentDependency::from,
+            ));
+        };
+        let list = match selector {
             ComponentSelector::Id(id) => {
                 project.list_component_dependencies_by_id(&id, max_depth, paging.pagination())?
             }
