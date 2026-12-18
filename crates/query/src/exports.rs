@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::{
     ListPage, ModuleId, Pagination, Project, Span,
     packages::parent,
+    project::ModuleReader,
     resolution::Resolver,
     syntax::{SourceIndex, import_binding, is_type, parse},
 };
@@ -281,6 +282,7 @@ fn declaration_has_values(declaration: &Declaration<'_>) -> bool {
 pub(crate) struct ExportReader<'a> {
     project: &'a Project,
     resolver: Resolver<'a>,
+    reader: ModuleReader<'a>,
     modules: HashMap<String, Rc<Module>>,
     origin_paths: HashMap<String, HashMap<String, Option<String>>>,
 }
@@ -296,6 +298,7 @@ impl ExportReader<'_> {
         ExportReader {
             project,
             resolver: Resolver::new(project),
+            reader: ModuleReader::new(project),
             modules: HashMap::new(),
             origin_paths: HashMap::new(),
         }
@@ -430,7 +433,7 @@ impl ExportReader<'_> {
         if let Some(module) = self.modules.get(path) {
             return Ok(Rc::clone(module));
         }
-        let source = self.project.read_module(path)?;
+        let source = self.reader.read(path)?;
         self.parse_module(path, &source)
     }
 

@@ -9,6 +9,7 @@ use crate::{
     components::{ComponentReference, StyleUse},
     exports::{ExportReader, ValueOrigin},
     packages::parent,
+    project::ModuleReader,
     syntax::InvalidModule,
 };
 
@@ -270,9 +271,10 @@ impl Project {
             .collect();
         let is_declared = |source: &str| packages.contains(package_name(source));
         let paths: Vec<_> = self.module_files(".")?.into_iter().collect();
+        let reader = ModuleReader::new(self);
         let parsed: Vec<_> = paths
             .par_iter()
-            .map(|path| self.jsx_usage_at_path(path, include_styles))
+            .map(|path| Self::jsx_usage_at_path(&reader, path, include_styles))
             .collect();
         let mut modules = BTreeMap::new();
         let mut diagnostics = Vec::new();

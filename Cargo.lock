@@ -1125,6 +1125,7 @@ dependencies = [
  "oxc_semantic",
  "oxc_span",
  "rayon",
+ "rustix",
  "serde",
  "serde_json",
  "serde_yaml_ng",

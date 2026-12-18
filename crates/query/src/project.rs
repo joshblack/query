@@ -68,6 +68,89 @@ pub struct Project {
     module_paths: Mutex<HashMap<ModuleId, String>>,
 }
 
+pub(crate) struct ModuleReader<'a> {
+    project: &'a Project,
+    #[cfg(target_os = "linux")]
+    can_open: bool,
+}
+
+impl<'a> ModuleReader<'a> {
+    pub(crate) fn new(project: &'a Project) -> Self {
+        #[cfg(target_os = "linux")]
+        let can_open = {
+            use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+            openat2(
+                CWD,
+                &project.root,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::NO_SYMLINKS,
+            )
+            .is_ok()
+                && Path::new("/proc/self/fd").is_dir()
+        };
+        Self {
+            project,
+            #[cfg(target_os = "linux")]
+            can_open,
+        }
+    }
+
+    pub(crate) fn read(&self, path: &str) -> Result<String> {
+        #[cfg(target_os = "linux")]
+        if let Some((mut file, capacity)) = self.open_beneath_root(path) {
+            use std::io::Read;
+
+            let mut source = String::new();
+            source
+                .try_reserve(capacity)
+                .with_context(|| format!("read {path}"))?;
+            file.read_to_string(&mut source)
+                .with_context(|| format!("read {path}"))?;
+            return Ok(source);
+        }
+        self.project.read_module(path)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_beneath_root(&self, path: &str) -> Option<(fs::File, usize)> {
+        use rustix::{
+            fd::AsRawFd,
+            fs::{CWD, Mode, OFlags, ResolveFlags, openat2},
+        };
+
+        let path = Path::new(path);
+        if !self.can_open
+            || !is_module(path)
+            || !path
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return None;
+        }
+        // Keep canonicalization for symlinks, unsupported kernels, and errors
+        // so those continue to use the normal resolution and diagnostics.
+        let fd = openat2(
+            CWD,
+            self.project.root.join(path),
+            OFlags::PATH | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::NO_SYMLINKS,
+        )
+        .ok()?;
+        let file = fs::File::from(fd);
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        let capacity = usize::try_from(metadata.len()).ok()?;
+        // Reopen the verified inode, not the original path, so a replacement
+        // cannot redirect the read or cause us to open a special file.
+        let readable = fs::File::open(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+        Some((readable, capacity))
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Manifest {
@@ -971,6 +1054,49 @@ impl Lockfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn module_reader_preserves_symlink_boundaries() -> Result<()> {
+        use std::{os::unix::fs::symlink, time::SystemTime};
+
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let fixture = std::env::temp_dir().join(format!(
+            "query-module-reader-{}-{}",
+            std::process::id(),
+            SystemTime::UNIX_EPOCH.elapsed()?.as_nanos()
+        ));
+        fs::create_dir(&fixture)?;
+        let fixture = Fixture(fixture);
+        let root = fixture.0.join("project");
+        fs::create_dir(&root)?;
+        fs::write(root.join("module.ts"), "export const value = 1;")?;
+        fs::write(fixture.0.join("outside.ts"), "export const value = 2;")?;
+        symlink("module.ts", root.join("alias.ts"))?;
+        symlink("../outside.ts", root.join("outside.ts"))?;
+        let project = Project::open(root)?;
+        let reader = ModuleReader::new(&project);
+
+        assert_eq!(reader.read("module.ts")?, "export const value = 1;");
+        assert_eq!(reader.read("alias.ts")?, "export const value = 1;");
+        assert_eq!(
+            reader.read("outside.ts").unwrap_err().to_string(),
+            "outside.ts is outside the project"
+        );
+        fs::rename(&project.root, fixture.0.join("old-project"))?;
+        symlink(&fixture.0, &project.root)?;
+        assert_eq!(
+            reader.read("outside.ts").unwrap_err().to_string(),
+            "outside.ts is outside the project"
+        );
+        Ok(())
+    }
 
     #[test]
     fn multi_document_pnpm_lockfile_uses_project_dependencies() -> Result<()> {
