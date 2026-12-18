@@ -819,14 +819,20 @@ impl ExportReader<'_> {
             let Some(target) = self.project_module(path, source)? else {
                 continue;
             };
-            if let Some(found) = self.namespace_origin(&target, name, active)? {
-                if origin.as_ref().is_some_and(|existing| existing != &found) {
-                    return Ok(None);
-                }
-                origin = Some(found);
+            // An ordinary value of the same name makes a namespace ambiguous too.
+            let found = match self.namespace_origin(&target, name, active)? {
+                Some(namespace) => Ok(namespace),
+                None => match self.value_origin(&target, name)? {
+                    Some(value) => Err(value),
+                    None => continue,
+                },
+            };
+            if origin.as_ref().is_some_and(|existing| existing != &found) {
+                return Ok(None);
             }
+            origin = Some(found);
         }
-        Ok(origin)
+        Ok(origin.and_then(Result::ok))
     }
 
     /// The project module that `source` resolves to from `path`, outside
