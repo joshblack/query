@@ -971,7 +971,9 @@ fn nested_property(prelude: &str) -> bool {
 /// is a descendant of each parent. Each `&` in the selector's own compound
 /// selectors refers to any parent, so several `&` make every combination. An
 /// `&` inside a functional selector, such as `:not(&)`, keeps the whole parent
-/// list, as `:is(.a, .b)`.
+/// list, as `:is(.a, .b)`, with any SCSS suffix such as `&--large` applied to
+/// each parent. In CSS, a complex parent such as `.a .b` stays grouped as
+/// `:is(.a .b)` unless the `&` starts the selector.
 fn nest_selector(parents: &[Parent], child: &str, scss: bool) -> Vec<String> {
     let references = parent_references(child, scss);
     if references.is_empty() {
@@ -980,42 +982,86 @@ fn nest_selector(parents: &[Parent], child: &str, scss: bool) -> Vec<String> {
             .map(|parent| format!("{} {child}", parent.selector))
             .collect();
     }
-    let list = match parents {
-        [parent] => parent.selector.clone(),
-        _ => format!(
-            ":is({})",
-            parents
-                .iter()
-                .map(|parent| parent.selector.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    };
     let mut selectors = vec![String::new()];
     let mut from = 0;
     for (reference, functional) in references {
         let text = &child[from..reference.start];
-        selectors = if functional {
-            selectors
+        let grouped = |parent: &str| {
+            if scss || reference.start == 0 || !complex_selector(parent) {
+                parent.to_string()
+            } else {
+                format!(":is({parent})")
+            }
+        };
+        if functional {
+            let suffix = if scss {
+                let length = child[reference.end..]
+                    .find(|character: char| {
+                        !(character.is_alphanumeric()
+                            || matches!(character, '-' | '_')
+                            || !character.is_ascii())
+                    })
+                    .unwrap_or(child.len() - reference.end);
+                &child[reference.end..reference.end + length]
+            } else {
+                ""
+            };
+            let list = match parents {
+                [parent] => grouped(&format!("{}{suffix}", parent.selector)),
+                _ => format!(
+                    ":is({})",
+                    parents
+                        .iter()
+                        .map(|parent| format!("{}{suffix}", parent.selector))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            };
+            selectors = selectors
                 .iter()
                 .map(|selector| format!("{selector}{text}{list}"))
-                .collect()
+                .collect();
+            from = reference.end + suffix.len();
         } else {
-            selectors
+            selectors = selectors
                 .iter()
                 .flat_map(|selector| {
                     parents
                         .iter()
-                        .map(move |parent| format!("{selector}{text}{}", parent.selector))
+                        .map(move |parent| format!("{selector}{text}{}", grouped(&parent.selector)))
                 })
-                .collect()
-        };
-        from = reference.end;
+                .collect();
+            from = reference.end;
+        }
     }
     for selector in &mut selectors {
         selector.push_str(&child[from..]);
     }
     selectors
+}
+
+/// Whether a selector has a combinator outside parentheses, brackets, and
+/// strings, such as `.a .b` or `.a > .b`.
+fn complex_selector(selector: &str) -> bool {
+    let mut quote = None;
+    let mut depth = 0_usize;
+    let mut characters = selector.trim().chars();
+    while let Some(character) = characters.next() {
+        match (quote, character) {
+            (_, '\\') => {
+                characters.next();
+            }
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), _) if open == character => quote = None,
+            (Some(_), _) => {}
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth = depth.saturating_sub(1),
+            (None, '>' | '+' | '~') if depth == 0 => return true,
+            (None, character) if depth == 0 && character.is_whitespace() => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Finds `&` parent references (and `#{&}` in SCSS) outside strings,
@@ -1049,6 +1095,10 @@ fn parent_references(selector: &str, scss: bool) -> Vec<(Range<usize>, bool)> {
             (None, '#') if scss && selector[index..].starts_with("#{&}") => {
                 references.push((index..index + 4, depth > 0));
                 characters.nth(2);
+            }
+            (None, '#') if scss && selector[index..].starts_with("#{") => {
+                let end = skip_interpolation(selector.as_bytes(), index, &mut Vec::new());
+                while characters.next_if(|&(next, _)| next < end).is_some() {}
             }
             _ => {}
         }
@@ -1611,5 +1661,34 @@ $gap: 4px; // top-level comment with 'quote
         let rules = parse_stylesheet("styles.scss", source, true, &mut diagnostics);
         assert_eq!(selectors(&rules), [".a"]);
         assert_eq!(diagnostics.len(), 1);
+    }
+
+    #[test]
+    fn parent_suffixes_apply_to_each_parent_in_functional_selectors() {
+        let source = ".a, .b { :not(&--disabled) { color: red; } }";
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(
+            selectors(&rules),
+            [".a", ".b", ":not(:is(.a--disabled, .b--disabled))"]
+        );
+    }
+
+    #[test]
+    fn css_nesting_keeps_complex_parents_grouped() {
+        let source = ".a .b { .c & { color: red; } &:hover { color: blue; } }";
+        let css = parse_stylesheet("styles.css", source, true, &mut Vec::new());
+        assert_eq!(selectors(&css), [".a .b", ".c :is(.a .b)", ".a .b:hover"]);
+        let scss = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(selectors(&scss), [".a .b", ".c .a .b", ".a .b:hover"]);
+    }
+
+    #[test]
+    fn parent_references_inside_interpolation_expressions_are_kept() {
+        let source = r##".parent { #{if(&, ".child", ".other")} { color: red; } }"##;
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(
+            selectors(&rules),
+            [".parent", r##".parent #{if(&, ".child", ".other")}"##]
+        );
     }
 }

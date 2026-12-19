@@ -53,7 +53,11 @@ Each parent and nested selector pair is its own row. With several parents,
 each `&` can stand for any of them, so `.a, .b { & + & {} }` makes rows for
 `.a + .a`, `.a + .b`, `.b + .a`, and `.b + .b`. An `&` inside a functional
 selector keeps the whole parent list, so `.a, .b { :not(&) {} }` makes
-`:not(:is(.a, .b))`. An `&` in a string or comment is not a parent
+`:not(:is(.a, .b))`, and an SCSS suffix applies to each parent, so
+`:not(&--off)` makes `:not(:is(.a--off, .b--off))`. In `.css` files, a
+complex parent stays grouped unless `&` starts the selector, so
+`.a .b { .c & {} }` makes `.c :is(.a .b)`. In `.scss` files, it makes
+`.c .a .b`, as Sass does. An `&` in a string or comment is not a parent
 reference. The row's `span`
 points to the nested selector as written. Declarations directly inside a
 nested `@media`, `@supports`, `@container`, or `@layer` rule, or a Sass
@@ -92,6 +96,10 @@ Not supported:
   mixin or `@extend` adds don't appear.
 - `#{&}` inside a quoted string in a selector, such as
   `[data-token="#{&}"]`. Query keeps it as written.
+- `&` inside other interpolation, such as `#{if(&, ".a", ".b")}`. Query
+  keeps the expression as written and treats the rule as a descendant.
+- `//` comments inside `#{...}` interpolation. A `}` in the comment can end
+  the interpolation early.
 - The indented `.sass` syntax
 
 ## `listStyleImpact`
