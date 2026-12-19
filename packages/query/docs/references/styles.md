@@ -7,8 +7,8 @@ could override a rule on the same element.
 ## `listStyleSelectors`
 
 Pass `root` and `selector`, the selector text as written in the
-stylesheet. Omit `selector` to list every rule. It searches `.css` and
-`.scss` files, including CSS Modules.
+stylesheet. Omit `selector` to list every rule. An empty `selector` is an
+error. It searches `.css` and `.scss` files, including CSS Modules.
 
 ```ts
 const exact = await listStyleSelectors({ root, selector: ".root:hover" });
@@ -49,7 +49,10 @@ selector, and a selector without `&` is a descendant of it:
 }
 ```
 
-Each parent and nested selector pair is its own row. The row's `span`
+Each parent and nested selector pair is its own row. With several parents,
+each `&` can stand for any of them, so `.a, .b { & + & {} }` makes rows for
+`.a + .a`, `.a + .b`, `.b + .a`, and `.b + .b`. An `&` in a string or comment
+is not a parent reference. The row's `span`
 points to the nested selector as written. Declarations directly inside a
 nested `@media`, `@supports`, `@container`, or `@layer` rule, or a Sass
 `@include` with a content block, make a row for the parent selector with

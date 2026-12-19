@@ -2,6 +2,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque, btree_map::Entry},
     fs,
+    ops::Range,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -696,19 +697,11 @@ fn scss_sources(source: &str) -> (String, String) {
     let bytes = source.as_bytes();
     let mut text = bytes.to_vec();
     let mut interpolations = Vec::new();
-    let skip_string = |mut index: usize| {
-        let quote = bytes[index];
-        index += 1;
-        while index < bytes.len() && bytes[index] != quote && bytes[index] != b'\n' {
-            index += if bytes[index] == b'\\' { 2 } else { 1 };
-        }
-        index + 1
-    };
     let mut index = 0;
     while index < bytes.len() {
         let next = bytes.get(index + 1).copied();
         index = match (bytes[index], next) {
-            (b'"' | b'\'', _) => skip_string(index),
+            (b'"' | b'\'', _) => skip_string(bytes, index, &mut interpolations),
             (b'\\', _) => index + 2,
             (b'/', Some(b'*')) => source[index + 2..]
                 .find("*/")
@@ -720,31 +713,7 @@ fn scss_sources(source: &str) -> (String, String) {
                 text[index..end].fill(b' ');
                 end
             }
-            (b'#', Some(b'{')) => {
-                let mut depth = 0;
-                let mut end = index + 1;
-                while end < bytes.len() {
-                    match bytes[end] {
-                        b'"' | b'\'' => {
-                            end = skip_string(end);
-                            continue;
-                        }
-                        b'{' => depth += 1,
-                        b'}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    end += 1;
-                }
-                if end < bytes.len() {
-                    interpolations.push(index..end + 1);
-                }
-                end + 1
-            }
+            (b'#', Some(b'{')) => skip_interpolation(bytes, index, &mut interpolations),
             (b'u' | b'U', _)
                 if bytes[index..].len() >= 4
                     && bytes[index..index + 4].eq_ignore_ascii_case(b"url(")
@@ -772,6 +741,50 @@ fn scss_sources(source: &str) -> (String, String) {
     let text = String::from_utf8(text).expect("blanking whole characters keeps UTF-8");
     let tokens = String::from_utf8(tokens).expect("blanking whole characters keeps UTF-8");
     (text, tokens)
+}
+
+/// Returns the index after a quoted string that starts at `index`, adding
+/// any `#{...}` interpolation inside it to `interpolations`.
+fn skip_string(bytes: &[u8], mut index: usize, interpolations: &mut Vec<Range<usize>>) -> usize {
+    let quote = bytes[index];
+    index += 1;
+    while index < bytes.len() {
+        match (bytes[index], bytes.get(index + 1)) {
+            (b'\\', _) => index += 2,
+            (b'\n', _) => return index,
+            (b'#', Some(b'{')) => index = skip_interpolation(bytes, index, interpolations),
+            (character, _) if character == quote => return index + 1,
+            _ => index += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// Returns the index after `#{...}` interpolation that starts at `index`,
+/// skipping strings and nested interpolation inside it. Adds the whole
+/// expression to `interpolations` when it is closed.
+fn skip_interpolation(bytes: &[u8], start: usize, interpolations: &mut Vec<Range<usize>>) -> usize {
+    let mut depth = 0;
+    let mut index = start + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' | b'\'' => {
+                index = skip_string(bytes, index, interpolations);
+                continue;
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    interpolations.push(start..index + 1);
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    bytes.len()
 }
 
 /// Reads rules until the end of `input`. Inside a style rule (`parents` is
@@ -886,14 +899,11 @@ fn read_rules(
             selectors
                 .iter()
                 .flat_map(|child| {
-                    parents.iter().map(|parent| {
-                        nested_rule(
-                            sheet.path,
-                            &nest_selector(&parent.selector, &child.source.selector),
-                            child.source.span,
-                            conditions,
-                        )
-                    })
+                    nest_selector(parents, &child.source.selector)
+                        .into_iter()
+                        .map(|selector| {
+                            nested_rule(sheet.path, &selector, child.source.span, conditions)
+                        })
                 })
                 .collect()
         };
@@ -937,34 +947,65 @@ fn nested_property(prelude: &str) -> bool {
     })
 }
 
-/// Resolves a nested selector against its parent. `&` refers to the parent,
-/// and a selector without `&` is a descendant of the parent.
-fn nest_selector(parent: &str, child: &str) -> String {
+/// Resolves a nested selector against its parents. Each `&` refers to any
+/// parent, so a selector with several `&` makes every combination. A selector
+/// without `&` is a descendant of each parent.
+fn nest_selector(parents: &[Parent], child: &str) -> Vec<String> {
     let child = child.replace("#{&}", "&");
-    let mut selector = String::new();
+    let references = parent_references(&child);
+    if references.is_empty() {
+        return parents
+            .iter()
+            .map(|parent| format!("{} {child}", parent.selector))
+            .collect();
+    }
+    let mut selectors = vec![String::new()];
+    let mut from = 0;
+    for reference in references {
+        let text = &child[from..reference];
+        selectors = selectors
+            .iter()
+            .flat_map(|selector| {
+                parents
+                    .iter()
+                    .map(move |parent| format!("{selector}{text}{}", parent.selector))
+            })
+            .collect();
+        from = reference + 1;
+    }
+    for selector in &mut selectors {
+        selector.push_str(&child[from..]);
+    }
+    selectors
+}
+
+/// Byte offsets of `&` parent references outside strings, comments, and
+/// escapes.
+fn parent_references(selector: &str) -> Vec<usize> {
+    let mut references = Vec::new();
     let mut quote = None;
-    let mut escaped = false;
-    let mut replaced = false;
-    for character in child.chars() {
+    let mut characters = selector.char_indices().peekable();
+    while let Some((index, character)) = characters.next() {
         match (quote, character) {
-            _ if escaped => escaped = false,
-            (_, '\\') => escaped = true,
+            (_, '\\') => {
+                characters.next();
+            }
             (None, '"' | '\'') => quote = Some(character),
             (Some(open), _) if open == character => quote = None,
-            (None, '&') => {
-                selector.push_str(parent);
-                replaced = true;
-                continue;
+            (None, '/') if characters.next_if(|&(_, next)| next == '*').is_some() => {
+                let mut previous = ' ';
+                for (_, next) in characters.by_ref() {
+                    if previous == '*' && next == '/' {
+                        break;
+                    }
+                    previous = next;
+                }
             }
+            (None, '&') => references.push(index),
             _ => {}
         }
-        selector.push(character);
     }
-    if replaced {
-        selector
-    } else {
-        format!("{parent} {child}")
-    }
+    references
 }
 
 /// Builds a rule from selector text that does not map to one place in the
@@ -1124,11 +1165,11 @@ fn read_declaration(input: &mut Parser<'_, '_>, sheet: &Sheet<'_>) -> Option<Opt
         let name_start = input.position().byte_index();
         let name = input.expect_ident()?.to_string();
         let written = &sheet.text[name_start..input.position().byte_index()];
-        let name = property_name(if written.contains("#{") {
-            written
+        let name = if written.contains("#{") {
+            written.to_string()
         } else {
-            &name
-        });
+            property_name(&name)
+        };
         input.expect_colon()?;
         input.skip_whitespace();
         let value = input.position().byte_index();
@@ -1391,5 +1432,60 @@ $gap: 4px; // top-level comment with 'quote
                 "Stylesheet styles.scss:12: skipped @mixin block (Sass mixins and control flow are not expanded)",
             ]
         );
+    }
+
+    #[test]
+    fn scss_strings_inside_interpolation_do_not_start_comments() {
+        let source = r##".a { content: "#{"http://example.test"}"; color: red; }"##;
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        let declarations: Vec<_> = rules[0]
+            .declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.source.property.as_str(),
+                    declaration.source.value.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            declarations,
+            [
+                ("content", r##""#{"http://example.test"}""##),
+                ("color", "red"),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_parent_reference_expands_across_every_parent() {
+        let source = ".a, .b { & + & { color: red; } }";
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(
+            selectors(&rules),
+            [".a", ".b", ".a + .a", ".a + .b", ".b + .a", ".b + .b"]
+        );
+    }
+
+    #[test]
+    fn parent_references_ignore_comments() {
+        let source = ".parent { .child /* & */ .leaf { color: red; } }";
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(
+            selectors(&rules),
+            [".parent", ".parent .child /* & */ .leaf"]
+        );
+    }
+
+    #[test]
+    fn interpolated_property_names_keep_their_case() {
+        let source = ".a { #{$Side}-color: red; COLOR: blue; }";
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        let properties: Vec<_> = rules[0]
+            .declarations
+            .iter()
+            .map(|declaration| declaration.source.property.as_str())
+            .collect();
+        assert_eq!(properties, ["#{$Side}-color", "color"]);
     }
 }
