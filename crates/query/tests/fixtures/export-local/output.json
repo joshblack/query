@@ -1,5 +1,6 @@
 [
   {
+    "resolution": "resolved",
     "binding": "t1",
     "exportKind": "value",
     "span": {
@@ -14,6 +15,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "t2",
     "exportKind": "type",
     "span": {
@@ -28,6 +30,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "t3",
     "exportKind": "type",
     "span": {

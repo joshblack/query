@@ -103,6 +103,7 @@ For a module with six exports, the first page is:
 {
   "rows": [
     {
+      "resolution": "resolved",
       "binding": "t1",
       "exportKind": "value",
       "span": {
@@ -118,6 +119,28 @@ For a module with six exports, the first page is:
   "diagnostics": []
 }
 ```
+
+Each row is an `Export`, discriminated by `resolution`:
+
+- `"resolved"` rows have `binding`, `exportKind`, `span`, and `spanPath`.
+- `"unresolved"` rows are exports whose origin can't be resolved, such as a
+  re-export from a file that can't be resolved or parsed, a re-export of a name
+  the target module does not declare, or a type-only or namespace
+  (`export * as ns`) re-export from a file that can't be resolved. They have
+  `binding`, `reason`, `span`, and `spanPath`, but no `exportKind`.
+
+```ts
+for (const row of data.rows) {
+  if (row.resolution === "unresolved") {
+    console.warn(`${row.binding}: ${row.reason}`);
+  }
+}
+```
+
+Only the requested page is resolved, so `totalRows` counts every export and
+every page is full. Each unresolved row on the page is also reported in
+`diagnostics`, so code that checks `diagnostics` across queries still sees the
+problem; use the row's `reason` when you handle rows.
 
 - `binding` is the exported name, or `default`.
 - `exportKind` is `type` for types and interfaces, and `value` for functions,

@@ -424,38 +424,15 @@ pub enum ExportKind {
     Value,
 }
 
-#[napi(object, object_from_js = false)]
-pub struct Export {
-    pub binding: String,
-    pub export_kind: ExportKind,
-    pub span: Span,
-    /// Project-relative path of the file that contains `span`.
-    pub span_path: String,
-}
-
-impl From<query::Export> for Export {
-    fn from(export: query::Export) -> Self {
-        Self {
-            binding: export.binding,
-            export_kind: match export.export_kind {
-                query::ExportKind::Type => ExportKind::Type,
-                query::ExportKind::Value => ExportKind::Value,
-            },
-            span: export.span.into(),
-            span_path: export.path,
-        }
-    }
-}
-
-/// An export of a package entrypoint. Exports whose origin can't be
-/// resolved are listed as `unresolved` rows with a `reason`, so every page is
-/// full. `spanPath` is the project-relative file that contains `span`.
+/// An export of a module. Exports whose origin can't be resolved are listed as
+/// `unresolved` rows with a `reason`, so every page is full. `spanPath` is the
+/// project-relative file that contains `span`.
 #[napi(
     discriminant = "resolution",
     discriminant_case = "lowercase",
     object_from_js = false
 )]
-pub enum PackageEntrypointExport {
+pub enum Export {
     Resolved {
         binding: String,
         #[napi(js_name = "exportKind")]
@@ -473,24 +450,19 @@ pub enum PackageEntrypointExport {
     },
 }
 
-impl From<query::PackageEntrypointExport> for PackageEntrypointExport {
-    fn from(export: query::PackageEntrypointExport) -> Self {
+impl From<query::Export> for Export {
+    fn from(export: query::Export) -> Self {
         match export {
-            query::PackageEntrypointExport::Resolved(export) => {
-                let Export {
-                    binding,
-                    export_kind,
-                    span,
-                    span_path,
-                } = export.into();
-                Self::Resolved {
-                    binding,
-                    export_kind,
-                    span,
-                    span_path,
-                }
-            }
-            query::PackageEntrypointExport::Unresolved(export) => Self::Unresolved {
+            query::Export::Resolved(export) => Self::Resolved {
+                binding: export.binding,
+                export_kind: match export.export_kind {
+                    query::ExportKind::Type => ExportKind::Type,
+                    query::ExportKind::Value => ExportKind::Value,
+                },
+                span: export.span.into(),
+                span_path: export.path,
+            },
+            query::Export::Unresolved(export) => Self::Unresolved {
                 binding: export.binding,
                 reason: export.reason,
                 span: export.span.into(),

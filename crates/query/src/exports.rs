@@ -21,23 +21,23 @@ use crate::{
     syntax::{InvalidModule, SourceIndex, import_binding, is_type, parse},
 };
 
+/// An export of a module. Exports whose origin can't be resolved are listed
+/// as unresolved rows, so pages stay full.
+#[derive(Debug, Serialize)]
+#[serde(tag = "resolution", rename_all = "lowercase")]
+pub enum Export {
+    Resolved(ResolvedExport),
+    Unresolved(UnresolvedExport),
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Export {
+pub struct ResolvedExport {
     pub binding: String,
     pub export_kind: ExportKind,
     pub span: Span,
     #[serde(skip)]
     pub path: String,
-}
-
-/// An export of a package entrypoint, which is listed even when its origin
-/// can't be resolved so pages stay full.
-#[derive(Debug, Serialize)]
-#[serde(tag = "resolution", rename_all = "lowercase")]
-pub enum PackageEntrypointExport {
-    Resolved(Export),
-    Unresolved(UnresolvedExport),
 }
 
 /// An export whose origin can't be resolved, such as a re-export of a name
@@ -48,10 +48,18 @@ pub struct UnresolvedExport {
     pub binding: String,
     /// Why the export can't be resolved.
     pub reason: String,
-    /// Where the entrypoint declares the export.
+    /// Where the module declares the export.
     pub span: Span,
     #[serde(skip)]
     pub path: String,
+}
+
+/// A page of a module's exports.
+#[derive(Debug)]
+pub struct Exports {
+    pub page: ListPage<Export>,
+    /// The page's exports whose origin can't be resolved.
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -63,11 +71,7 @@ pub enum ExportKind {
 
 impl Project {
     /// Lists the module's named and default exports, sorted by binding.
-    pub fn list_exports(
-        &self,
-        module: &ModuleId,
-        pagination: Pagination,
-    ) -> Result<ListPage<Export>> {
+    pub fn list_exports(&self, module: &ModuleId, pagination: Pagination) -> Result<Exports> {
         list(self, &self.module_path(module)?, pagination)
     }
 }
@@ -1201,35 +1205,11 @@ impl ExportReader<'_> {
     }
 }
 
-pub(crate) fn list(
-    project: &Project,
-    path: &str,
-    pagination: Pagination,
-) -> Result<ListPage<Export>> {
-    let mut reader = ExportReader::new(project);
-    let source = project.read_module(path)?;
-    let module = reader.parse_module(path, &source)?;
-    let positions = LazyCell::new(|| SourceIndex::new(&source));
-    let mut active = HashSet::new();
-    pagination.try_collect(module.named.iter().map(|(binding, (_, span))| {
-        Ok(Export {
-            binding: binding.clone(),
-            export_kind: reader.export_kind(path, binding, &mut active)?,
-            span: positions.span(span.start as usize, span.end as usize),
-            path: path.to_owned(),
-        })
-    }))
-}
-
-/// Lists the module's exports like [`list`], but lists exports whose kind
-/// can't be resolved as unresolved rows and also describes each one in the
+/// Lists the module's exports in binding order. Exports whose kind can't be
+/// resolved are listed as unresolved rows and also described in the
 /// returned diagnostics. Type-only and namespace re-exports must resolve
 /// their targets too. Only the page's exports are resolved.
-pub(crate) fn list_with_unresolved(
-    project: &Project,
-    path: &str,
-    pagination: Pagination,
-) -> Result<(ListPage<PackageEntrypointExport>, Vec<String>)> {
+pub(crate) fn list(project: &Project, path: &str, pagination: Pagination) -> Result<Exports> {
     let mut reader = ExportReader::new(project);
     reader.validate_targets = true;
     let source = project.read_module(path)?;
@@ -1243,7 +1223,7 @@ pub(crate) fn list_with_unresolved(
         .map(|(binding, (_, span))| {
             let span = positions.span(span.start as usize, span.end as usize);
             match reader.export_kind(path, binding, &mut active) {
-                Ok(export_kind) => PackageEntrypointExport::Resolved(Export {
+                Ok(export_kind) => Export::Resolved(ResolvedExport {
                     binding: binding.clone(),
                     export_kind,
                     span,
@@ -1252,7 +1232,7 @@ pub(crate) fn list_with_unresolved(
                 Err(error) => {
                     let reason = format!("{error:#}");
                     diagnostics.push(format!("Export {binding:?}: {reason}"));
-                    PackageEntrypointExport::Unresolved(UnresolvedExport {
+                    Export::Unresolved(UnresolvedExport {
                         binding: binding.clone(),
                         reason,
                         span,
@@ -1262,11 +1242,13 @@ pub(crate) fn list_with_unresolved(
             }
         })
         .collect();
-    let page = ListPage {
-        rows,
-        total_rows: module.named.len(),
-    };
-    Ok((page, diagnostics))
+    Ok(Exports {
+        page: ListPage {
+            rows,
+            total_rows: module.named.len(),
+        },
+        diagnostics,
+    })
 }
 
 fn is_relative(specifier: &str) -> bool {

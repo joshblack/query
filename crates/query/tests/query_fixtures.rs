@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use query::{PackageEntrypointExport, Pagination};
+use query::{Export, Pagination};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -1333,6 +1333,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
                         &ids.module(&args.module)?,
                         pagination(args.offset, args.limit),
                     )?
+                    .page
                     .rows,
             )?,
             expected("export")?,
@@ -1404,6 +1405,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
                         &ids.entrypoint(&args.entrypoint)?,
                         pagination(args.offset, args.limit),
                     )?
+                    .page
                     .rows,
             )?,
             expected("workspace")?,
@@ -1600,12 +1602,12 @@ fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
     assert_eq!(first.page.total_rows, 3);
     assert!(matches!(
         &first.page.rows[..],
-        [PackageEntrypointExport::Resolved(export)] if export.binding == "dep"
+        [Export::Resolved(export)] if export.binding == "dep"
     ));
     assert!(first.diagnostics.is_empty());
     let second = page(1)?;
     assert_eq!(second.page.total_rows, 3);
-    let [PackageEntrypointExport::Unresolved(unresolved)] = &second.page.rows[..] else {
+    let [Export::Unresolved(unresolved)] = &second.page.rows[..] else {
         panic!("expected one unresolved row, got {:?}", second.page.rows);
     };
     assert_eq!(unresolved.binding, "missing");
@@ -1615,6 +1617,47 @@ fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
         unresolved.reason
     );
     assert_eq!(second.diagnostics.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn module_and_workspace_entrypoint_exports_list_unresolved_rows() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/workspace-entrypoint-exports-unresolved");
+    let project = query::Project::open(&root)?;
+    let module = project.module_id_for_path("index.js")?;
+    let entrypoint = query::EntrypointId::new(query::WorkspaceId::from_path("."), ".");
+    // Pages stay full in binding order (`Button`, `Missing`), and only the
+    // requested page is resolved.
+    let pages = [
+        (
+            project.list_exports(&module, Pagination::new(0, Some(1)))?,
+            project.list_exports(&module, Pagination::new(1, Some(1)))?,
+        ),
+        (
+            project.list_workspace_entrypoint_exports(&entrypoint, Pagination::new(0, Some(1)))?,
+            project.list_workspace_entrypoint_exports(&entrypoint, Pagination::new(1, Some(1)))?,
+        ),
+    ];
+    for (first, second) in pages {
+        assert_eq!(first.page.total_rows, 2);
+        assert!(matches!(
+            &first.page.rows[..],
+            [Export::Resolved(export)] if export.binding == "Button"
+        ));
+        assert!(first.diagnostics.is_empty());
+        assert_eq!(second.page.total_rows, 2);
+        let [Export::Unresolved(unresolved)] = &second.page.rows[..] else {
+            panic!("expected one unresolved row, got {:?}", second.page.rows);
+        };
+        assert_eq!(unresolved.binding, "Missing");
+        assert!(
+            unresolved.reason.contains("./missing.js"),
+            "{}",
+            unresolved.reason
+        );
+        assert_eq!(second.diagnostics.len(), 1);
+    }
     Ok(())
 }
 

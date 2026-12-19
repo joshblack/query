@@ -1,5 +1,6 @@
 [
   {
+    "resolution": "resolved",
     "binding": "default",
     "exportKind": "type",
     "span": {

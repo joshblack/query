@@ -59,7 +59,10 @@ and `--per-page` (10 rows by default when paging).
 
 Use `t` for a single binding, or `t1`, `t2`, `t3`, and so on for multiple
 bindings. For `export const t = 1`, `list_exports` returns `t` as a value
-export. Results are sorted by binding.
+export. Results are sorted by binding. Each row has a `resolution` of
+`resolved` (with `exportKind`) or `unresolved` (with `reason`) when the
+export's origin can't be resolved. Fixture rows don't include `diagnostics`;
+Rust tests in `query_fixtures.rs` assert them.
 Default exports use `default` as the binding. Named re-exports follow the
 referenced declaration to distinguish `type` from `value`.
 
@@ -262,9 +265,7 @@ Package specs cover direct external dependencies and public entrypoints:
   returns `{ subpath, moduleId }` rows in subpath order.
   Non-module targets are skipped and unresolvable ones are omitted.
   `list_package_entrypoint_exports` also takes `args.subpath` and returns the
-  entrypoint's exports with a `resolution` of `resolved` (the `list_exports`
-  fields) or `unresolved` (`binding`, `reason`, and `span`). Fixture rows
-  don't include `diagnostics`; Rust tests in `query_fixtures.rs` assert them.
+  entrypoint's exports in the `list_exports` output shape.
 - `list_package_dependents` takes `args.package` and `args.version`. It lists
   declaring workspaces as `{ kind: "workspace", id }` and project modules
   that import the package as `{ kind: "module", id }`. Root and subpath

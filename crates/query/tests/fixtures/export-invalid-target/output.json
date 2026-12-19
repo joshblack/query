@@ -1,6 +1,17 @@
-{
-  "error": [
-    "Invalid module",
-    "invalid.ts"
-  ]
-}
+[
+  {
+    "resolution": "unresolved",
+    "binding": "t",
+    "reason": "Invalid module invalid.ts: Unexpected token",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 10
+      },
+      "end": {
+        "line": 1,
+        "column": 11
+      }
+    }
+  }
+]

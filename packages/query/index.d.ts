@@ -297,13 +297,20 @@ export interface Deprecated {
   message: string | null;
 }
 
-export interface Export {
-  binding: string;
-  exportKind: ExportKind;
-  span: Span;
-  /** Project-relative path of the file that contains `span`. */
-  spanPath: string;
-}
+/**
+ * An export of a module. Exports whose origin can't be resolved are listed as
+ * `unresolved` rows with a `reason`, so every page is full. `spanPath` is the
+ * project-relative file that contains `span`.
+ */
+export type Export =
+  | {
+      resolution: "resolved";
+      binding: string;
+      exportKind: ExportKind;
+      span: Span;
+      spanPath: string;
+    }
+  | { resolution: "unresolved"; binding: string; reason: string; span: Span; spanPath: string };
 
 export type ExportKind = "type" | "value";
 
@@ -476,7 +483,7 @@ export declare function listPackageDependents(
 /** Lists the exports of one entrypoint of an installed package version. */
 export declare function listPackageEntrypointExports(
   options: PackageEntrypointOptions,
-): Promise<PackageEntrypointExportPage>;
+): Promise<ExportPage>;
 
 /** Lists the public entrypoints of an installed package version. */
 export declare function listPackageEntrypoints(
@@ -705,34 +712,6 @@ export interface PackageEntrypoint {
   moduleId: string;
   /** Project-relative path of the entrypoint module. */
   modulePath: string;
-}
-
-/**
- * An export of a package entrypoint. Exports whose origin can't be
- * resolved are listed as `unresolved` rows with a `reason`, so every page is
- * full. `spanPath` is the project-relative file that contains `span`.
- */
-export type PackageEntrypointExport =
-  | {
-      resolution: "resolved";
-      binding: string;
-      exportKind: ExportKind;
-      span: Span;
-      spanPath: string;
-    }
-  | { resolution: "unresolved"; binding: string; reason: string; span: Span; spanPath: string };
-
-/** A page of package entrypoint exports. */
-export interface PackageEntrypointExportPage {
-  rows: Array<PackageEntrypointExport>;
-  /** The number of rows across every page. */
-  totalRows: number;
-  /** The 1-based page these rows come from. */
-  page: number;
-  /** The requested page size, or `totalRows` when every row is returned. */
-  pageSize: number;
-  /** Problems the query skipped over, such as modules that failed to parse. */
-  diagnostics: Array<string>;
 }
 
 export interface PackageEntrypointOptions {

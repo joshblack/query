@@ -16,6 +16,7 @@ const {
   listComponentReuse,
   listModuleComponents,
   listModuleExportDependents,
+  listModuleExports,
   listModuleImports,
   listPackageEntrypointExports,
   listPackageExportDependents,
@@ -27,6 +28,7 @@ const {
   listUsedPackageExports,
   listWorkspaceComponents,
   listWorkspaceEntrypointExportDependents,
+  listWorkspaceEntrypointExports,
   listWorkspaceModules,
   listWorkspaces,
   lookupWorkspace,
@@ -301,6 +303,46 @@ test("lists unresolved package entrypoint exports as rows", async () => {
     spanPath: "node_modules/@fixture/ui/index.js",
   });
   expect(page.diagnostics).toHaveLength(1);
+});
+
+test("lists unresolved module and workspace entrypoint exports as rows", async () => {
+  const root = fixture("workspace-entrypoint-exports-unresolved");
+  const pages = await Promise.all([
+    listModuleExports({
+      root,
+      module: "index.js",
+      page: 2,
+      pageSize: 1,
+    }),
+    listWorkspaceEntrypointExports({
+      root,
+      entrypoint: ".#.",
+      page: 2,
+      pageSize: 1,
+    }),
+  ]);
+  for (const page of pages) {
+    expect(page.totalRows).toBe(2);
+    expect(page.rows).toStrictEqual([
+      {
+        resolution: "unresolved",
+        binding: "Missing",
+        reason: 'Cannot resolve "./missing.js" from index.js',
+        span: {
+          start: {
+            line: 1,
+            column: 10,
+          },
+          end: {
+            line: 1,
+            column: 17,
+          },
+        },
+        spanPath: "index.js",
+      },
+    ]);
+    expect(page.diagnostics).toHaveLength(1);
+  }
 });
 
 test("links a used package export to its transitive component consumers", async () => {
