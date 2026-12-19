@@ -1,5 +1,13 @@
 # @joshblack/query-cli
 
+## 0.4.0
+
+### Minor Changes
+
+- 7a6e067: Trace style impact through components from installed packages, including selectors in their `.module.css` files.
+- 7a6e067: Report `style` prop declarations that compete with a CSS Modules rule on the same element in style impact `inlineOverrides`, including `style` passed through a component.
+- 7a6e067: Find CSS rules by exact or partial selector across `.css` and `.module.css` files with `listStyleSelectors` and `query style selectors`.
+
 ## 0.3.0
 
 ### Minor Changes

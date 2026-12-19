@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query-win32-x64-msvc",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "The win32-x64-msvc binary for @joshblack/query",
   "license": "MIT",
   "repository": {
