@@ -333,6 +333,86 @@ fn prefers_installed_versions_nearest_to_the_module() -> Result<()> {
 }
 
 #[test]
+fn resolves_unlocked_workspace_dependencies_to_the_workspace_version() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write_files(
+        root.path(),
+        &[
+            ("package.json", r#"{"workspaces":["packages/*"]}"#),
+            (
+                "packages/shared/package.json",
+                r#"{"name":"@fixture/shared","version":"0.4.0"}"#,
+            ),
+            (
+                "packages/star/package.json",
+                r#"{"name":"star","dependencies":{"@fixture/shared":"*","@fixture/ext":"^2.0.0"}}"#,
+            ),
+            (
+                "packages/protocol/package.json",
+                r#"{"name":"protocol","dependencies":{"@fixture/shared":"workspace:*"}}"#,
+            ),
+            (
+                "packages/star/a.ts",
+                "import {a} from '@fixture/shared'\nimport {e} from '@fixture/ext'",
+            ),
+            (
+                "packages/protocol/b.ts",
+                "import {b} from '@fixture/shared'",
+            ),
+        ],
+    )?;
+    let usage = Project::open(root.path())?.list_package_usage(&["@fixture/*"])?;
+    let versions: Vec<_> = usage
+        .imports
+        .iter()
+        .map(|import| {
+            (
+                import.path.as_str(),
+                import.package.as_str(),
+                import.version.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        versions,
+        [
+            ("packages/protocol/b.ts", "@fixture/shared", Some("0.4.0")),
+            ("packages/star/a.ts", "@fixture/shared", Some("0.4.0")),
+            ("packages/star/a.ts", "@fixture/ext", Some("^2.0.0")),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn finds_specifiers_written_with_string_escapes() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    write_files(
+        root.path(),
+        &[
+            ("package.json", "{}"),
+            (
+                "unicode.tsx",
+                "import {Button} from '\\u0040fixture/ui'\nexport const a = <Button />",
+            ),
+            ("hex.ts", "import {b} from '\\x40fixture/ui'"),
+        ],
+    )?;
+    let usage = Project::open(root.path())?.list_package_usage(&["@fixture/*"])?;
+    let found: Vec<_> = usage
+        .imports
+        .iter()
+        .map(|import| (import.path.as_str(), import.package.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [("hex.ts", "@fixture/ui"), ("unicode.tsx", "@fixture/ui")]
+    );
+    assert_eq!(usage.sites.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn rejects_missing_or_invalid_package_patterns() -> Result<()> {
     let root = tempfile::tempdir()?;
     write_files(root.path(), &[("package.json", "{}")])?;

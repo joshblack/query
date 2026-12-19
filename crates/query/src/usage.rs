@@ -119,11 +119,16 @@ impl Packages {
         Some((package, package_subpath(package, specifier)?))
     }
 
+    /// Whether a module's source might import a matching package. A string
+    /// escape such as `"\u0040scope/name"` can spell a matching specifier
+    /// without its literal prefix, so those modules are always parsed.
     fn may_match(&self, source: &str) -> bool {
         self.prefixes.as_ref().is_none_or(|prefixes| {
-            prefixes
-                .iter()
-                .any(|prefix| source.contains(prefix.as_str()))
+            source.contains("\\u")
+                || source.contains("\\x")
+                || prefixes
+                    .iter()
+                    .any(|prefix| source.contains(prefix.as_str()))
         })
     }
 }

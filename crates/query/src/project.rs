@@ -879,6 +879,8 @@ impl Project {
                     }
                 } else if let Resolution::Version(version) = resolution {
                     Some(version.to_owned())
+                } else if let Some(version) = self.unlocked_workspace_version(name, specifier)? {
+                    Some(version)
                 } else {
                     Some(specifier.to_owned())
                 };
@@ -891,6 +893,19 @@ impl Project {
             }
         }
         Ok(versions)
+    }
+
+    /// The manifest version of the workspace named `name`, for a dependency
+    /// that the lockfile does not resolve. Package managers link a workspace
+    /// for a range such as `*`, so its version is a better answer than the
+    /// range. Aliases (`npm:other@1`) name a different package.
+    fn unlocked_workspace_version(&self, name: &str, specifier: &str) -> Result<Option<String>> {
+        if specifier.starts_with("npm:") {
+            return Ok(None);
+        }
+        Ok(self
+            .workspace_named(name)?
+            .and_then(|(_, manifest)| manifest.version.clone()))
     }
 
     /// The workspace whose manifest declares `name`.
