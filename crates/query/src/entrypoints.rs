@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Export, ListPage, Pagination, Project, exports,
+    Exports, ListPage, Pagination, Project, exports,
     id::{EntrypointId, ModuleId, WorkspaceId},
     project::{Manifest, is_module, normalize},
 };
@@ -53,7 +53,7 @@ impl Project {
         &self,
         entrypoint: &EntrypointId,
         pagination: Pagination,
-    ) -> Result<ListPage<Export>> {
+    ) -> Result<Exports> {
         let (_, _, module) = self.workspace_entrypoint(entrypoint)?;
         exports::list(self, &module, pagination)
     }

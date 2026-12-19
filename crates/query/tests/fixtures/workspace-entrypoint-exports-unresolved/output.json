@@ -1,0 +1,32 @@
+[
+  {
+    "resolution": "resolved",
+    "binding": "Button",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 10
+      },
+      "end": {
+        "line": 2,
+        "column": 16
+      }
+    }
+  },
+  {
+    "resolution": "unresolved",
+    "binding": "Missing",
+    "reason": "Cannot resolve \"./missing.js\" from index.js",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 10
+      },
+      "end": {
+        "line": 1,
+        "column": 17
+      }
+    }
+  }
+]

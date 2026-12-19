@@ -51,8 +51,10 @@ const componentFields = fields<ComponentRowOf<typeof Native.listProjectComponent
 });
 
 const exportFields = fields<RowOf<typeof Native.listModuleExports>>({
+  resolution: "Resolution",
   binding: "Export",
   exportKind: "Export kind",
+  reason: "Reason",
 });
 
 const packageFields = fields<RowOf<typeof Native.listPackages>>({

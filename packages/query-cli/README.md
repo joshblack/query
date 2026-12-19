@@ -355,7 +355,11 @@ Subpaths come from `exports` in `package.json`, or from `module` and `main` when
 
 #### `query workspace entrypoint export list`
 
-List the exports of a workspace entrypoint.
+List the exports of a workspace entrypoint. Each row has a `resolution` of
+`resolved` or `unresolved`. An export whose origin can't be resolved is listed
+as an `unresolved` row with a `reason` instead of an `exportKind`, and is also
+reported as a warning on stderr. Only the requested page is resolved, so
+`totalRows` counts every export and each page is full.
 
 ```text
 query workspace entrypoint export list [OPTIONS] <ENTRYPOINT>
@@ -377,6 +381,7 @@ query workspace entrypoint export list .#./feature
 {
   "rows": [
     {
+      "resolution": "resolved",
       "binding": "t3",
       "exportKind": "value",
       "span": {
@@ -393,6 +398,39 @@ query workspace entrypoint export list .#./feature
   ],
   "totalRows": 1,
   "page": 1,
+  "pageSize": 1
+}
+```
+
+Here the entrypoint re-exports `Missing` from a file that doesn't exist:
+
+<!-- fixture: workspace-entrypoint-exports-unresolved -->
+
+```bash
+query workspace entrypoint export list .#. --page 2 --per-page 1
+```
+
+```json
+{
+  "rows": [
+    {
+      "resolution": "unresolved",
+      "binding": "Missing",
+      "reason": "Cannot resolve \"./missing.js\" from index.js",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 10
+        },
+        "end": {
+          "line": 1,
+          "column": 17
+        }
+      }
+    }
+  ],
+  "totalRows": 2,
+  "page": 2,
   "pageSize": 1
 }
 ```
@@ -653,7 +691,10 @@ query module import list input.ts
 
 #### `query module export list`
 
-List the named and default exports of a module.
+List the named and default exports of a module. Rows use the same `resolved`
+and `unresolved` shape as
+[`query workspace entrypoint export list`](#query-workspace-entrypoint-export-list),
+and unresolved exports are reported as warnings on stderr.
 
 ```text
 query module export list [OPTIONS] <MODULE>
@@ -675,6 +716,7 @@ query module export list input.ts --page 1 --per-page 2
 {
   "rows": [
     {
+      "resolution": "resolved",
       "binding": "t1",
       "exportKind": "value",
       "span": {
@@ -689,6 +731,7 @@ query module export list input.ts --page 1 --per-page 2
       }
     },
     {
+      "resolution": "resolved",
       "binding": "t2",
       "exportKind": "value",
       "span": {

@@ -1,6 +1,17 @@
-{
-  "error": [
-    "Cannot resolve \"./does-not-exist\"",
-    "input.ts"
-  ]
-}
+[
+  {
+    "resolution": "unresolved",
+    "binding": "t",
+    "reason": "Cannot resolve \"./does-not-exist\" from input.ts",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 10
+      },
+      "end": {
+        "line": 1,
+        "column": 11
+      }
+    }
+  }
+]

@@ -1,7 +1,8 @@
 [
   {
+    "resolution": "unresolved",
     "binding": "Inline",
-    "exportKind": "type",
+    "reason": "Cannot resolve \"./missing\" from input.ts",
     "span": {
       "start": {
         "line": 5,
@@ -14,8 +15,9 @@
     }
   },
   {
+    "resolution": "unresolved",
     "binding": "Missing",
-    "exportKind": "type",
+    "reason": "Cannot resolve \"./missing\" from input.ts",
     "span": {
       "start": {
         "line": 4,
@@ -28,6 +30,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "Public",
     "exportKind": "type",
     "span": {
@@ -42,6 +45,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "ns",
     "exportKind": "value",
     "span": {

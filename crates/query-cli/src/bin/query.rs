@@ -966,7 +966,13 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
         Command::Module(ModuleCommand::Export(ModuleExportCommand::List(ModulePage {
             module,
             page,
-        }))) => page.write(project.list_exports(&module_id(&module)?, page.pagination())?),
+        }))) => {
+            let result = project.list_exports(&module_id(&module)?, page.pagination())?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            page.write(result.page)
+        }
         Command::Module(ModuleCommand::Export(ModuleExportCommand::Dependent(
             ModuleExportDependentCommand::List {
                 module,
@@ -1141,10 +1147,16 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
             ),
             WorkspaceCommand::Entrypoint(EntrypointCommand::Export(
                 EntrypointExportCommand::List { entrypoint, page },
-            )) => page.write(project.list_workspace_entrypoint_exports(
-                &entrypoint_id(&project, &entrypoint)?,
-                page.pagination(),
-            )?),
+            )) => {
+                let result = project.list_workspace_entrypoint_exports(
+                    &entrypoint_id(&project, &entrypoint)?,
+                    page.pagination(),
+                )?;
+                for diagnostic in result.diagnostics {
+                    eprintln!("warning: {diagnostic}");
+                }
+                page.write(result.page)
+            }
             WorkspaceCommand::Entrypoint(EntrypointCommand::Export(
                 EntrypointExportCommand::Dependent(EntrypointExportDependentCommand::List {
                     entrypoint,

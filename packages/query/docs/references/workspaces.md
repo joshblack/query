@@ -216,6 +216,7 @@ const data = await listWorkspaceEntrypointExports({
 {
   "rows": [
     {
+      "resolution": "resolved",
       "binding": "t3",
       "exportKind": "value",
       "span": {
@@ -233,9 +234,10 @@ const data = await listWorkspaceEntrypointExports({
 ```
 
 Rows have the same shape and rules as
-[`listModuleExports`](modules.md#listmoduleexports). Named re-exports resolve through
-`export *` barrels and package specifiers to decide whether they are a `type`
-or a `value`.
+[`listModuleExports`](modules.md#listmoduleexports), including `unresolved`
+rows, full pages, and page-scoped `diagnostics`. Named re-exports resolve
+through `export *` barrels and package specifiers to decide whether they are a
+`type` or a `value`.
 
 ## `listWorkspaceEntrypointExportDependents`
 

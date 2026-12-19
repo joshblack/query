@@ -1,5 +1,6 @@
 [
   {
+    "resolution": "resolved",
     "binding": "M",
     "exportKind": "type",
     "span": {
@@ -14,6 +15,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "a-b",
     "exportKind": "value",
     "span": {
@@ -28,6 +30,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "default",
     "exportKind": "type",
     "span": {
@@ -42,6 +45,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "z",
     "exportKind": "type",
     "span": {

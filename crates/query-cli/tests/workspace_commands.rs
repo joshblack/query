@@ -940,7 +940,7 @@ fn list_commands_share_pagination() -> Result<()> {
             &["workspace", "entrypoint", "export", "list", ".#."],
             |project, page| {
                 let id = EntrypointId::new(WorkspaceId::from_path("."), ".");
-                json_page(project.list_workspace_entrypoint_exports(&id, page)?)
+                json_page(project.list_workspace_entrypoint_exports(&id, page)?.page)
             },
         ),
         (
@@ -989,7 +989,11 @@ fn list_commands_share_pagination() -> Result<()> {
             "export-declarations",
             &["module", "export", "list", "input.ts"],
             |project, page| {
-                json_page(project.list_exports(&project.module_id_for_path("input.ts")?, page)?)
+                json_page(
+                    project
+                        .list_exports(&project.module_id_for_path("input.ts")?, page)?
+                        .page,
+                )
             },
         ),
         (
@@ -1603,7 +1607,7 @@ fn module_commands_follow_ids_across_workspaces() -> Result<()> {
     assert_eq!(source, id.to_string());
     assert_eq!(
         exports,
-        json(project.list_exports(&id, Pagination::default())?.rows)?
+        json(project.list_exports(&id, Pagination::default())?.page.rows)?
     );
     assert_eq!(exports[0]["binding"], "t");
     Ok(())

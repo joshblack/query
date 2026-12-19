@@ -9,9 +9,9 @@ use oxc_ast::ast::Statement;
 use serde::Serialize;
 
 use crate::{
-    ComponentId, ListPage, ModuleId, PackageEntrypointExport, Pagination, Project, WorkspaceId,
+    ComponentId, ListPage, ModuleId, Pagination, Project, WorkspaceId,
     entrypoints::Targets,
-    exports::{self, ExportReader},
+    exports::{self, ExportReader, Exports},
     project::{Manifest, is_module, normalize},
     resolution::resolve_package_module,
     syntax::{InvalidModule, import_binding, parse},
@@ -31,14 +31,6 @@ pub struct PackageEntrypoint {
 pub struct PackageEntrypoints {
     pub page: ListPage<PackageEntrypoint>,
     /// Entrypoints omitted because their target can't be resolved.
-    pub diagnostics: Vec<String>,
-}
-
-/// The exports of one public entrypoint of an installed package version.
-#[derive(Debug)]
-pub struct PackageEntrypointExports {
-    pub page: ListPage<PackageEntrypointExport>,
-    /// The page's exports whose origin can't be resolved.
     pub diagnostics: Vec<String>,
 }
 
@@ -205,7 +197,7 @@ impl Project {
         version: &str,
         subpath: &str,
         pagination: Pagination,
-    ) -> Result<PackageEntrypointExports> {
+    ) -> Result<Exports> {
         let (directory, manifest) = self.installed_version(package, version)?;
         let target = Targets::from_manifest(&manifest)
             .find(subpath)
@@ -214,8 +206,7 @@ impl Project {
                 format!("unknown package entrypoint {subpath:?} in {package}@{version}")
             })?;
         let path = self.entrypoint_module(&directory, subpath, &target)?;
-        let (page, diagnostics) = exports::list_with_unresolved(self, &path, pagination)?;
-        Ok(PackageEntrypointExports { page, diagnostics })
+        exports::list(self, &path, pagination)
     }
 
     pub(crate) fn package_export_is_component(
