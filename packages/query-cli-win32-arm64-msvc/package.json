@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query-cli-win32-arm64-msvc",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "The win32-arm64-msvc executable for @joshblack/query-cli",
   "license": "MIT",
   "repository": {
