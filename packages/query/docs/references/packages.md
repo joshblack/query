@@ -88,9 +88,12 @@ const data = await listPackages({
   `mod@^1.0.0` resolves through the `mod@npm:1.2.0` entry. Patterns can name
   the dependency (`mod`), a range (`mod@^1.0.0`), or a declaring workspace
   (`app/mod`). Like yarn, Query uses the first matching pattern in declaration
-  order.
-- Yarn berry `file:` dependencies, such as `file:./mod.tgz`, resolve through
-  the entry berry binds to the declaring workspace.
+  order. Yarn v1 lockfiles keep the declared range, so `resolutions` only apply
+  to berry.
+- Yarn berry `file:` and `patch:` dependencies, such as `file:./mod.tgz`,
+  resolve through the entry berry binds to the declaring workspace.
+- In a yarn berry workspace without a `name`, `file:` and `patch:`
+  dependencies are listed with the manifest specifier.
 - `dependencies`, `devDependencies`, `optionalDependencies`, and
   `peerDependencies` all count.
 - Transitive packages and local links (`workspace:` and `link:` specifiers, or

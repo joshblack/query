@@ -1184,6 +1184,9 @@ struct YarnLockfile {
     overrides: Vec<YarnOverride>,
     /// The root workspace's package name, which berry uses for its locator.
     root: String,
+    /// Berry rewrites descriptors for overrides and binds relative ones to a
+    /// workspace; yarn v1 keeps the declared descriptor.
+    berry: bool,
 }
 
 /// A root `resolutions` entry such as `mod`, `mod@^1.0.0`, or `app/mod`.
@@ -1263,6 +1266,7 @@ impl YarnLockfile {
             overrides: Vec::new(),
             // Berry's name for an unnamed root workspace.
             root: "root-workspace-0b6124".to_owned(),
+            berry: false,
         };
         let mut entry = false;
         let mut berry = false;
@@ -1316,11 +1320,17 @@ impl YarnLockfile {
                 _ => {}
             }
         }
+        lockfile.berry = berry;
         Ok(lockfile)
     }
 
     /// Reads the root workspace name and `resolutions` for `wanted` packages.
+    /// Yarn v1 locks the declared descriptor even when a `resolutions` entry
+    /// applies, and skips them for root dependencies, so only berry uses them.
     fn apply_root(&mut self, root: Manifest, wanted: impl Fn(&str) -> bool) {
+        if !self.berry {
+            return;
+        }
         if let Some(name) = root.name {
             self.root = name;
         }
@@ -1374,7 +1384,7 @@ impl YarnLockfile {
                     // protocol.
                     .or_else(|| self.descriptors.get(&format!("{name}@npm:{specifier}")))
                     .or_else(|| {
-                        let range = bind_file_range(specifier, locator?)?;
+                        let range = bind_range(specifier, locator?)?;
                         self.descriptors.get(&format!("{name}@{range}"))
                     })
             })
@@ -1383,11 +1393,11 @@ impl YarnLockfile {
     }
 }
 
-/// Berry binds `file:` ranges, including bare relative paths, to the
-/// workspace that declares them, such as
+/// Berry binds `file:` ranges, including bare relative paths, and `patch:`
+/// ranges to the workspace that declares them, such as
 /// `file:./mod.tgz::locator=root%40workspace%3A.`.
-fn bind_file_range(range: &str, (workspace, path): (&str, &str)) -> Option<String> {
-    let range = if range.starts_with("file:") {
+fn bind_range(range: &str, (workspace, path): (&str, &str)) -> Option<String> {
+    let range = if range.starts_with("file:") || range.starts_with("patch:") {
         range.to_owned()
     } else if ["./", "../", "/"]
         .iter()
@@ -1819,6 +1829,71 @@ __metadata:
             "^1.0.0"
         ));
         assert!(YarnOverride::parse("**/mod", "1.0.0").is_none());
+    }
+
+    #[test]
+    fn yarn_v1_lockfile_ignores_root_resolutions() -> Result<()> {
+        let source = r#"# yarn lockfile v1
+
+
+mod@2.0.0:
+  version "2.0.0"
+
+mod@^1.0.0:
+  version "1.5.0"
+"#;
+        let mut yarn = YarnLockfile::parse(source.as_bytes(), |_| true)?;
+        yarn.apply_root(
+            serde_json::from_str(r#"{"resolutions":{"mod":"2.0.0"}}"#)?,
+            |_| true,
+        );
+        assert!(matches!(
+            Lockfile::Yarn(yarn).resolve(".", None, "mod", "dependencies", "^1.0.0"),
+            Resolution::Version("1.5.0")
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_berry_lockfile_resolves_bound_patch_ranges() -> Result<()> {
+        let source = r#"__metadata:
+  version: 8
+
+"mod@patch:mod@npm%3A1.0.0#./mod.patch::locator=root%40workspace%3A.":
+  version: 1.0.0
+
+"other@patch:other@npm%3A2.0.0#./other.patch::locator=root%40workspace%3A.":
+  version: 2.0.0
+"#;
+        let mut yarn = YarnLockfile::parse(source.as_bytes(), |_| true)?;
+        yarn.apply_root(
+            serde_json::from_str(
+                r#"{"name":"root","resolutions":{"other":"patch:other@npm%3A2.0.0#./other.patch"}}"#,
+            )?,
+            |_| true,
+        );
+        let lockfile = Lockfile::Yarn(yarn);
+        assert!(matches!(
+            lockfile.resolve(
+                ".",
+                Some("root"),
+                "mod",
+                "dependencies",
+                "patch:mod@npm%3A1.0.0#./mod.patch"
+            ),
+            Resolution::Version("1.0.0")
+        ));
+        assert!(matches!(
+            lockfile.resolve(
+                "packages/app",
+                Some("app"),
+                "other",
+                "dependencies",
+                "^2.0.0"
+            ),
+            Resolution::Version("2.0.0")
+        ));
+        Ok(())
     }
 
     #[test]
