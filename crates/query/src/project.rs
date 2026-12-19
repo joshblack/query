@@ -912,7 +912,7 @@ impl Project {
             || nodejs_semver::Range::parse(range)
                 .ok()
                 .zip(nodejs_semver::Version::parse(&version).ok())
-                .is_some_and(|(range, version)| range.satisfies_with_prerelease(&version, true));
+                .is_some_and(|(range, version)| range.satisfies(&version));
         Ok(satisfied.then_some(version))
     }
 
