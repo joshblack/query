@@ -1832,9 +1832,11 @@ query package entrypoint list-used @fixture/ui 1.2.0
 
 #### `query package entrypoint export list`
 
-List the exports of a public package entrypoint. Exports on the page that
-can't be resolved are left out and reported as warnings on stderr, so a page can
-have fewer rows than `--per-page`.
+List the exports of a public package entrypoint. Each row has a `resolution`
+of `resolved` or `unresolved`. An export whose origin can't be resolved is
+listed as an `unresolved` row with a `reason` instead of an `exportKind`, and is
+also reported as a warning on stderr. Only the requested page is resolved, so
+`totalRows` counts every export and each page is full.
 
 ```text
 query package entrypoint export list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH>
@@ -1858,6 +1860,7 @@ query package entrypoint export list @fixture/ui 1.2.0 ./feature
 {
   "rows": [
     {
+      "resolution": "resolved",
       "binding": "t3",
       "exportKind": "value",
       "span": {
@@ -1874,6 +1877,39 @@ query package entrypoint export list @fixture/ui 1.2.0 ./feature
   ],
   "totalRows": 1,
   "page": 1,
+  "pageSize": 1
+}
+```
+
+Here the entrypoint re-exports `missing` from a module that doesn't declare it:
+
+<!-- fixture: package-entrypoint-exports-pnpm -->
+
+```bash
+query package entrypoint export list @fixture/ui 1.2.0 . --page 2 --per-page 1
+```
+
+```json
+{
+  "rows": [
+    {
+      "resolution": "unresolved",
+      "binding": "missing",
+      "reason": "cannot resolve export \"missing\" in node_modules/@fixture/ui/values.js",
+      "span": {
+        "start": {
+          "line": 2,
+          "column": 10
+        },
+        "end": {
+          "line": 2,
+          "column": 17
+        }
+      }
+    }
+  ],
+  "totalRows": 3,
+  "page": 2,
   "pageSize": 1
 }
 ```

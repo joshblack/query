@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use query::Pagination;
+use query::{PackageEntrypointExport, Pagination};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -1582,11 +1582,12 @@ fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
         Pagination::default(),
     )?;
     assert_eq!(result.page.total_rows, 3);
-    assert_eq!(result.page.rows.len(), 2);
+    assert_eq!(result.page.rows.len(), 3);
     assert_eq!(result.diagnostics.len(), 1);
     assert!(result.diagnostics[0].contains("\"missing\""));
 
-    // Only the requested page is resolved: `dep`, `missing`, then `own`.
+    // Pages stay full in declared order (`dep`, `missing`, `own`), and only
+    // the requested page is resolved.
     let page = |offset| {
         project.list_package_entrypoint_exports(
             "@fixture/ui",
@@ -1597,11 +1598,22 @@ fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
     };
     let first = page(0)?;
     assert_eq!(first.page.total_rows, 3);
-    assert_eq!(first.page.rows[0].binding, "dep");
+    assert!(matches!(
+        &first.page.rows[..],
+        [PackageEntrypointExport::Resolved(export)] if export.binding == "dep"
+    ));
     assert!(first.diagnostics.is_empty());
     let second = page(1)?;
     assert_eq!(second.page.total_rows, 3);
-    assert!(second.page.rows.is_empty());
+    let [PackageEntrypointExport::Unresolved(unresolved)] = &second.page.rows[..] else {
+        panic!("expected one unresolved row, got {:?}", second.page.rows);
+    };
+    assert_eq!(unresolved.binding, "missing");
+    assert!(
+        unresolved.reason.contains("values.js"),
+        "{}",
+        unresolved.reason
+    );
     assert_eq!(second.diagnostics.len(), 1);
     Ok(())
 }

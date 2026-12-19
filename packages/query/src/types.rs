@@ -447,6 +447,59 @@ impl From<query::Export> for Export {
     }
 }
 
+/// An export of a package entrypoint. Exports whose origin can't be
+/// resolved are listed as `unresolved` rows with a `reason`, so every page is
+/// full. `spanPath` is the project-relative file that contains `span`.
+#[napi(
+    discriminant = "resolution",
+    discriminant_case = "lowercase",
+    object_from_js = false
+)]
+pub enum PackageEntrypointExport {
+    Resolved {
+        binding: String,
+        #[napi(js_name = "exportKind")]
+        export_kind: ExportKind,
+        span: Span,
+        #[napi(js_name = "spanPath")]
+        span_path: String,
+    },
+    Unresolved {
+        binding: String,
+        reason: String,
+        span: Span,
+        #[napi(js_name = "spanPath")]
+        span_path: String,
+    },
+}
+
+impl From<query::PackageEntrypointExport> for PackageEntrypointExport {
+    fn from(export: query::PackageEntrypointExport) -> Self {
+        match export {
+            query::PackageEntrypointExport::Resolved(export) => {
+                let Export {
+                    binding,
+                    export_kind,
+                    span,
+                    span_path,
+                } = export.into();
+                Self::Resolved {
+                    binding,
+                    export_kind,
+                    span,
+                    span_path,
+                }
+            }
+            query::PackageEntrypointExport::Unresolved(export) => Self::Unresolved {
+                binding: export.binding,
+                reason: export.reason,
+                span: export.span.into(),
+                span_path: export.path,
+            },
+        }
+    }
+}
+
 #[napi(object, object_from_js = false)]
 pub struct ModuleDependency {
     pub id: String,

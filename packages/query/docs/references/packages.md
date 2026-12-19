@@ -129,9 +129,16 @@ out and reported in `diagnostics`.
 ## `listPackageEntrypointExports`
 
 Lists the exports of one entrypoint of an installed package. Takes `name`,
-`version`, and `subpath` (`.` for the root). Rows match
-[`listModuleExports`](modules.md#listmoduleexports), with `spanPath` inside
-`node_modules`.
+`version`, and `subpath` (`.` for the root). Each row is a
+`PackageEntrypointExport`, discriminated by `resolution`:
+
+- `"resolved"` rows also have the
+  [`listModuleExports`](modules.md#listmoduleexports) fields (`binding`,
+  `exportKind`, `span`, and `spanPath` inside `node_modules`)
+- `"unresolved"` rows are exports whose origin can't be resolved, such as a
+  re-export of a name the target module does not declare. They have
+  `binding`, `reason`, and the `span` and `spanPath` where the entrypoint
+  declares the export, but no `exportKind`
 
 ```ts
 const data = await listPackageEntrypointExports({
@@ -142,11 +149,19 @@ const data = await listPackageEntrypointExports({
 });
 ```
 
-Exports on the requested page that can't be resolved (for example, a
-re-export of a name the target module does not declare) are left out of `rows`
-and reported in `diagnostics`. Only the requested page is resolved, so
-`totalRows` counts every export the entrypoint declares, and a page can have
-fewer rows than `pageSize`.
+```ts
+for (const row of data.rows) {
+  if (row.resolution === "unresolved") {
+    console.warn(`${row.binding}: ${row.reason}`);
+  }
+}
+```
+
+Rows keep the entrypoint's declared export order, and only the requested page
+is resolved, so `totalRows` counts every export and every page is full. Each
+unresolved row on the page is also reported in `diagnostics`, so code that
+checks `diagnostics` across queries still sees the problem; use the row's
+`reason` when you handle rows.
 
 Imports inside the package follow Node.js and TypeScript rules:
 

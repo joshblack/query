@@ -1,5 +1,6 @@
 [
   {
+    "resolution": "resolved",
     "binding": "Config",
     "exportKind": "type",
     "span": {
@@ -14,6 +15,7 @@
     }
   },
   {
+    "resolution": "resolved",
     "binding": "useConfig",
     "exportKind": "value",
     "span": {

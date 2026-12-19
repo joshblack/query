@@ -1,6 +1,6 @@
 ---
-"@joshblack/query": patch
-"@joshblack/query-cli": patch
+"@joshblack/query": minor
+"@joshblack/query-cli": minor
 ---
 
-Report unresolvable package entrypoints and exports in `diagnostics` instead of failing, skip non-module entrypoint targets, and resolve dependencies of pnpm-installed packages
+`listPackageEntrypointExports` rows have a `resolution` field. Exports it can't resolve appear as `unresolved` rows with a `reason` instead of failing the query, so every page is full. Unresolvable entrypoints are reported in `diagnostics`, non-module entrypoint targets are skipped, and dependencies of pnpm-installed packages resolve

@@ -24,7 +24,7 @@ pub use components::{
 };
 pub use dependencies::ModuleDependency;
 pub use entrypoints::WorkspaceEntrypoint;
-pub use exports::{Export, ExportKind};
+pub use exports::{Export, ExportKind, PackageEntrypointExport, UnresolvedExport};
 pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
 pub use insights::{

@@ -9,7 +9,7 @@ use oxc_ast::ast::Statement;
 use serde::Serialize;
 
 use crate::{
-    ComponentId, Export, ListPage, ModuleId, Pagination, Project, WorkspaceId,
+    ComponentId, ListPage, ModuleId, PackageEntrypointExport, Pagination, Project, WorkspaceId,
     entrypoints::Targets,
     exports::{self, ExportReader},
     project::{Manifest, is_module, normalize},
@@ -37,8 +37,8 @@ pub struct PackageEntrypoints {
 /// The exports of one public entrypoint of an installed package version.
 #[derive(Debug)]
 pub struct PackageEntrypointExports {
-    pub page: ListPage<Export>,
-    /// Exports omitted because their origin can't be resolved.
+    pub page: ListPage<PackageEntrypointExport>,
+    /// The page's exports whose origin can't be resolved.
     pub diagnostics: Vec<String>,
 }
 
@@ -214,7 +214,7 @@ impl Project {
                 format!("unknown package entrypoint {subpath:?} in {package}@{version}")
             })?;
         let path = self.entrypoint_module(&directory, subpath, &target)?;
-        let (page, diagnostics) = exports::list_resolvable(self, &path, pagination)?;
+        let (page, diagnostics) = exports::list_with_unresolved(self, &path, pagination)?;
         Ok(PackageEntrypointExports { page, diagnostics })
     }
 

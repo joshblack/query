@@ -17,6 +17,7 @@ const {
   listModuleComponents,
   listModuleExportDependents,
   listModuleImports,
+  listPackageEntrypointExports,
   listPackageExportDependents,
   listPackageExportImpact,
   listProjectComponents,
@@ -266,6 +267,40 @@ test("searches stylesheets by selector text", async () => {
     totalRows: 2,
     rows: [{ path: "Card.module.css", selector: ".root:hover", declarations: [{ value: "gray" }] }],
   });
+});
+
+test("lists unresolved package entrypoint exports as rows", async () => {
+  const page = await listPackageEntrypointExports({
+    root: fixture("package-entrypoint-exports-pnpm"),
+    name: "@fixture/ui",
+    version: "1.2.0",
+    subpath: ".",
+    page: 2,
+    pageSize: 1,
+  });
+  expect(page.totalRows).toBe(3);
+  expect(page.rows).toHaveLength(1);
+  const [row] = page.rows;
+  if (row.resolution !== "unresolved") {
+    throw new Error(`expected an unresolved row, got ${row.resolution}`);
+  }
+  expect(row).toStrictEqual({
+    resolution: "unresolved",
+    binding: "missing",
+    reason: 'cannot resolve export "missing" in node_modules/@fixture/ui/values.js',
+    span: {
+      start: {
+        line: 2,
+        column: 10,
+      },
+      end: {
+        line: 2,
+        column: 17,
+      },
+    },
+    spanPath: "node_modules/@fixture/ui/index.js",
+  });
+  expect(page.diagnostics).toHaveLength(1);
 });
 
 test("links a used package export to its transitive component consumers", async () => {

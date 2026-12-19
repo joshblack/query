@@ -31,6 +31,29 @@ pub struct Export {
     pub path: String,
 }
 
+/// An export of a package entrypoint, which is listed even when its origin
+/// can't be resolved so pages stay full.
+#[derive(Debug, Serialize)]
+#[serde(tag = "resolution", rename_all = "lowercase")]
+pub enum PackageEntrypointExport {
+    Resolved(Export),
+    Unresolved(UnresolvedExport),
+}
+
+/// An export whose origin can't be resolved, such as a re-export of a name
+/// the target module does not declare.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnresolvedExport {
+    pub binding: String,
+    /// Why the export can't be resolved.
+    pub reason: String,
+    /// Where the entrypoint declares the export.
+    pub span: Span,
+    #[serde(skip)]
+    pub path: String,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExportKind {
@@ -1182,34 +1205,45 @@ pub(crate) fn list(
     }))
 }
 
-/// Lists the module's exports like [`list`], but omits exports on the page
-/// whose kind can't be resolved and describes each one in the returned
-/// diagnostics. Only the page's exports are resolved, so `total_rows` counts
-/// every export the module declares and a page can hold fewer rows than its
-/// limit.
-pub(crate) fn list_resolvable(
+/// Lists the module's exports like [`list`], but lists exports whose kind
+/// can't be resolved as unresolved rows and also describes each one in the
+/// returned diagnostics. Only the page's exports are resolved.
+pub(crate) fn list_with_unresolved(
     project: &Project,
     path: &str,
     pagination: Pagination,
-) -> Result<(ListPage<Export>, Vec<String>)> {
+) -> Result<(ListPage<PackageEntrypointExport>, Vec<String>)> {
     let mut reader = ExportReader::new(project);
     let source = project.read_module(path)?;
     let module = reader.parse_module(path, &source)?;
     let positions = LazyCell::new(|| SourceIndex::new(&source));
     let mut active = HashSet::new();
-    let mut rows = Vec::new();
     let mut diagnostics = Vec::new();
-    for (binding, (_, span)) in pagination.apply(module.named.iter()) {
-        match reader.export_kind(path, binding, &mut active) {
-            Ok(export_kind) => rows.push(Export {
-                binding: binding.clone(),
-                export_kind,
-                span: positions.span(span.start as usize, span.end as usize),
-                path: path.to_owned(),
-            }),
-            Err(error) => diagnostics.push(format!("Export {binding:?}: {error:#}")),
-        }
-    }
+    // Skip before resolving, so only the page's exports are resolved.
+    let rows = pagination
+        .apply(module.named.iter())
+        .map(|(binding, (_, span))| {
+            let span = positions.span(span.start as usize, span.end as usize);
+            match reader.export_kind(path, binding, &mut active) {
+                Ok(export_kind) => PackageEntrypointExport::Resolved(Export {
+                    binding: binding.clone(),
+                    export_kind,
+                    span,
+                    path: path.to_owned(),
+                }),
+                Err(error) => {
+                    let reason = format!("{error:#}");
+                    diagnostics.push(format!("Export {binding:?}: {reason}"));
+                    PackageEntrypointExport::Unresolved(UnresolvedExport {
+                        binding: binding.clone(),
+                        reason,
+                        span,
+                        path: path.to_owned(),
+                    })
+                }
+            }
+        })
+        .collect();
     let page = ListPage {
         rows,
         total_rows: module.named.len(),
