@@ -1638,5 +1638,22 @@ fn pnpm_dependency_ids_round_trip_across_projects() -> Result<()> {
     let fresh = query::Project::open(&root)?;
     let source = fresh.module_source(&dependency.id)?;
     assert_eq!(source.path, dependency.path);
+
+    // `@fixture/hoisted` is only reachable through pnpm's shared hoist
+    // directory, `node_modules/.pnpm/node_modules`.
+    let dependencies = project.list_dependencies(&dependency.id, None, Pagination::default())?;
+    let hoisted = dependencies
+        .rows
+        .iter()
+        .find(|row| row.path.contains("@fixture/hoisted"))
+        .context("expected the hoisted dependency")?;
+    assert!(
+        hoisted.path.starts_with("node_modules/.pnpm/node_modules/"),
+        "{}",
+        hoisted.path
+    );
+    let fresh = query::Project::open(&root)?;
+    let source = fresh.module_source(&hoisted.id)?;
+    assert_eq!(source.path, hoisted.path);
     Ok(())
 }

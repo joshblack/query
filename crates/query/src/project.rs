@@ -531,9 +531,10 @@ impl Project {
 
     /// Finds the `node_modules` package directory, under the root or a
     /// workspace, whose path hashes to `id`. Packages in pnpm's isolated
-    /// store (`node_modules/.pnpm/<entry>/node_modules`) are searched after
-    /// the linked tree, since dependencies of installed packages resolve
-    /// from their real paths there.
+    /// store (`node_modules/.pnpm/<entry>/node_modules`) and its shared hoist
+    /// directory (`node_modules/.pnpm/node_modules`) are searched after the
+    /// linked tree, since dependencies of installed packages resolve from
+    /// their real paths there.
     fn installed_package_directory(&self, id: WorkspaceId) -> Result<Option<String>> {
         let mut pending: Vec<_> = self
             .workspaces
@@ -552,6 +553,9 @@ impl Project {
                     for entry in children(&self.root, &store, false)? {
                         stores.push(join(&join(&store, &entry.name), "node_modules"));
                     }
+                    // `children` skips `node_modules`, so pnpm's shared hoist
+                    // directory is added explicitly.
+                    stores.push(join(&store, "node_modules"));
                 }
                 if child.name.starts_with('.') {
                     continue;
