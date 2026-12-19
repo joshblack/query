@@ -206,6 +206,12 @@ steps = [
   ["package", "export", "dependent", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon"],
 ]
 
+# Exact export impact scans every JSX site and its attributes.
+[[workload]]
+name = "primer-react/package-export-impact"
+project = "primer-react"
+args = ["package", "export", "impact", "list", "@primer/octicons-react", "19.28.1", ".", "XIcon", "--page", "1", "--per-page", "25"]
+
 # Local export traces scan the whole project even for a one-row page.
 [[workload]]
 name = "primer-react/local-export-dependents"

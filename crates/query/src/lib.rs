@@ -43,7 +43,9 @@ pub use project::{
 };
 pub use prop_flow::{PropTraceKind, PropTraceStep};
 pub use props::{ComponentProps, Deprecated, JsDoc, JsDocTag, Prop, PropsType, TypeOrigin};
-pub use render::{RenderAttribute, RenderAttributeValue, RenderNode};
+pub use render::{
+    AttributeLiteral, RenderAttribute, RenderAttributeValue, RenderNode, SiteAttribute,
+};
 pub use resolved::{PropOrigin, ResolvedProp, ResolvedProps};
 pub use styles::{
     CssClassUse, CssClassUseKind, CssDeclaration, CssRule, CssSelector, CssSelectorSearch,

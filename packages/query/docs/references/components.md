@@ -265,7 +265,11 @@ export function T1(props: { hidden: boolean }) {
       {
         "name": "hidden",
         "value": {
-          "expression": "false"
+          "expression": "false",
+          "literal": {
+            "kind": "boolean",
+            "value": false
+          }
         }
       }
     ],
@@ -299,6 +303,13 @@ export function T1(props: { hidden: boolean }) {
 - Child components stay as tags. Their definitions are not expanded.
 - Attributes keep source order. A value is a string, `true` for a bare
   attribute, or `{ expression }` with source text. Spreads are `{ spread }`.
+- An expression that is a string, number, or boolean literal also has
+  `literal: { kind, value }`, where `kind` is `string`, `number`, or
+  `boolean`. For example, `size={'small'}`, `count={-1}`, `block={false}`,
+  and `label={`Save`}` have literals. Parentheses and TypeScript
+  assertions such as `'small' as const` are ignored. Other expressions,
+  including template literals with `${}`, have no `literal`. Neither do
+  non-finite numbers, such as `{1e309}`.
 
 ## `listComponentDependencies`
 

@@ -482,8 +482,34 @@ The report keeps the target and analysis coverage beside paginated evidence:
 that public value export. `missing-export` and `not-installed` are distinct
 from a resolved export with no consumers. `traceSites` identifies import and
 re-export source spans; `sites` provides each JSX site, its local tag name,
-evidence, and component-wrapper trace. Each collection shares `page` and
+evidence, attributes, and component-wrapper trace. Each collection shares `page` and
 `pageSize`, and reports its own `totalRows`.
+
+Each site's `attributes` lists the JSX attributes passed at that site in
+source order, with the same shape as
+[`componentRender`](./components.md#componentrender) attributes plus a
+`span` for each attribute:
+
+```tsx
+<Button disabled variant="primary" size={'small'} onClick={() => {}} {...rest} />
+```
+
+```json
+[
+  { "name": "disabled", "value": true, "span": { ... } },
+  { "name": "variant", "value": "primary", "span": { ... } },
+  {
+    "name": "size",
+    "value": {
+      "expression": "'small'",
+      "literal": { "kind": "string", "value": "small" }
+    },
+    "span": { ... }
+  },
+  { "name": "onClick", "value": { "expression": "() => {}" }, "span": { ... } },
+  { "spread": "rest", "span": { ... } }
+]
+```
 
 Version filtering follows individual import bindings, including aliases and
 namespace members, even when one module renders multiple installed versions.

@@ -19,10 +19,10 @@ use crate::{
     project::{ModuleReader, normalize},
     prop_flow::{PropAttribute, PropValue},
     props::{ComponentProps, Signature, collect_props},
-    render::{RenderNode, append_trees, visit_jsx},
+    render::{RenderNode, SiteAttribute, append_trees, render_attribute, visit_jsx},
     resolution::Resolver,
     resolved::resolve_props,
-    syntax::{InvalidModule, import_binding, is_type, parse, span_at},
+    syntax::{InvalidModule, SourceIndex, import_binding, is_type, parse, span_at},
 };
 
 #[derive(Debug, Serialize)]
@@ -426,6 +426,7 @@ impl Project {
         path: &str,
         include_styles: bool,
         include_prop_flow: bool,
+        include_attributes: bool,
     ) -> Result<ModuleJsxUsage> {
         let source = &reader.read(path)?;
         let allocator = Allocator::default();
@@ -441,6 +442,7 @@ impl Project {
         }
         with_component_program(program, source, |components, program, source| {
             let imports = components.imports(program);
+            let positions = include_attributes.then(|| SourceIndex::new(source));
             let mut definitions = BTreeMap::new();
             let mut styles = BTreeMap::new();
             for (&key, definition) in &components.definitions {
@@ -450,6 +452,7 @@ impl Project {
                         components,
                         imports: &imports,
                         source,
+                        positions: positions.as_ref(),
                         sites: Vec::new(),
                         inputs: include_prop_flow.then(|| {
                             implementation
@@ -2192,6 +2195,8 @@ pub(crate) struct JsxUse {
     pub props: Vec<String>,
     pub spread: bool,
     pub attributes: Vec<PropAttribute>,
+    /// Attributes in source order, collected only when requested.
+    pub jsx_attributes: Vec<SiteAttribute>,
     pub span: Span,
 }
 
@@ -2199,6 +2204,7 @@ struct JsxUses<'a, 'b> {
     components: &'b Components<'a>,
     imports: &'b HashMap<SymbolId, ComponentReference>,
     source: &'a str,
+    positions: Option<&'b SourceIndex>,
     sites: Vec<JsxUse>,
     inputs: Option<PropBindings>,
 }
@@ -2321,6 +2327,19 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
             let mut props = Vec::new();
             let mut spread = false;
             let mut attributes = Vec::new();
+            let jsx_attributes = self.positions.map_or_else(Vec::new, |positions| {
+                node.opening_element
+                    .attributes
+                    .iter()
+                    .map(|attribute| {
+                        let span = attribute.span();
+                        SiteAttribute {
+                            attribute: render_attribute(attribute, self.source),
+                            span: positions.span(span.start as usize, span.end as usize),
+                        }
+                    })
+                    .collect()
+            });
             for attribute in &node.opening_element.attributes {
                 match attribute {
                     JSXAttributeItem::Attribute(attribute) => {
@@ -2384,6 +2403,7 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
                 props,
                 spread,
                 attributes,
+                jsx_attributes,
                 span: span_at(self.source, node.opening_element.span),
             });
         }

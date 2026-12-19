@@ -1,0 +1,93 @@
+[
+  {
+    "kind": "element",
+    "tag": "Button",
+    "attributes": [
+      {
+        "name": "size",
+        "value": {
+          "expression": "'small'",
+          "literal": {
+            "kind": "string",
+            "value": "small"
+          }
+        }
+      },
+      {
+        "name": "count",
+        "value": {
+          "expression": "3",
+          "literal": {
+            "kind": "number",
+            "value": 3
+          }
+        }
+      },
+      {
+        "name": "block",
+        "value": {
+          "expression": "false",
+          "literal": {
+            "kind": "boolean",
+            "value": false
+          }
+        }
+      },
+      {
+        "name": "offset",
+        "value": {
+          "expression": "-1.5",
+          "literal": {
+            "kind": "number",
+            "value": -1.5
+          }
+        }
+      },
+      {
+        "name": "huge",
+        "value": {
+          "expression": "1e309"
+        }
+      },
+      {
+        "name": "tiny",
+        "value": {
+          "expression": "-1e309"
+        }
+      },
+      {
+        "name": "label",
+        "value": {
+          "expression": "`Save`",
+          "literal": {
+            "kind": "string",
+            "value": "Save"
+          }
+        }
+      },
+      {
+        "name": "tone",
+        "value": {
+          "expression": "'danger' as const",
+          "literal": {
+            "kind": "string",
+            "value": "danger"
+          }
+        }
+      },
+      {
+        "name": "title",
+        "value": {
+          "expression": "`Hi ${name}`"
+        }
+      },
+      {
+        "name": "onClick",
+        "value": {
+          "expression": "go"
+        }
+      }
+    ],
+    "children": []
+  }
+]

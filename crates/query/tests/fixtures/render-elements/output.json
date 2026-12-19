@@ -13,7 +13,11 @@
       {
         "name": "hidden",
         "value": {
-          "expression": "false"
+          "expression": "false",
+          "literal": {
+            "kind": "boolean",
+            "value": false
+          }
         }
       }
     ],

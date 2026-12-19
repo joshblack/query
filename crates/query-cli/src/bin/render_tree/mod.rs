@@ -42,7 +42,7 @@ fn write_node(
                     RenderAttribute::Named { name, value } => match value {
                         RenderAttributeValue::Boolean(value) => write!(out, " {name}={{{value}}}")?,
                         RenderAttributeValue::String(value) => write!(out, " {name}={value:?}")?,
-                        RenderAttributeValue::Expression { expression } => {
+                        RenderAttributeValue::Expression { expression, .. } => {
                             write!(out, " {name}={{{}}}", single_line(expression))?;
                         }
                     },
