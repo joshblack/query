@@ -464,6 +464,9 @@ pub(crate) struct ExportReader<'a> {
     export_origins: HashMap<(String, String), ExportResolution>,
     /// How many lookups have ended at a cycle so far.
     cycle_cutoffs: usize,
+    /// Whether type-only and namespace exports must resolve their targets
+    /// before their kind is reported.
+    validate_targets: bool,
 }
 
 /// Where import resolution stops instead of following an import to its defining module.
@@ -503,6 +506,7 @@ impl ExportReader<'_> {
             ignored_modules: None,
             export_origins: HashMap::new(),
             cycle_cutoffs: 0,
+            validate_targets: false,
         }
     }
 
@@ -518,6 +522,7 @@ impl ExportReader<'_> {
             ignored_modules: Some(ignored_modules),
             export_origins: HashMap::new(),
             cycle_cutoffs: 0,
+            validate_targets: false,
         }
     }
 
@@ -1117,8 +1122,19 @@ impl ExportReader<'_> {
         active: &mut HashSet<(String, String)>,
     ) -> Result<ExportKind> {
         match binding {
-            Binding::Declared(kind) | Binding::Namespace { kind, .. } => Ok(*kind),
-            Binding::TypeOnly(_) => Ok(ExportKind::Type),
+            Binding::Declared(kind) => Ok(*kind),
+            Binding::Namespace { source, kind } => {
+                if self.validate_targets && builtin(source).is_none() {
+                    self.resolve(path, source)?;
+                }
+                Ok(*kind)
+            }
+            Binding::TypeOnly(inner) => {
+                if self.validate_targets {
+                    self.kind(path, module, inner, active)?;
+                }
+                Ok(ExportKind::Type)
+            }
             Binding::Local(name) => {
                 let binding = module
                     .locals
@@ -1207,13 +1223,15 @@ pub(crate) fn list(
 
 /// Lists the module's exports like [`list`], but lists exports whose kind
 /// can't be resolved as unresolved rows and also describes each one in the
-/// returned diagnostics. Only the page's exports are resolved.
+/// returned diagnostics. Type-only and namespace re-exports must resolve
+/// their targets too. Only the page's exports are resolved.
 pub(crate) fn list_with_unresolved(
     project: &Project,
     path: &str,
     pagination: Pagination,
 ) -> Result<(ListPage<PackageEntrypointExport>, Vec<String>)> {
     let mut reader = ExportReader::new(project);
+    reader.validate_targets = true;
     let source = project.read_module(path)?;
     let module = reader.parse_module(path, &source)?;
     let positions = LazyCell::new(|| SourceIndex::new(&source));

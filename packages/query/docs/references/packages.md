@@ -136,9 +136,10 @@ Lists the exports of one entrypoint of an installed package. Takes `name`,
   [`listModuleExports`](modules.md#listmoduleexports) fields (`binding`,
   `exportKind`, `span`, and `spanPath` inside `node_modules`)
 - `"unresolved"` rows are exports whose origin can't be resolved, such as a
-  re-export of a name the target module does not declare. They have
-  `binding`, `reason`, and the `span` and `spanPath` where the entrypoint
-  declares the export, but no `exportKind`
+  re-export of a name the target module does not declare, or a type-only or
+  namespace (`export * as ns`) re-export from a file that can't be resolved.
+  They have `binding`, `reason`, and the `span` and `spanPath` where the
+  entrypoint declares the export, but no `exportKind`
 
 ```ts
 const data = await listPackageEntrypointExports({
