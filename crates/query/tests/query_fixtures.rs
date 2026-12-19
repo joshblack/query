@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use query::Pagination;
+use query::{PackageEntrypointExport, Pagination};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -1183,6 +1183,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
             serde_json::to_value(
                 project
                     .list_package_entrypoints(&args.package, &args.version, Pagination::default())?
+                    .page
                     .rows,
             )?,
             expected("package")?,
@@ -1196,6 +1197,7 @@ fn run_query(path: &Path, request: Request) -> Result<(Value, Value)> {
                         &args.subpath,
                         Pagination::default(),
                     )?
+                    .page
                     .rows,
             )?,
             expected("export")?,
@@ -1560,5 +1562,98 @@ fn ensure_fragments(fragments: &Value, message: &str) -> Result<()> {
             "expected {fragment:?} in {message:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let project = query::Project::open(fixtures.join("package-entrypoints-non-module"))?;
+    let result = project.list_package_entrypoints("@fixture/ui", "1.2.0", Pagination::default())?;
+    assert_eq!(result.page.total_rows, 1);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert!(result.diagnostics[0].contains("./missing"));
+
+    let project = query::Project::open(fixtures.join("package-entrypoint-exports-pnpm"))?;
+    let result = project.list_package_entrypoint_exports(
+        "@fixture/ui",
+        "1.2.0",
+        ".",
+        Pagination::default(),
+    )?;
+    assert_eq!(result.page.total_rows, 3);
+    assert_eq!(result.page.rows.len(), 3);
+    assert_eq!(result.diagnostics.len(), 1);
+    assert!(result.diagnostics[0].contains("\"missing\""));
+
+    // Pages stay full in declared order (`dep`, `missing`, `own`), and only
+    // the requested page is resolved.
+    let page = |offset| {
+        project.list_package_entrypoint_exports(
+            "@fixture/ui",
+            "1.2.0",
+            ".",
+            Pagination::new(offset, Some(1)),
+        )
+    };
+    let first = page(0)?;
+    assert_eq!(first.page.total_rows, 3);
+    assert!(matches!(
+        &first.page.rows[..],
+        [PackageEntrypointExport::Resolved(export)] if export.binding == "dep"
+    ));
+    assert!(first.diagnostics.is_empty());
+    let second = page(1)?;
+    assert_eq!(second.page.total_rows, 3);
+    let [PackageEntrypointExport::Unresolved(unresolved)] = &second.page.rows[..] else {
+        panic!("expected one unresolved row, got {:?}", second.page.rows);
+    };
+    assert_eq!(unresolved.binding, "missing");
+    assert!(
+        unresolved.reason.contains("values.js"),
+        "{}",
+        unresolved.reason
+    );
+    assert_eq!(second.diagnostics.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn pnpm_dependency_ids_round_trip_across_projects() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/package-entrypoint-exports-pnpm");
+    let project = query::Project::open(&root)?;
+    let entrypoint =
+        project.list_package_entrypoints("@fixture/ui", "1.2.0", Pagination::default())?;
+    let entrypoint = &entrypoint.page.rows[0];
+    let dependencies =
+        project.list_dependencies(&entrypoint.module_id, None, Pagination::default())?;
+    let dependency = dependencies
+        .rows
+        .iter()
+        .find(|row| row.path.contains("@fixture/dep"))
+        .context("expected the pnpm dependency")?;
+    assert!(dependency.path.starts_with("node_modules/.pnpm/"));
+
+    let fresh = query::Project::open(&root)?;
+    let source = fresh.module_source(&dependency.id)?;
+    assert_eq!(source.path, dependency.path);
+
+    // `@fixture/hoisted` is only reachable through pnpm's shared hoist
+    // directory, `node_modules/.pnpm/node_modules`.
+    let dependencies = project.list_dependencies(&dependency.id, None, Pagination::default())?;
+    let hoisted = dependencies
+        .rows
+        .iter()
+        .find(|row| row.path.contains("@fixture/hoisted"))
+        .context("expected the hoisted dependency")?;
+    assert!(
+        hoisted.path.starts_with("node_modules/.pnpm/node_modules/"),
+        "{}",
+        hoisted.path
+    );
+    let fresh = query::Project::open(&root)?;
+    let source = fresh.module_source(&hoisted.id)?;
+    assert_eq!(source.path, hoisted.path);
     Ok(())
 }

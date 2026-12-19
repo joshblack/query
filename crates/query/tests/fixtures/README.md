@@ -260,8 +260,11 @@ Package specs cover direct external dependencies and public entrypoints:
   links) are not listed.
 - `list_package_entrypoints` takes `args.package` and `args.version`, and
   returns `{ subpath, moduleId }` rows in subpath order.
+  Non-module targets are skipped and unresolvable ones are omitted.
   `list_package_entrypoint_exports` also takes `args.subpath` and returns the
-  `list_exports` rows for that entrypoint's module.
+  entrypoint's exports with a `resolution` of `resolved` (the `list_exports`
+  fields) or `unresolved` (`binding`, `reason`, and `span`). Fixture rows
+  don't include `diagnostics`; Rust tests in `query_fixtures.rs` assert them.
 - `list_package_dependents` takes `args.package` and `args.version`. It lists
   declaring workspaces as `{ kind: "workspace", id }` and project modules
   that import the package as `{ kind: "module", id }`. Root and subpath

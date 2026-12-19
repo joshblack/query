@@ -1,0 +1,6 @@
+{
+  "name": "root",
+  "dependencies": {
+    "@fixture/ui": "1.2.0"
+  }
+}

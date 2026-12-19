@@ -24,7 +24,7 @@ pub use components::{
 };
 pub use dependencies::ModuleDependency;
 pub use entrypoints::WorkspaceEntrypoint;
-pub use exports::{Export, ExportKind};
+pub use exports::{Export, ExportKind, PackageEntrypointExport, UnresolvedExport};
 pub use id::{ComponentId, EntrypointId, ModuleId, WorkspaceId};
 pub use imports::{Import, ImportKind};
 pub use insights::{
@@ -36,7 +36,10 @@ pub use package_usage::{
     ExportDependents, PackageExportTraceEvidence, PackageExportTraceSite, SkippedModule,
     UsedPackageEntrypoint, UsedPackageExport,
 };
-pub use packages::{ComponentExportCandidate, PackageDependent, PackageEntrypoint};
+pub use packages::{
+    ComponentExportCandidate, PackageDependent, PackageEntrypoint, PackageEntrypointExports,
+    PackageEntrypoints,
+};
 pub use pagination::{ListPage, Pagination};
 pub use project::{
     ModuleSource, Package, Project, Workspace, WorkspaceDependency, WorkspaceModule,

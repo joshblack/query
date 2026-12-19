@@ -530,7 +530,11 @@ impl Project {
     }
 
     /// Finds the `node_modules` package directory, under the root or a
-    /// workspace, whose path hashes to `id`.
+    /// workspace, whose path hashes to `id`. Packages in pnpm's isolated
+    /// store (`node_modules/.pnpm/<entry>/node_modules`) and its shared hoist
+    /// directory (`node_modules/.pnpm/node_modules`) are searched after the
+    /// linked tree, since dependencies of installed packages resolve from
+    /// their real paths there.
     fn installed_package_directory(&self, id: WorkspaceId) -> Result<Option<String>> {
         let mut pending: Vec<_> = self
             .workspaces
@@ -541,8 +545,18 @@ impl Project {
             .into_iter()
             .filter_map(|directory| normalize(directory, "node_modules"))
             .collect();
-        while let Some(modules) = pending.pop() {
+        let mut stores = Vec::new();
+        while let Some(modules) = pending.pop().or_else(|| stores.pop()) {
             for child in children(&self.root, &modules, false)? {
+                if child.name == ".pnpm" && !child.symlink {
+                    let store = join(&modules, &child.name);
+                    for entry in children(&self.root, &store, false)? {
+                        stores.push(join(&join(&store, &entry.name), "node_modules"));
+                    }
+                    // `children` skips `node_modules`, so pnpm's shared hoist
+                    // directory is added explicitly.
+                    stores.push(join(&store, "node_modules"));
+                }
                 if child.name.starts_with('.') {
                     continue;
                 }
@@ -1005,7 +1019,7 @@ pub(crate) fn is_module(path: &Path) -> bool {
     )
 }
 
-fn relative_id_path(path: &Path) -> Result<String> {
+pub(crate) fn relative_id_path(path: &Path) -> Result<String> {
     Ok(path
         .iter()
         .map(|part| part.to_str().context("project path is not UTF-8"))

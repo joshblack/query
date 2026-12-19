@@ -1,0 +1,47 @@
+[
+  {
+    "resolution": "resolved",
+    "binding": "dep",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 10
+      },
+      "end": {
+        "line": 1,
+        "column": 13
+      }
+    }
+  },
+  {
+    "resolution": "unresolved",
+    "binding": "missing",
+    "reason": "cannot resolve export \"missing\" in node_modules/@fixture/ui/values.js",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 10
+      },
+      "end": {
+        "line": 2,
+        "column": 17
+      }
+    }
+  },
+  {
+    "resolution": "resolved",
+    "binding": "own",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 3,
+        "column": 8
+      },
+      "end": {
+        "line": 3,
+        "column": 21
+      }
+    }
+  }
+]

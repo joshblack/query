@@ -1,0 +1,47 @@
+[
+  {
+    "resolution": "resolved",
+    "binding": "Config",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 10
+      },
+      "end": {
+        "line": 1,
+        "column": 16
+      }
+    }
+  },
+  {
+    "resolution": "resolved",
+    "binding": "Theme",
+    "exportKind": "type",
+    "span": {
+      "start": {
+        "line": 2,
+        "column": 10
+      },
+      "end": {
+        "line": 2,
+        "column": 15
+      }
+    }
+  },
+  {
+    "resolution": "resolved",
+    "binding": "useConfig",
+    "exportKind": "value",
+    "span": {
+      "start": {
+        "line": 1,
+        "column": 18
+      },
+      "end": {
+        "line": 1,
+        "column": 27
+      }
+    }
+  }
+]

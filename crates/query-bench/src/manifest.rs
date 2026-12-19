@@ -26,6 +26,38 @@ pub struct Project {
 #[derive(Debug)]
 pub enum Source {
     GitHub { repo: Repo, rev: Rev },
+    Generated(Generator),
+}
+
+/// A deterministic input for a shape that no pinned project has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Generator {
+    /// A project with one installed package whose root entrypoint re-exports
+    /// thousands of icon modules, like `@mui/icons-material`.
+    InstalledIcons,
+}
+
+impl Generator {
+    fn parse(value: &str) -> Result<Self> {
+        match value {
+            "installed-icons" => Ok(Self::InstalledIcons),
+            _ => bail!("unknown generator {value:?}; expected \"installed-icons\""),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InstalledIcons => "installed-icons",
+        }
+    }
+
+    /// Bump when the generated files change, so earlier results and cached
+    /// inputs are not compared with the new shape.
+    pub fn version(self) -> u32 {
+        match self {
+            Self::InstalledIcons => 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -70,8 +102,12 @@ struct RawManifest {
 #[serde(deny_unknown_fields)]
 struct RawProject {
     name: String,
-    github: String,
-    rev: String,
+    #[serde(default)]
+    github: Option<String>,
+    #[serde(default)]
+    rev: Option<String>,
+    #[serde(default)]
+    generate: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -125,9 +161,15 @@ impl Manifest {
         let mut projects = Vec::with_capacity(raw.projects.len());
         for project in raw.projects {
             let name = parse_name(&project.name)?;
-            let source = Source::GitHub {
-                repo: Repo::parse(&project.github).with_context(|| format!("project {name:?}"))?,
-                rev: Rev::parse(&project.rev).with_context(|| format!("project {name:?}"))?,
+            let source = match (project.github, project.rev, project.generate) {
+                (Some(github), Some(rev), None) => Source::GitHub {
+                    repo: Repo::parse(&github).with_context(|| format!("project {name:?}"))?,
+                    rev: Rev::parse(&rev).with_context(|| format!("project {name:?}"))?,
+                },
+                (None, None, Some(generator)) => Source::Generated(
+                    Generator::parse(&generator).with_context(|| format!("project {name:?}"))?,
+                ),
+                _ => bail!("project {name:?} expected either `github` and `rev`, or `generate`"),
             };
             ensure!(
                 indexes.insert(name.clone(), projects.len()).is_none(),
@@ -372,5 +414,27 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("40-character commit SHA"));
+    }
+
+    #[test]
+    fn parses_generated_projects() -> Result<()> {
+        let manifest = Manifest::parse(
+            "[[project]]\nname = \"g\"\ngenerate = \"installed-icons\"\n[[workload]]\nname = \"w\"\nproject = \"g\"\nargs = [\"x\"]\n",
+        )?;
+        assert!(matches!(
+            manifest.projects[0].source,
+            Source::Generated(Generator::InstalledIcons)
+        ));
+        for project in [
+            format!("github = \"o/r\"\nrev = \"{SHA}\"\ngenerate = \"installed-icons\""),
+            "github = \"o/r\"".to_owned(),
+        ] {
+            let error = Manifest::parse(&format!(
+                "[[project]]\nname = \"g\"\n{project}\n[[workload]]\nname = \"w\"\nproject = \"g\"\nargs = [\"x\"]\n"
+            ))
+            .unwrap_err();
+            assert!(format!("{error:#}").contains("either `github` and `rev`, or `generate`"));
+        }
+        Ok(())
     }
 }

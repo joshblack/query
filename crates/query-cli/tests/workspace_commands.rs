@@ -1033,7 +1033,11 @@ fn list_commands_share_pagination() -> Result<()> {
             "package-entrypoints",
             &["package", "entrypoint", "list", "@fixture/ui", "1.2.0"],
             |project, page| {
-                json_page(project.list_package_entrypoints("@fixture/ui", "1.2.0", page)?)
+                json_page(
+                    project
+                        .list_package_entrypoints("@fixture/ui", "1.2.0", page)?
+                        .page,
+                )
             },
         ),
         (

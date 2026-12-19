@@ -122,13 +122,24 @@ const data = await listPackageEntrypoints({
 
 Subpaths follow the same `exports`, `module`, and `main` rules as
 [`listWorkspaceEntrypoints`](workspaces.md#listworkspaceentrypoints).
+Subpaths whose target is not a JavaScript or TypeScript module (for example,
+`./data.json`) are skipped. Subpaths whose target can't be resolved are left
+out and reported in `diagnostics`.
 
 ## `listPackageEntrypointExports`
 
 Lists the exports of one entrypoint of an installed package. Takes `name`,
-`version`, and `subpath` (`.` for the root). Rows match
-[`listModuleExports`](modules.md#listmoduleexports), with `spanPath` inside
-`node_modules`.
+`version`, and `subpath` (`.` for the root). Each row is a
+`PackageEntrypointExport`, discriminated by `resolution`:
+
+- `"resolved"` rows also have the
+  [`listModuleExports`](modules.md#listmoduleexports) fields (`binding`,
+  `exportKind`, `span`, and `spanPath` inside `node_modules`)
+- `"unresolved"` rows are exports whose origin can't be resolved, such as a
+  re-export of a name the target module does not declare, or a type-only or
+  namespace (`export * as ns`) re-export from a file that can't be resolved.
+  They have `binding`, `reason`, and the `span` and `spanPath` where the
+  entrypoint declares the export, but no `exportKind`
 
 ```ts
 const data = await listPackageEntrypointExports({
@@ -138,6 +149,28 @@ const data = await listPackageEntrypointExports({
   subpath: ".",
 });
 ```
+
+```ts
+for (const row of data.rows) {
+  if (row.resolution === "unresolved") {
+    console.warn(`${row.binding}: ${row.reason}`);
+  }
+}
+```
+
+Rows keep the entrypoint's declared export order, and only the requested page
+is resolved, so `totalRows` counts every export and every page is full. Each
+unresolved row on the page is also reported in `diagnostics`, so code that
+checks `diagnostics` across queries still sees the problem; use the row's
+`reason` when you handle rows.
+
+Imports inside the package follow Node.js and TypeScript rules:
+
+- Bare imports resolve from the package's real path, so dependencies installed
+  in an isolated layout (such as pnpm's `node_modules/.pnpm`) are found.
+- In declaration files, a `./file.js` import resolves to `./file.ts`,
+  `./file.tsx`, or `./file.d.ts` (in that order) before `./file.js`. The same
+  applies to `.mjs` (`.mts`, `.d.mts`) and `.cjs` (`.cts`, `.d.cts`).
 
 ## `listPackageDependents`
 

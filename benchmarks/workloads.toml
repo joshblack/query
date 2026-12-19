@@ -12,6 +12,9 @@
 # session of related queries; time is the total and peak RSS is the largest
 # step's. `threads` sets `RAYON_NUM_THREADS`; omit it to use Rayon's default.
 #
+# A project with `generate` instead of `github` and `rev` is generated
+# deterministically by `query-bench` for a shape no pinned project has.
+#
 # Add private projects to `workloads.local.toml` next to this file. It uses
 # the same format, is ignored by Git, and its results are written to the
 # ignored `results.local.jsonl`.
@@ -220,6 +223,18 @@ steps = [
   ["module", "export", "dependent", "list", "packages/react/src/ActionList/index.ts", "ActionList", "--page", "1", "--per-page", "1"],
   ["workspace", "entrypoint", "export", "dependent", "list", "packages/rolldown-plugin-import-css#.", "importCSS", "--page", "1", "--per-page", "1"],
 ]
+
+# Generated: one installed package whose root entrypoint re-exports 2,000 icon
+# modules, like `@mui/icons-material`. Pinned inputs have no `node_modules`.
+[[project]]
+name = "installed-icons"
+generate = "installed-icons"
+
+# Browse an installed package's exports one row at a time.
+[[workload]]
+name = "installed-icons/entrypoint-exports-page"
+project = "installed-icons"
+args = ["package", "entrypoint", "export", "list", "@bench/icons", "1.0.0", ".", "--page", "1", "--per-page", "1"]
 
 # Design-system monorepos, from smallest to largest by extracted bytes.
 [[project]]

@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
@@ -6,10 +9,10 @@ use oxc_ast::ast::Statement;
 use serde::Serialize;
 
 use crate::{
-    ComponentId, Export, ListPage, ModuleId, Pagination, Project, WorkspaceId,
+    ComponentId, ListPage, ModuleId, PackageEntrypointExport, Pagination, Project, WorkspaceId,
     entrypoints::Targets,
     exports::{self, ExportReader},
-    project::{Manifest, normalize},
+    project::{Manifest, is_module, normalize},
     resolution::resolve_package_module,
     syntax::{InvalidModule, import_binding, parse},
 };
@@ -21,6 +24,22 @@ pub struct PackageEntrypoint {
     pub module_id: ModuleId,
     #[serde(skip)]
     pub path: String,
+}
+
+/// The public entrypoints of an installed package version.
+#[derive(Debug)]
+pub struct PackageEntrypoints {
+    pub page: ListPage<PackageEntrypoint>,
+    /// Entrypoints omitted because their target can't be resolved.
+    pub diagnostics: Vec<String>,
+}
+
+/// The exports of one public entrypoint of an installed package version.
+#[derive(Debug)]
+pub struct PackageEntrypointExports {
+    pub page: ListPage<PackageEntrypointExport>,
+    /// The page's exports whose origin can't be resolved.
+    pub diagnostics: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,30 +161,41 @@ impl Project {
         Ok(pagination.collect(candidates.into_values()))
     }
 
-    /// Lists public entrypoints of an installed package version.
+    /// Lists public entrypoints of an installed package version. Targets
+    /// that aren't JS or TS modules, such as JSON files, are skipped, and
+    /// targets that can't be resolved are reported as diagnostics.
     pub fn list_package_entrypoints(
         &self,
         package: &str,
         version: &str,
         pagination: Pagination,
-    ) -> Result<ListPage<PackageEntrypoint>> {
+    ) -> Result<PackageEntrypoints> {
         let (directory, manifest) = self.installed_version(package, version)?;
         let targets = Targets::from_manifest(&manifest);
         let mut rows = Vec::new();
+        let mut diagnostics = Vec::new();
         for subpath in self.subpaths(&directory, &targets)? {
-            if let Some((Some(target), pattern)) = targets.find(&subpath) {
-                match self.entrypoint_module(&directory, &subpath, &target) {
-                    Ok(path) => rows.push(PackageEntrypoint {
-                        subpath,
-                        module_id: self.remember_module(path.clone()),
-                        path,
-                    }),
-                    Err(_) if pattern => {}
-                    Err(error) => return Err(error),
-                }
+            let Some((Some(target), pattern)) = targets.find(&subpath) else {
+                continue;
+            };
+            let target_path = Path::new(&target);
+            if target_path.extension().is_some() && !is_module(target_path) {
+                continue;
+            }
+            match self.entrypoint_module(&directory, &subpath, &target) {
+                Ok(path) => rows.push(PackageEntrypoint {
+                    subpath,
+                    module_id: self.remember_module(path.clone()),
+                    path,
+                }),
+                Err(_) if pattern => {}
+                Err(error) => diagnostics.push(format!("Entrypoint {subpath:?}: {error:#}")),
             }
         }
-        Ok(pagination.collect(rows.into_iter()))
+        Ok(PackageEntrypoints {
+            page: pagination.collect(rows.into_iter()),
+            diagnostics,
+        })
     }
 
     /// Lists the exports of a public entrypoint of an installed package.
@@ -175,7 +205,7 @@ impl Project {
         version: &str,
         subpath: &str,
         pagination: Pagination,
-    ) -> Result<ListPage<Export>> {
+    ) -> Result<PackageEntrypointExports> {
         let (directory, manifest) = self.installed_version(package, version)?;
         let target = Targets::from_manifest(&manifest)
             .find(subpath)
@@ -184,7 +214,8 @@ impl Project {
                 format!("unknown package entrypoint {subpath:?} in {package}@{version}")
             })?;
         let path = self.entrypoint_module(&directory, subpath, &target)?;
-        exports::list(self, &path, pagination)
+        let (page, diagnostics) = exports::list_with_unresolved(self, &path, pagination)?;
+        Ok(PackageEntrypointExports { page, diagnostics })
     }
 
     pub(crate) fn package_export_is_component(

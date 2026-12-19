@@ -996,7 +996,11 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                 page,
             },
         ))) => {
-            page.write(project.list_package_entrypoints(&package, &version, page.pagination())?)
+            let result = project.list_package_entrypoints(&package, &version, page.pagination())?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            page.write(result.page)
         }
         Command::Package(PackageCommand::Entrypoint(PackageEntrypointCommand::ListUsed(
             PackagePage {
@@ -1079,12 +1083,18 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                     },
                 subpath,
             },
-        ))) => page.write(project.list_package_entrypoint_exports(
-            &package,
-            &version,
-            &subpath,
-            page.pagination(),
-        )?),
+        ))) => {
+            let result = project.list_package_entrypoint_exports(
+                &package,
+                &version,
+                &subpath,
+                page.pagination(),
+            )?;
+            for diagnostic in result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            page.write(result.page)
+        }
         Command::Package(PackageCommand::Dependent(PackageDependentCommand::List(
             PackagePage {
                 package,
