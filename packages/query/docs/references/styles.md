@@ -64,6 +64,22 @@ nested `@media`, `@supports`, `@container`, or `@layer` rule, or a Sass
 `@include` with a content block, make a row for the parent selector with
 that condition added. This applies to CSS nesting in `.css` files too.
 
+Each step in a `@keyframes` block is a rule, and each selector in a step
+list, such as `from, to`, is its own row. `conditions` ends with the
+`@keyframes` rule, so you can tell steps apart from other rules. `selector`
+and `contains` match the step as written, such as `50%`:
+
+```css
+@keyframes pulse {
+  from, to { opacity: 1; } /* rows "from" and "to" */
+  50% { opacity: 0.5; }    /* row "50%" */
+}
+```
+
+Vendor-prefixed rules such as `@-webkit-keyframes` work the same way. Steps
+don't nest under an enclosing style rule, as in Sass, but keep any enclosing
+`@media` or other conditions.
+
 `diagnostics` lists stylesheets that Query can't read and the Sass blocks
 that it skips.
 
@@ -83,6 +99,8 @@ Supported:
 - `#{&}` in selectors, outside strings
 - `@include` with a content block, which adds the `@include` rule to
   `conditions`
+- `@keyframes`, including inside a rule and with `#{...}` interpolation in
+  the name or steps
 - Placeholder selectors such as `%button`, which are listed like other rules
 
 Not supported:

@@ -1,0 +1,9 @@
+@keyframes pulse {
+  from,
+  to {
+    opacity: 1;
+  }
+  50% {
+    opacity: var(--pulse-opacity, 0.5);
+  }
+}

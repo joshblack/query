@@ -128,7 +128,8 @@ const { rows, diagnostics } = await listStyleSelectors({
 ```
 
 Each row has the selector's declarations, including whether each one is
-`!important`. `diagnostics` lists the stylesheets and Sass blocks that Query
+`!important`. `@keyframes` steps, such as `50%`, are rows too, with the
+`@keyframes` rule in `conditions`. `diagnostics` lists the stylesheets and Sass blocks that Query
 skipped.
 
 ### Trace a CSS Modules selector

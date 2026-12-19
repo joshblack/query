@@ -895,6 +895,13 @@ fn read_rules(
                     }));
                 }
                 rules.extend(nested_rules);
+            } else if sheet.nesting && keyframes(&at_rule) {
+                let mut nested = conditions.to_vec();
+                nested.push(prelude.into());
+                let _ = input.parse_nested_block(|input| {
+                    read_keyframes(input, sheet, &nested, rules);
+                    Ok::<_, cssparser::ParseError<'_, ()>>(())
+                });
             } else if sheet.scss && SASS_BLOCKS.contains(&at_rule.as_str()) {
                 diagnostics.push(sheet.diagnostic(
                     start.byte_index(),
@@ -953,6 +960,67 @@ fn read_rules(
         rules.extend(nested_rules);
     }
     declarations
+}
+
+/// Whether a lowercase at-rule name is `keyframes`, with or without a vendor
+/// prefix such as `-webkit-`.
+fn keyframes(name: &str) -> bool {
+    name == "keyframes"
+        || name
+            .strip_suffix("-keyframes")
+            .and_then(|prefix| prefix.strip_prefix('-'))
+            .is_some_and(|vendor| !vendor.is_empty() && !vendor.contains('-'))
+}
+
+/// Reads the steps of a `@keyframes` block, such as `from, to` and `50%`.
+/// Each step selector is its own rule, and the steps don't nest under any
+/// enclosing style rule.
+fn read_keyframes(
+    input: &mut Parser<'_, '_>,
+    sheet: &Sheet<'_>,
+    conditions: &[String],
+    rules: &mut Vec<Rule>,
+) {
+    while !input.is_exhausted() {
+        input.skip_whitespace();
+        let steps = input.parse_until_before(
+            Delimiter::CurlyBracketBlock | Delimiter::Semicolon,
+            |input| {
+                let mut steps = Vec::new();
+                while !input.is_exhausted() {
+                    steps.push(input.parse_until_after(Delimiter::Comma, |input| {
+                        Ok::<_, cssparser::ParseError<'_, ()>>(read_selector(
+                            input, sheet, conditions,
+                        ))
+                    })?);
+                }
+                Ok(steps)
+            },
+        );
+        let Ok(Token::CurlyBracketBlock) = input.next() else {
+            continue;
+        };
+        let mut declarations = Vec::new();
+        let _ = input.parse_nested_block(|input| {
+            while !input.is_exhausted() {
+                input.skip_whitespace();
+                declarations.extend(read_declaration(input, sheet).flatten());
+            }
+            Ok::<_, cssparser::ParseError<'_, ()>>(())
+        });
+        let Ok(steps) = steps else {
+            continue;
+        };
+        rules.extend(
+            steps
+                .into_iter()
+                .filter(|step| !step.source.selector.is_empty())
+                .map(|mut step| {
+                    step.declarations.clone_from(&declarations);
+                    step
+                }),
+        );
+    }
 }
 
 /// Whether a nested prelude is a Sass nested property, such as `font: {`.
@@ -1690,5 +1758,56 @@ $gap: 4px; // top-level comment with 'quote
             selectors(&rules),
             [".parent", r##".parent #{if(&, ".child", ".other")}"##]
         );
+    }
+
+    #[test]
+    fn keyframe_steps_are_rules_inside_their_at_rule() {
+        let source = "
+@media (prefers-reduced-motion: no-preference) {
+  @-webkit-keyframes pulse {
+    /* start */ from, to { opacity: 1; }
+    50% { opacity: var(--pulse-opacity, 0.5) !important; }
+  }
+}
+.a { @keyframes spin { 100% { transform: rotate(1turn); } } color: red; }
+";
+        let rules = parse_stylesheet("styles.css", source, true, &mut Vec::new());
+        assert_eq!(selectors(&rules), ["from", "to", "50%", ".a", "100%"]);
+        assert_eq!(
+            rules[0].source.conditions,
+            [
+                "@media (prefers-reduced-motion: no-preference)",
+                "@-webkit-keyframes pulse"
+            ]
+        );
+        assert_eq!(rules[1].source.span.start.line, 4);
+        assert_eq!(rules[1].source.span.start.column, 23);
+        assert_eq!(declarations(&rules[1]), [("opacity", "1", false)]);
+        assert_eq!(
+            declarations(&rules[2]),
+            [("opacity", "var(--pulse-opacity, 0.5)", true)]
+        );
+        assert!(rules[2].classes.is_empty() && !rules[2].compound);
+        assert_eq!(declarations(&rules[3]), [("color", "red", false)]);
+        assert_eq!(rules[4].source.conditions, ["@keyframes spin"]);
+
+        let modules = parse_stylesheet("styles.module.css", source, false, &mut Vec::new());
+        assert_eq!(selectors(&modules), [".a"]);
+    }
+
+    #[test]
+    fn scss_keyframe_steps_keep_interpolation_and_skip_comments() {
+        let source = "
+.spinner {
+  @keyframes #{$name} { // steps
+    #{$start}% { opacity: $low; }
+    to { opacity: 1; }
+  }
+}
+";
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(selectors(&rules), [".spinner", "#{$start}%", "to"]);
+        assert_eq!(rules[1].source.conditions, ["@keyframes #{$name}"]);
+        assert_eq!(declarations(&rules[1]), [("opacity", "$low", false)]);
     }
 }
