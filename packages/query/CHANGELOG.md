@@ -1,5 +1,21 @@
 # @joshblack/query
 
+## 0.5.0
+
+### Minor Changes
+
+- 27205be: JSX attribute expressions now include a `literal` with the parsed value when the expression is a string, number, or boolean literal, such as `size={'small'}` or `block={false}`.
+- 881a599: Report compound component members such as `<ActionList.Item>` as impact sites, add `tagName` to each site, and accept member selectors such as `ActionList.Item` in component impact queries.
+- 27205be: Package export impact sites now include the JSX attributes passed at each site, in source order, with a span for each attribute.
+- 6d7b339: List `@keyframes` steps such as `from` and `50%` in `listStyleSelectors` and `query style selectors`, with the `@keyframes` rule in `conditions`.
+- 29289d4: `listModuleExports` and `listWorkspaceEntrypointExports` rows have a `resolution` field. Exports they can't resolve appear as `unresolved` rows with a `reason` and in `diagnostics`, instead of failing the query.
+- 881a599: Report JSX outside detected components, such as module-level JSX and callbacks in data, as impact sites with `outside-component` evidence.
+- e90f227: `listPackageEntrypointExports` rows have a `resolution` field. Exports it can't resolve appear as `unresolved` rows with a `reason` instead of failing the query, so every page is full. Unresolvable entrypoints are reported in `diagnostics`, non-module entrypoint targets are skipped, and dependencies of pnpm-installed packages resolve
+- 950dc40: Add `listPackageUsage` and `query package usage list` to list every import binding and JSX site of packages that match names or globs, such as `@primer/*`, in one call.
+- de4f13d: Report whether each style declaration is `!important` with `important`. Declaration `value` no longer includes `!important`, so check `important` instead.
+- de4f13d: Search `.scss` files with `listStyleSelectors` and `query style selectors`, and resolve nested rules to their full selector. Omit `selector` to list every rule.
+- 8987af3: Resolve package versions from yarn v1 and yarn berry lockfiles, including root `resolutions` overrides.
+
 ## 0.4.0
 
 ### Minor Changes
