@@ -86,6 +86,7 @@ Pagination adds the optional `page` and `pageSize` fields.
 | `listUsedPackageExports` | `root`, `name`, `version` | Pagination, `subpath` | [Packages](packages.md#listusedpackageexports) |
 | `listPackageExportDependents` | `root`, `name`, `version`, `subpath`, `imported` | Pagination | [Packages](packages.md#listpackageexportdependents) |
 | `listPackageExportImpact` | `root`, `name`, `version`, `subpath`, `imported` | Pagination, `prop`, `strict` | [Packages](packages.md#listpackageexportimpact) |
+| `listPackageUsage` | `root`, `packages` | | [Packages](packages.md#listpackageusage) |
 | `nodeParents` | `id` | | [IDs](ids.md#finding-parents-with-nodeparents) |
 
 ## Results

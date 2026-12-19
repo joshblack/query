@@ -435,6 +435,27 @@ impl Project {
         let source = &reader.read(path)?;
         let allocator = Allocator::default();
         let program = allocator.alloc(parse(&allocator, source, path)?);
+        Self::jsx_usage_in_program(
+            program,
+            source,
+            path,
+            include_styles,
+            include_prop_flow,
+            include_attributes,
+            include_outside,
+        )
+    }
+
+    /// Like [`Self::jsx_usage_at_path`], for a module the caller already parsed.
+    pub(crate) fn jsx_usage_in_program<'a>(
+        program: &'a Program<'a>,
+        source: &'a str,
+        path: &str,
+        include_styles: bool,
+        include_prop_flow: bool,
+        include_attributes: bool,
+        include_outside: bool,
+    ) -> Result<ModuleJsxUsage> {
         // Even a module without JSX can define a component through React.lazy.
         if !(program.source_type.is_jsx() && source.as_bytes().contains(&b'<'))
             && !program.body.iter().any(|statement| {

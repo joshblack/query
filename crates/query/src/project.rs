@@ -831,6 +831,91 @@ impl Project {
         Ok(self.workspace_named(target_name)?.map(|(path, _)| path))
     }
 
+    /// The workspace directories that contain `file`, nearest first.
+    pub(crate) fn owners<'a>(&'a self, file: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        Path::new(file)
+            .ancestors()
+            .skip(1)
+            .map(|ancestor| ancestor.to_str().filter(|s| !s.is_empty()).unwrap_or("."))
+            .filter_map(|ancestor| {
+                self.workspaces
+                    .get_key_value(ancestor)
+                    .map(|(path, _)| path.as_str())
+            })
+    }
+
+    /// The version of each dependency that `include` accepts, by declaring
+    /// workspace. Versions match [`Project::list_packages`], and a dependency
+    /// that links to a workspace has that workspace's manifest version.
+    pub(crate) fn dependency_versions(
+        &self,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<HashMap<String, HashMap<String, String>>> {
+        let mut names = HashSet::new();
+        for workspace in self.manifests() {
+            names.extend(
+                workspace?
+                    .1
+                    .dependency_names()
+                    .into_iter()
+                    .filter(|name| include(name)),
+            );
+        }
+        let lockfile = self.lockfile(&names)?;
+        let mut versions = HashMap::new();
+        for workspace in self.manifests() {
+            let (path, manifest) = workspace?;
+            let mut declared = HashMap::new();
+            for (name, kind, specifier) in manifest.dependencies() {
+                if !include(name) || declared.contains_key(name) {
+                    continue;
+                }
+                let resolution =
+                    lockfile.resolve(path, manifest.name.as_deref(), name, kind, specifier);
+                let version = if matches!(resolution, Resolution::Link(_)) || is_local(specifier) {
+                    match self.linked_workspace(path, name, specifier, resolution)? {
+                        Some(target) => self.manifest(target)?.version.clone(),
+                        None => None,
+                    }
+                } else if let Resolution::Version(version) = resolution {
+                    Some(version.to_owned())
+                } else if let Some(version) = self.unlocked_workspace_version(name, specifier)? {
+                    Some(version)
+                } else {
+                    Some(specifier.to_owned())
+                };
+                if let Some(version) = version {
+                    declared.insert(name.to_owned(), version);
+                }
+            }
+            if !declared.is_empty() {
+                versions.insert(path.to_owned(), declared);
+            }
+        }
+        Ok(versions)
+    }
+
+    /// The manifest version of the workspace named `name`, for a dependency
+    /// that the lockfile does not resolve. Package managers link a workspace
+    /// whose version satisfies the declared range, such as `*`, so its
+    /// version is a better answer than the range. A range that the workspace
+    /// does not satisfy, or an alias (`npm:other@1`), refers to another copy.
+    fn unlocked_workspace_version(&self, name: &str, specifier: &str) -> Result<Option<String>> {
+        let Some(version) = self
+            .workspace_named(name)?
+            .and_then(|(_, manifest)| manifest.version.clone())
+        else {
+            return Ok(None);
+        };
+        let range = specifier.trim();
+        let satisfied = matches!(range, "" | "*")
+            || nodejs_semver::Range::parse(range)
+                .ok()
+                .zip(nodejs_semver::Version::parse(&version).ok())
+                .is_some_and(|(range, version)| range.satisfies(&version));
+        Ok(satisfied.then_some(version))
+    }
+
     /// The workspace whose manifest declares `name`.
     pub(crate) fn workspace_named(&self, name: &str) -> Result<Option<(&str, &Manifest)>> {
         for workspace in self.manifests() {

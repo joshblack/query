@@ -735,6 +735,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nodejs-semver"
+version = "8.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63379122a1a60f1e944550c098caadfdb3f102e651c91f652aec9453a905dd18"
+dependencies = [
+ "smallvec",
+ "thiserror",
+]
+
+[[package]]
 name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1135,6 +1145,7 @@ dependencies = [
  "globset",
  "ignore",
  "jsonc-parser",
+ "nodejs-semver",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -1508,6 +1519,26 @@ dependencies = [
  "icu_segmenter",
  "smawk",
  "unicode-width",
+]
+
+[[package]]
+name = "thiserror"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+dependencies = [
+ "thiserror-impl",
+]
+
+[[package]]
+name = "thiserror-impl"
+version = "2.0.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]

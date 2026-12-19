@@ -409,17 +409,31 @@ impl Project {
         name: &str,
     ) -> Result<Option<(String, Manifest)>> {
         loop {
-            let path = normalize(directory, &format!("node_modules/{name}"))
-                .context("invalid package name")?;
-            let manifest = self.root.join(&path).join("package.json");
-            if manifest.is_file() && manifest.canonicalize()?.starts_with(&self.root) {
-                return Ok(Some((path.clone(), self.read_manifest(&path)?)));
+            if let Some(found) = self.package_in(directory, name)? {
+                return Ok(Some(found));
             }
             if directory == "." {
                 return Ok(None);
             }
             directory = parent(directory);
         }
+    }
+
+    /// The package installed in `directory/node_modules`, without checking
+    /// parent directories.
+    pub(crate) fn package_in(
+        &self,
+        directory: &str,
+        name: &str,
+    ) -> Result<Option<(String, Manifest)>> {
+        let path = normalize(directory, &format!("node_modules/{name}"))
+            .context("invalid package name")?;
+        let manifest = self.root.join(&path).join("package.json");
+        if manifest.is_file() && manifest.canonicalize()?.starts_with(&self.root) {
+            let manifest = self.read_manifest(&path)?;
+            return Ok(Some((path, manifest)));
+        }
+        Ok(None)
     }
 }
 

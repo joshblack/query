@@ -963,7 +963,7 @@ fn references<'a>(
     rows
 }
 
-fn package_subpath(package: &str, specifier: &str) -> Option<String> {
+pub(crate) fn package_subpath(package: &str, specifier: &str) -> Option<String> {
     if specifier == package {
         return Some(".".into());
     }

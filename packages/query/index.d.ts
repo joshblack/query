@@ -513,6 +513,12 @@ export declare function listPackageImportDependents(
 /** Lists the installed packages in the project's lockfile. */
 export declare function listPackages(options: ProjectPageOptions): Promise<PackagePage>;
 
+/**
+ * Lists every import binding and JSX site of packages whose names match
+ * `packages`, such as `@primer/*`, using one project analysis.
+ */
+export declare function listPackageUsage(options: PackageUsageOptions): Promise<PackageUsage>;
+
 /** Lists the components defined anywhere in the project. */
 export declare function listProjectComponents(
   options: ProjectPageOptions,
@@ -827,6 +833,62 @@ export interface PackagePropOrigin {
 export interface PackageTypeOrigin {
   package: string;
   export: string;
+}
+
+/** Every import binding and JSX site of the matching packages. */
+export interface PackageUsage {
+  imports: Array<PackageUsageImport>;
+  sites: Array<PackageUsageSite>;
+  /** Problems the query skipped over, such as modules that failed to parse. */
+  diagnostics: Array<string>;
+}
+
+/** One binding of an import declaration from a matching package. */
+export interface PackageUsageImport {
+  moduleId: string;
+  /** Project-relative path of the importing module. */
+  path: string;
+  package: string;
+  /** The package version this module uses, or `null` when it is unknown. */
+  version: string | null;
+  /** The public subpath, such as `.` or `./button`. */
+  subpath: string;
+  /** The imported name, `default`, or `*` for a namespace import. */
+  imported: string;
+  localName: string;
+  importKind: ImportKind;
+  /** The import binding, such as `Button as LocalButton`. */
+  span: Span;
+}
+
+export interface PackageUsageOptions {
+  /** The project directory, absolute or relative to the current working directory. */
+  root: string;
+  /** Package names or glob patterns, such as `@primer/react` or `@primer/*`. */
+  packages: Array<string>;
+}
+
+/** A JSX site that renders a binding imported from a matching package. */
+export interface PackageUsageSite {
+  id: string;
+  moduleId: string;
+  path: string;
+  /** The component, or top-level binding outside components, that contains the site. */
+  binding: string;
+  package: string;
+  /** The package version this module uses, or `null` when it is unknown. */
+  version: string | null;
+  subpath: string;
+  /** The rendered export, such as `Button` for `<UI.Button>`. */
+  imported: string;
+  localName: string;
+  /** The JSX tag as written, such as `ActionList.Item` or `UI.Button`. */
+  tagName: string;
+  /** `direct-render` inside a component, or `outside-component`. */
+  evidence: ImpactEvidence;
+  span: Span;
+  /** JSX attributes passed at this site, in source order. */
+  attributes: Array<NamedSiteAttribute | SpreadSiteAttribute>;
 }
 
 export interface PackageVersionOptions {

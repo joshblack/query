@@ -78,6 +78,7 @@ exports.listPackageExportDependents = binding.listPackageExportDependents;
 exports.listPackageExportImpact = binding.listPackageExportImpact;
 exports.listPackageImportDependents = binding.listPackageImportDependents;
 exports.listPackages = binding.listPackages;
+exports.listPackageUsage = binding.listPackageUsage;
 exports.listProjectComponents = binding.listProjectComponents;
 exports.listUsedPackageEntrypoints = binding.listUsedPackageEntrypoints;
 exports.listUsedPackageExports = binding.listUsedPackageExports;

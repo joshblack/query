@@ -239,6 +239,7 @@ task!(PackageDependentPageTask, PackageDependentPage);
 task!(PackageExportImpactTask, PackageExportImpactReport);
 task!(UsedPackageEntrypointPageTask, UsedPackageEntrypointPage);
 task!(UsedPackageExportPageTask, UsedPackageExportPage);
+task!(PackageUsageTask, PackageUsage);
 
 fn workspace_id(project: &Project, selector: &str) -> Result<WorkspaceId> {
     Ok(project.lookup_workspace(selector)?.id)
@@ -979,6 +980,15 @@ pub fn list_package_export_impact(
             ),
             sites: ComponentImpactSitePage::new(&paging, result.sites),
         })
+    })
+}
+
+/// Lists every import binding and JSX site of packages whose names match
+/// `packages`, such as `@primer/*`, using one project analysis.
+#[napi]
+pub fn list_package_usage(options: PackageUsageOptions) -> AsyncTask<PackageUsageTask> {
+    PackageUsageTask::spawn(options.root, move |project| {
+        Ok(project.list_package_usage(&options.packages)?.into())
     })
 }
 

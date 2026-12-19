@@ -1,0 +1,7 @@
+{
+  "name": "app",
+  "dependencies": {
+    "@fixture/icons": "^3.0.0",
+    "@fixture/ui": "^1.0.0"
+  }
+}

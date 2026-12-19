@@ -17,6 +17,7 @@ mod resolution;
 mod resolved;
 mod styles;
 mod syntax;
+mod usage;
 
 pub use component_diff::{Change, ChangedComponent, ComponentDiff, DiffComponent, diff_components};
 pub use components::{
@@ -55,3 +56,4 @@ pub use styles::{
     StyleLocation, StyleOverride,
 };
 pub use syntax::{Position, Span};
+pub use usage::{PackageUsage, PackageUsageImport, PackageUsageSite};

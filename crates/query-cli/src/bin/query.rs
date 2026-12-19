@@ -58,6 +58,19 @@ enum PackageCommand {
     /// Query the modules and components that import a package export
     #[command(subcommand)]
     ImportDependent(PackageImportDependentCommand),
+    /// Query every import and JSX site of a set of packages
+    #[command(subcommand)]
+    Usage(PackageUsageCommand),
+}
+
+#[derive(Subcommand)]
+enum PackageUsageCommand {
+    /// List import bindings and JSX sites of packages that match names or globs
+    List {
+        /// Package names or glob patterns, such as @primer/react or '@primer/*'
+        #[arg(required = true, num_args = 1..)]
+        packages: Vec<String>,
+    },
 }
 
 #[derive(Args)]
@@ -1078,6 +1091,13 @@ fn run_project(root: PathBuf, command: Command) -> Result<()> {
                 page.pagination(),
             )?;
             write_json(&PackageExportImpactResponse::new(result, &page))
+        }
+        Command::Package(PackageCommand::Usage(PackageUsageCommand::List { packages })) => {
+            let result = project.list_package_usage(&packages)?;
+            for diagnostic in &result.diagnostics {
+                eprintln!("warning: {diagnostic}");
+            }
+            write_json(&result)
         }
         Command::Package(PackageCommand::Entrypoint(PackageEntrypointCommand::Export(
             PackageExportCommand::List {

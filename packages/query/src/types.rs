@@ -907,6 +907,123 @@ impl From<query::ComponentImpactSite> for ComponentImpactSite {
     }
 }
 
+#[napi(object, object_to_js = false)]
+pub struct PackageUsageOptions {
+    /// The project directory, absolute or relative to the current working directory.
+    pub root: String,
+    /// Package names or glob patterns, such as `@primer/react` or `@primer/*`.
+    pub packages: Vec<String>,
+}
+
+/// Every import binding and JSX site of the matching packages.
+#[napi(object, object_from_js = false)]
+pub struct PackageUsage {
+    pub imports: Vec<PackageUsageImport>,
+    pub sites: Vec<PackageUsageSite>,
+    /// Problems the query skipped over, such as modules that failed to parse.
+    pub diagnostics: Vec<String>,
+}
+
+impl From<query::PackageUsage> for PackageUsage {
+    fn from(usage: query::PackageUsage) -> Self {
+        Self {
+            imports: usage
+                .imports
+                .into_iter()
+                .map(PackageUsageImport::from)
+                .collect(),
+            sites: usage
+                .sites
+                .into_iter()
+                .map(PackageUsageSite::from)
+                .collect(),
+            diagnostics: usage.diagnostics,
+        }
+    }
+}
+
+/// One binding of an import declaration from a matching package.
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct PackageUsageImport {
+    pub module_id: String,
+    /// Project-relative path of the importing module.
+    pub path: String,
+    pub package: String,
+    /// The package version this module uses, or `null` when it is unknown.
+    pub version: Option<String>,
+    /// The public subpath, such as `.` or `./button`.
+    pub subpath: String,
+    /// The imported name, `default`, or `*` for a namespace import.
+    pub imported: String,
+    pub local_name: String,
+    pub import_kind: ImportKind,
+    /// The import binding, such as `Button as LocalButton`.
+    pub span: Span,
+}
+
+impl From<query::PackageUsageImport> for PackageUsageImport {
+    fn from(import: query::PackageUsageImport) -> Self {
+        Self {
+            module_id: import.module_id.to_string(),
+            path: import.path,
+            package: import.package,
+            version: import.version,
+            subpath: import.subpath,
+            imported: import.imported,
+            local_name: import.local_name,
+            import_kind: match import.import_kind {
+                query::ImportKind::Type => ImportKind::Type,
+                query::ImportKind::Value => ImportKind::Value,
+            },
+            span: import.span.into(),
+        }
+    }
+}
+
+/// A JSX site that renders a binding imported from a matching package.
+#[napi(object, object_from_js = false, use_nullable = true)]
+pub struct PackageUsageSite {
+    pub id: String,
+    pub module_id: String,
+    pub path: String,
+    /// The component, or top-level binding outside components, that contains the site.
+    pub binding: String,
+    pub package: String,
+    /// The package version this module uses, or `null` when it is unknown.
+    pub version: Option<String>,
+    pub subpath: String,
+    /// The rendered export, such as `Button` for `<UI.Button>`.
+    pub imported: String,
+    pub local_name: String,
+    /// The JSX tag as written, such as `ActionList.Item` or `UI.Button`.
+    pub tag_name: String,
+    /// `direct-render` inside a component, or `outside-component`.
+    pub evidence: ImpactEvidence,
+    pub span: Span,
+    /// JSX attributes passed at this site, in source order.
+    pub attributes: Vec<Either<NamedSiteAttribute, SpreadSiteAttribute>>,
+}
+
+impl From<query::PackageUsageSite> for PackageUsageSite {
+    fn from(site: query::PackageUsageSite) -> Self {
+        Self {
+            id: site.id.to_string(),
+            module_id: site.module_id.to_string(),
+            path: site.path,
+            binding: site.binding,
+            package: site.package,
+            version: site.version,
+            subpath: site.subpath,
+            imported: site.imported,
+            local_name: site.local_name,
+            tag_name: site.tag_name,
+            evidence: site.evidence.into(),
+            span: site.span.into(),
+            attributes: site.attributes.into_iter().map(site_attribute).collect(),
+        }
+    }
+}
+
 #[napi(object, object_from_js = false)]
 pub struct ComponentImpactSitePage {
     pub rows: Vec<ComponentImpactSite>,

@@ -21,6 +21,7 @@ const {
   listPackageEntrypointExports,
   listPackageExportDependents,
   listPackageExportImpact,
+  listPackageUsage,
   listProjectComponents,
   listStyleImpact,
   listStyleSelectors,
@@ -407,6 +408,35 @@ test("links a used package export to its transitive component consumers", async 
       return [];
     }),
   ).toStrictEqual(["consumer.tsx", "packages/app/view.tsx"]);
+});
+
+test("lists package imports and JSX sites in one call", async () => {
+  const root = fixture("package-usage");
+  const usage = await listPackageUsage({
+    root,
+    packages: ["@fixture/*"],
+  });
+  expect(usage.diagnostics).toStrictEqual([]);
+  expect(
+    usage.imports.map((row) => {
+      return [row.package, row.version, row.imported, row.localName, row.importKind];
+    }),
+  ).toStrictEqual([
+    ["@fixture/ui", "1.2.0", "ActionList", "ActionList", "value"],
+    ["@fixture/ui", "1.2.0", "Button", "PrimaryButton", "value"],
+    ["@fixture/ui", "1.2.0", "ButtonProps", "ButtonProps", "type"],
+    ["@fixture/icons", "3.0.1", "*", "Icons", "value"],
+  ]);
+  expect(
+    usage.sites.map((row) => {
+      return [row.tagName, row.imported, row.evidence, row.attributes.length];
+    }),
+  ).toStrictEqual([
+    ["ActionList.Item", "ActionList", "direct-render", 1],
+    ["PrimaryButton", "Button", "direct-render", 1],
+    ["Icons.CheckIcon", "CheckIcon", "outside-component", 1],
+  ]);
+  await expect(listPackageUsage({ root, packages: [] })).rejects.toThrow();
 });
 
 test("reports exact package export impact, trace sites, and skipped files", async () => {
