@@ -1,1 +1,3 @@
 .github/workflows/*.lock.yml linguist-generated=true
+# Branches append rows independently, so keep both sides when they merge
+benchmarks/results.jsonl merge=union
