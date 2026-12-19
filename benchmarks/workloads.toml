@@ -417,3 +417,10 @@ args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
 name = "kibana/eui-button-impact"
 project = "kibana"
 args = ["component", "impact", "list", "EuiButton", "--package", "@elastic/eui", "--page", "1", "--per-page", "25"]
+
+# Index every import and JSX site of a package family in one analysis, instead
+# of one exact-export impact query per export.
+[[workload]]
+name = "fluent-ui/package-usage-list"
+project = "fluent-ui"
+args = ["package", "usage", "list", "@fluentui/*"]
