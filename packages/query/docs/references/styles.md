@@ -51,8 +51,10 @@ selector, and a selector without `&` is a descendant of it:
 
 Each parent and nested selector pair is its own row. With several parents,
 each `&` can stand for any of them, so `.a, .b { & + & {} }` makes rows for
-`.a + .a`, `.a + .b`, `.b + .a`, and `.b + .b`. An `&` in a string or comment
-is not a parent reference. The row's `span`
+`.a + .a`, `.a + .b`, `.b + .a`, and `.b + .b`. An `&` inside a functional
+selector keeps the whole parent list, so `.a, .b { :not(&) {} }` makes
+`:not(:is(.a, .b))`. An `&` in a string or comment is not a parent
+reference. The row's `span`
 points to the nested selector as written. Declarations directly inside a
 nested `@media`, `@supports`, `@container`, or `@layer` rule, or a Sass
 `@include` with a content block, make a row for the parent selector with
@@ -74,6 +76,7 @@ Supported:
 - `$variables`, functions such as `math.div()`, and `#{...}` interpolation
   in selectors, properties, and values, which keep their source text, such
   as `.icon-#{$name}`
+- `#{&}` in selectors, outside strings
 - `@include` with a content block, which adds the `@include` rule to
   `conditions`
 - Placeholder selectors such as `%button`, which are listed like other rules
@@ -87,6 +90,8 @@ Not supported:
 - `@include` without a content block, `@extend`, `@use`, `@forward`, and
   `@import`. Query skips them without a diagnostic, so declarations that a
   mixin or `@extend` adds don't appear.
+- `#{&}` inside a quoted string in a selector, such as
+  `[data-token="#{&}"]`. Query keeps it as written.
 - The indented `.sass` syntax
 
 ## `listStyleImpact`

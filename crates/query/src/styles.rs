@@ -726,9 +726,7 @@ fn scss_sources(source: &str) -> (String, String) {
                 if value.starts_with(['"', '\'']) {
                     start
                 } else {
-                    source[start..]
-                        .find(')')
-                        .map_or(bytes.len(), |end| start + end + 1)
+                    skip_url(bytes, start, &mut interpolations)
                 }
             }
             _ => index + 1,
@@ -760,6 +758,20 @@ fn skip_string(bytes: &[u8], mut index: usize, interpolations: &mut Vec<Range<us
     bytes.len()
 }
 
+/// Returns the index after the `)` that closes an unquoted `url(`, adding
+/// any `#{...}` interpolation inside it to `interpolations`.
+fn skip_url(bytes: &[u8], mut index: usize, interpolations: &mut Vec<Range<usize>>) -> usize {
+    while index < bytes.len() {
+        match (bytes[index], bytes.get(index + 1)) {
+            (b'\\', _) => index += 2,
+            (b'#', Some(b'{')) => index = skip_interpolation(bytes, index, interpolations),
+            (b')', _) => return index + 1,
+            _ => index += 1,
+        }
+    }
+    bytes.len()
+}
+
 /// Returns the index after `#{...}` interpolation that starts at `index`,
 /// skipping strings and nested interpolation inside it. Adds the whole
 /// expression to `interpolations` when it is closed.
@@ -770,6 +782,13 @@ fn skip_interpolation(bytes: &[u8], start: usize, interpolations: &mut Vec<Range
         match bytes[index] {
             b'"' | b'\'' => {
                 index = skip_string(bytes, index, interpolations);
+                continue;
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
+                index = bytes[index + 2..]
+                    .windows(2)
+                    .position(|pair| pair == b"*/")
+                    .map_or(bytes.len(), |end| index + end + 4);
                 continue;
             }
             b'{' => depth += 1,
@@ -899,7 +918,7 @@ fn read_rules(
             selectors
                 .iter()
                 .flat_map(|child| {
-                    nest_selector(parents, &child.source.selector)
+                    nest_selector(parents, &child.source.selector, sheet.scss)
                         .into_iter()
                         .map(|selector| {
                             nested_rule(sheet.path, &selector, child.source.span, conditions)
@@ -939,6 +958,7 @@ fn read_rules(
 /// Whether a nested prelude is a Sass nested property, such as `font: {`.
 fn nested_property(prelude: &str) -> bool {
     prelude.split_once(':').is_some_and(|(name, rest)| {
+        let name = name.trim_end();
         !name.is_empty()
             && name
                 .chars()
@@ -947,31 +967,50 @@ fn nested_property(prelude: &str) -> bool {
     })
 }
 
-/// Resolves a nested selector against its parents. Each `&` refers to any
-/// parent, so a selector with several `&` makes every combination. A selector
-/// without `&` is a descendant of each parent.
-fn nest_selector(parents: &[Parent], child: &str) -> Vec<String> {
-    let child = child.replace("#{&}", "&");
-    let references = parent_references(&child);
+/// Resolves a nested selector against its parents. A selector without `&`
+/// is a descendant of each parent. Each `&` in the selector's own compound
+/// selectors refers to any parent, so several `&` make every combination. An
+/// `&` inside a functional selector, such as `:not(&)`, keeps the whole parent
+/// list, as `:is(.a, .b)`.
+fn nest_selector(parents: &[Parent], child: &str, scss: bool) -> Vec<String> {
+    let references = parent_references(child, scss);
     if references.is_empty() {
         return parents
             .iter()
             .map(|parent| format!("{} {child}", parent.selector))
             .collect();
     }
+    let list = match parents {
+        [parent] => parent.selector.clone(),
+        _ => format!(
+            ":is({})",
+            parents
+                .iter()
+                .map(|parent| parent.selector.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
     let mut selectors = vec![String::new()];
     let mut from = 0;
-    for reference in references {
-        let text = &child[from..reference];
-        selectors = selectors
-            .iter()
-            .flat_map(|selector| {
-                parents
-                    .iter()
-                    .map(move |parent| format!("{selector}{text}{}", parent.selector))
-            })
-            .collect();
-        from = reference + 1;
+    for (reference, functional) in references {
+        let text = &child[from..reference.start];
+        selectors = if functional {
+            selectors
+                .iter()
+                .map(|selector| format!("{selector}{text}{list}"))
+                .collect()
+        } else {
+            selectors
+                .iter()
+                .flat_map(|selector| {
+                    parents
+                        .iter()
+                        .map(move |parent| format!("{selector}{text}{}", parent.selector))
+                })
+                .collect()
+        };
+        from = reference.end;
     }
     for selector in &mut selectors {
         selector.push_str(&child[from..]);
@@ -979,11 +1018,13 @@ fn nest_selector(parents: &[Parent], child: &str) -> Vec<String> {
     selectors
 }
 
-/// Byte offsets of `&` parent references outside strings, comments, and
-/// escapes.
-fn parent_references(selector: &str) -> Vec<usize> {
+/// Finds `&` parent references (and `#{&}` in SCSS) outside strings,
+/// comments, and escapes. Each comes with whether it is inside a functional
+/// selector, such as `:not(&)`.
+fn parent_references(selector: &str, scss: bool) -> Vec<(Range<usize>, bool)> {
     let mut references = Vec::new();
     let mut quote = None;
+    let mut depth = 0_usize;
     let mut characters = selector.char_indices().peekable();
     while let Some((index, character)) = characters.next() {
         match (quote, character) {
@@ -992,6 +1033,7 @@ fn parent_references(selector: &str) -> Vec<usize> {
             }
             (None, '"' | '\'') => quote = Some(character),
             (Some(open), _) if open == character => quote = None,
+            (Some(_), _) => {}
             (None, '/') if characters.next_if(|&(_, next)| next == '*').is_some() => {
                 let mut previous = ' ';
                 for (_, next) in characters.by_ref() {
@@ -1001,7 +1043,13 @@ fn parent_references(selector: &str) -> Vec<usize> {
                     previous = next;
                 }
             }
-            (None, '&') => references.push(index),
+            (None, '(') => depth += 1,
+            (None, ')') => depth = depth.saturating_sub(1),
+            (None, '&') => references.push((index..index + 1, depth > 0)),
+            (None, '#') if scss && selector[index..].starts_with("#{&}") => {
+                references.push((index..index + 4, depth > 0));
+                characters.nth(2);
+            }
             _ => {}
         }
     }
@@ -1185,7 +1233,7 @@ fn read_declaration(input: &mut Parser<'_, '_>, sheet: &Sheet<'_>) -> Option<Opt
     }
     Some(match result {
         Ok((property, value, important, value_tokens))
-            if !value.is_empty() && property != "composes" =>
+            if (!value.is_empty() || property.starts_with("--")) && property != "composes" =>
         {
             Some(Declaration {
                 source: CssDeclaration {
@@ -1487,5 +1535,81 @@ $gap: 4px; // top-level comment with 'quote
             .map(|declaration| declaration.source.property.as_str())
             .collect();
         assert_eq!(properties, ["#{$Side}-color", "color"]);
+    }
+
+    fn declarations(rule: &Rule) -> Vec<(&str, &str, bool)> {
+        rule.declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.source.property.as_str(),
+                    declaration.source.value.as_str(),
+                    declaration.source.important,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unquoted_urls_mask_interpolation() {
+        let source = r##".a { background: url(#{map.get($icons, "close")}); color: red; }"##;
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(
+            declarations(&rules[0]),
+            [
+                ("background", r##"url(#{map.get($icons, "close")})"##, false),
+                ("color", "red", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn interpolation_ignores_braces_in_comments() {
+        let source = ".icon-#{1 /* { */ + 1} { color: red; }";
+        let rules = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(selectors(&rules), [".icon-#{1 /* { */ + 1}"]);
+        assert_eq!(declarations(&rules[0]), [("color", "red", false)]);
+    }
+
+    #[test]
+    fn interpolated_parent_references_only_apply_in_scss_selectors() {
+        let source = r##".parent { [data-token="#{&}"] { color: red; } }"##;
+        let css = parse_stylesheet("styles.css", source, true, &mut Vec::new());
+        assert_eq!(
+            selectors(&css),
+            [".parent", r##".parent [data-token="#{&}"]"##]
+        );
+        let source = ".parent { #{&}-child { color: red; } }";
+        let scss = parse_stylesheet("styles.scss", source, true, &mut Vec::new());
+        assert_eq!(selectors(&scss), [".parent", ".parent-child"]);
+    }
+
+    #[test]
+    fn parent_references_in_functional_selectors_keep_the_parent_list() {
+        let source = ".a, .b { :not(&) { color: red; } }";
+        let rules = parse_stylesheet("styles.css", source, true, &mut Vec::new());
+        assert_eq!(selectors(&rules), [".a", ".b", ":not(:is(.a, .b))"]);
+        let source = ".a { :not(&) { color: red; } }";
+        let rules = parse_stylesheet("styles.css", source, true, &mut Vec::new());
+        assert_eq!(selectors(&rules), [".a", ":not(.a)"]);
+    }
+
+    #[test]
+    fn empty_custom_properties_are_kept() {
+        let source = ".a { --gap: !important; --space:; color: !important; }";
+        let rules = parse_stylesheet("styles.css", source, true, &mut Vec::new());
+        assert_eq!(
+            declarations(&rules[0]),
+            [("--gap", "", true), ("--space", "", false)]
+        );
+    }
+
+    #[test]
+    fn nested_properties_allow_whitespace_before_the_colon() {
+        let mut diagnostics = Vec::new();
+        let source = ".a { font : { family: serif; } }";
+        let rules = parse_stylesheet("styles.scss", source, true, &mut diagnostics);
+        assert_eq!(selectors(&rules), [".a"]);
+        assert_eq!(diagnostics.len(), 1);
     }
 }
