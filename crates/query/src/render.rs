@@ -167,7 +167,7 @@ fn literal(expression: &Expression<'_>) -> Option<AttributeLiteral> {
             .value
             .as_str()
             .map(|value| AttributeLiteral::String(value.into())),
-        Expression::NumericLiteral(literal) => Some(AttributeLiteral::Number(literal.value)),
+        Expression::NumericLiteral(literal) => number(literal.value),
         Expression::BooleanLiteral(literal) => Some(AttributeLiteral::Boolean(literal.value)),
         Expression::TemplateLiteral(template) if template.expressions.is_empty() => template
             .quasis
@@ -176,14 +176,17 @@ fn literal(expression: &Expression<'_>) -> Option<AttributeLiteral> {
             .map(|value| AttributeLiteral::String(value.into())),
         Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryNegation => {
             match unary.argument.get_inner_expression() {
-                Expression::NumericLiteral(literal) => {
-                    Some(AttributeLiteral::Number(-literal.value))
-                }
+                Expression::NumericLiteral(literal) => number(-literal.value),
                 _ => None,
             }
         }
         _ => None,
     }
+}
+
+// JSON has no representation for non-finite numbers such as `1e309`.
+fn number(value: f64) -> Option<AttributeLiteral> {
+    value.is_finite().then_some(AttributeLiteral::Number(value))
 }
 
 fn fragment(node: &JSXFragment<'_>, source: &str) -> RenderNode {

@@ -308,7 +308,8 @@ export function T1(props: { hidden: boolean }) {
   `boolean`. For example, `size={'small'}`, `count={-1}`, `block={false}`,
   and `label={`Save`}` have literals. Parentheses and TypeScript
   assertions such as `'small' as const` are ignored. Other expressions,
-  including template literals with `${}`, have no `literal`.
+  including template literals with `${}`, have no `literal`. Neither do
+  non-finite numbers, such as `{1e309}`.
 
 ## `listComponentDependencies`
 
