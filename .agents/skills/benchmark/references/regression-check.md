@@ -63,7 +63,9 @@ mise run perf:record     # as the last step before committing a change
 ```
 
 Commit the appended rows with the change they measure. Compare rows only when
-`machine`, `input`, and `args` (or `steps`) match.
+`machine`, `input`, and `args` (or `steps`) match. Git keeps rows from both sides
+when branches that append rows are merged or rebased locally (`merge=union` in
+`.gitattributes`).
 
 ```sh
 jq -c '{parent: .parent[:12], workload, ms: .time_ms.median, mib: (.peak_rss_bytes.median / 1048576 * 10 | round / 10)}' benchmarks/results.jsonl
