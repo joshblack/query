@@ -168,8 +168,9 @@ Imports inside the package follow Node.js and TypeScript rules:
 
 - Bare imports resolve from the package's real path, so dependencies installed
   in an isolated layout (such as pnpm's `node_modules/.pnpm`) are found.
-- In declaration files, a `./file.js` import resolves to `./file.d.ts` when it
-  exists.
+- In declaration files, a `./file.js` import resolves to `./file.ts`,
+  `./file.tsx`, or `./file.d.ts` (in that order) before `./file.js`. The same
+  applies to `.mjs` (`.mts`, `.d.mts`) and `.cjs` (`.cts`, `.d.cts`).
 
 ## `listPackageDependents`
 

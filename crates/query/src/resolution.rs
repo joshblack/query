@@ -278,20 +278,22 @@ fn is_declaration(path: &str) -> bool {
 }
 
 /// Resolves a relative import in a declaration file. Like TypeScript, a
-/// `.js` specifier there names the `.d.ts` file next to it before the
-/// JavaScript file, which doesn't carry the declared types.
+/// `.js` specifier there names a TypeScript source or the `.d.ts` file next
+/// to it before the JavaScript file, which doesn't carry the declared types.
 fn resolve_declaration_file(project: &Project, candidate: &str) -> Option<String> {
-    let declaration = [(".js", ".d.ts"), (".mjs", ".d.mts"), (".cjs", ".d.cts")]
-        .iter()
-        .find_map(|(extension, declaration)| {
-            candidate
-                .strip_suffix(extension)
-                .map(|base| format!("{base}{declaration}"))
-        });
-    if let Some(declaration) = declaration
-        && project.root.join(&declaration).is_file()
+    let substitutes: &[&str] = match candidate.rsplit_once('.') {
+        Some((_, "js")) => &["ts", "tsx", "d.ts"],
+        Some((_, "mjs")) => &["mts", "d.mts"],
+        Some((_, "cjs")) => &["cts", "d.cts"],
+        _ => &[],
+    };
+    if let Some((base, _)) = candidate.rsplit_once('.')
+        && let Some(path) = substitutes
+            .iter()
+            .map(|extension| format!("{base}.{extension}"))
+            .find(|path| project.root.join(path).is_file())
     {
-        return Some(declaration);
+        return Some(path);
     }
     resolve_file(project, candidate)
 }
