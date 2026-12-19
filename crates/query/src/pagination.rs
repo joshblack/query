@@ -40,7 +40,7 @@ impl Pagination {
         })
     }
 
-    fn apply<T>(self, rows: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
+    pub(crate) fn apply<T>(self, rows: impl Iterator<Item = T>) -> impl Iterator<Item = T> {
         rows.skip(self.offset)
             .take(self.limit.unwrap_or(usize::MAX))
     }

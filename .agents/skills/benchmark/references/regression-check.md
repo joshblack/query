@@ -150,3 +150,12 @@ shape that no pinned project has, such as many more modules than the largest
 one. Add it as a new project source in
 `crates/query-bench/src/manifest.rs`. Generate it deterministically into
 `.bench/`, so the same manifest entry always produces the same input.
+Projects name their generator with `generate` instead of `github` and `rev`:
+
+```toml
+[[project]]
+name = "installed-icons"
+generate = "installed-icons"
+```
+
+Bump the generator's version in `manifest.rs` when its output changes.

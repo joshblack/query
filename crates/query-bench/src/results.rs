@@ -113,7 +113,12 @@ impl<T> Stats<T> {
 
 impl Row {
     pub fn new(parent: &str, project: &Project, case: &Case, samples: &[Sample]) -> Self {
-        let Source::GitHub { repo, rev } = &project.source;
+        let input = match &project.source {
+            Source::GitHub { repo, rev } => format!("{}@{}", repo.as_str(), rev.as_str()),
+            Source::Generated(generator) => {
+                format!("generated:{}@v{}", generator.as_str(), generator.version())
+            }
+        };
         Self {
             parent: parent.to_owned(),
             workload: case.workload.clone(),
@@ -121,7 +126,7 @@ impl Row {
                 Threads::Default => "default".to_owned(),
                 Threads::Fixed(count) => count.to_string(),
             },
-            input: format!("{}@{}", repo.as_str(), rev.as_str()),
+            input,
             args: (case.steps.len() == 1).then(|| case.steps[0].clone()),
             steps: (case.steps.len() > 1).then(|| case.steps.clone()),
             runs: samples.len(),

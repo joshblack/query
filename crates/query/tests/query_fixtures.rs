@@ -1581,9 +1581,28 @@ fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
         ".",
         Pagination::default(),
     )?;
-    assert_eq!(result.page.total_rows, 2);
+    assert_eq!(result.page.total_rows, 3);
+    assert_eq!(result.page.rows.len(), 2);
     assert_eq!(result.diagnostics.len(), 1);
     assert!(result.diagnostics[0].contains("\"missing\""));
+
+    // Only the requested page is resolved: `dep`, `missing`, then `own`.
+    let page = |offset| {
+        project.list_package_entrypoint_exports(
+            "@fixture/ui",
+            "1.2.0",
+            ".",
+            Pagination::new(offset, Some(1)),
+        )
+    };
+    let first = page(0)?;
+    assert_eq!(first.page.total_rows, 3);
+    assert_eq!(first.page.rows[0].binding, "dep");
+    assert!(first.diagnostics.is_empty());
+    let second = page(1)?;
+    assert_eq!(second.page.total_rows, 3);
+    assert!(second.page.rows.is_empty());
+    assert_eq!(second.diagnostics.len(), 1);
     Ok(())
 }
 

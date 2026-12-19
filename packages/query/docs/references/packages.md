@@ -142,9 +142,11 @@ const data = await listPackageEntrypointExports({
 });
 ```
 
-Exports that can't be resolved (for example, a re-export of a name the target
-module does not declare) are left out of `rows` and reported in
-`diagnostics`. `totalRows` counts only resolved exports.
+Exports on the requested page that can't be resolved (for example, a
+re-export of a name the target module does not declare) are left out of `rows`
+and reported in `diagnostics`. Only the requested page is resolved, so
+`totalRows` counts every export the entrypoint declares, and a page can have
+fewer rows than `pageSize`.
 
 Imports inside the package follow Node.js and TypeScript rules:
 

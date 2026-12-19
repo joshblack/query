@@ -1832,8 +1832,9 @@ query package entrypoint list-used @fixture/ui 1.2.0
 
 #### `query package entrypoint export list`
 
-List the exports of a public package entrypoint. Exports that can't be
-resolved are left out and reported as warnings on stderr.
+List the exports of a public package entrypoint. Exports on the page that
+can't be resolved are left out and reported as warnings on stderr, so a page can
+have fewer rows than `--per-page`.
 
 ```text
 query package entrypoint export list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH>

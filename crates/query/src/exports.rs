@@ -1182,8 +1182,11 @@ pub(crate) fn list(
     }))
 }
 
-/// Lists the module's exports like [`list`], but omits exports whose kind
-/// can't be resolved and describes each one in the returned diagnostics.
+/// Lists the module's exports like [`list`], but omits exports on the page
+/// whose kind can't be resolved and describes each one in the returned
+/// diagnostics. Only the page's exports are resolved, so `total_rows` counts
+/// every export the module declares and a page can hold fewer rows than its
+/// limit.
 pub(crate) fn list_resolvable(
     project: &Project,
     path: &str,
@@ -1192,11 +1195,11 @@ pub(crate) fn list_resolvable(
     let mut reader = ExportReader::new(project);
     let source = project.read_module(path)?;
     let module = reader.parse_module(path, &source)?;
-    let positions = SourceIndex::new(&source);
+    let positions = LazyCell::new(|| SourceIndex::new(&source));
     let mut active = HashSet::new();
     let mut rows = Vec::new();
     let mut diagnostics = Vec::new();
-    for (binding, (_, span)) in &module.named {
+    for (binding, (_, span)) in pagination.apply(module.named.iter()) {
         match reader.export_kind(path, binding, &mut active) {
             Ok(export_kind) => rows.push(Export {
                 binding: binding.clone(),
@@ -1207,7 +1210,11 @@ pub(crate) fn list_resolvable(
             Err(error) => diagnostics.push(format!("Export {binding:?}: {error:#}")),
         }
     }
-    Ok((pagination.collect(rows.into_iter()), diagnostics))
+    let page = ListPage {
+        rows,
+        total_rows: module.named.len(),
+    };
+    Ok((page, diagnostics))
 }
 
 fn is_relative(specifier: &str) -> bool {

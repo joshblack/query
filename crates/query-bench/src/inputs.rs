@@ -6,11 +6,82 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-use crate::manifest::{Project, Source};
+use crate::manifest::{Generator, Project, Repo, Rev, Source};
 
-/// Returns the extracted input for `project`, downloading it if needed.
+/// Returns the prepared input for `project`, downloading or generating it if
+/// needed.
 pub fn fetch(cache: &Path, project: &Project) -> Result<PathBuf> {
-    let Source::GitHub { repo, rev } = &project.source;
+    match &project.source {
+        Source::GitHub { repo, rev } => fetch_github(cache, project, repo, rev),
+        Source::Generated(generator) => generate(cache, project, *generator),
+    }
+}
+
+fn generate(cache: &Path, project: &Project, generator: Generator) -> Result<PathBuf> {
+    let id = format!(
+        "{}-{}-v{}",
+        project.name.replace('/', "-"),
+        generator.as_str(),
+        generator.version()
+    );
+    let dir = cache.join("inputs").join(&id);
+    if dir.is_dir() {
+        ensure_diff_revisions(&dir)?;
+        return Ok(dir);
+    }
+
+    eprintln!("query-bench: generating {}", project.name);
+    let staging = cache.join("inputs").join(format!("{id}.partial"));
+    if staging.exists() {
+        fs::remove_dir_all(&staging)?;
+    }
+    match generator {
+        Generator::InstalledIcons => installed_icons(&staging)?,
+    }
+    run_git(&staging, &["init", "--quiet"])?;
+    ensure_diff_revisions(&staging)?;
+    fs::rename(&staging, &dir)?;
+    Ok(dir)
+}
+
+/// The number of icons in the generated `@bench/icons` package.
+const ICONS: usize = 2000;
+
+/// A project that installs `@bench/icons@1.0.0`, whose root entrypoint
+/// re-exports one module per icon, like `@mui/icons-material`.
+fn installed_icons(root: &Path) -> Result<()> {
+    let package = root.join("node_modules/@bench/icons");
+    fs::create_dir_all(package.join("utils"))?;
+    fs::write(
+        root.join("package.json"),
+        "{\n  \"name\": \"bench\",\n  \"private\": true,\n  \"dependencies\": {\n    \"@bench/icons\": \"1.0.0\"\n  }\n}\n",
+    )?;
+    fs::write(
+        package.join("package.json"),
+        "{\n  \"name\": \"@bench/icons\",\n  \"version\": \"1.0.0\",\n  \"exports\": {\n    \".\": \"./index.js\",\n    \"./*\": \"./*.js\"\n  }\n}\n",
+    )?;
+    fs::write(
+        package.join("utils/createSvgIcon.js"),
+        "export default function createSvgIcon(path, name) {\n  return { path, name }\n}\n",
+    )?;
+    let mut index = String::new();
+    for icon in 0..ICONS {
+        let name = format!("Icon{icon:04}");
+        index.push_str(&format!(
+            "export {{ default as {name} }} from './{name}.js'\n"
+        ));
+        fs::write(
+            package.join(format!("{name}.js")),
+            format!(
+                "import createSvgIcon from './utils/createSvgIcon.js'\n\nexport default createSvgIcon('M{icon} 0h24v24H0z', '{name}')\n"
+            ),
+        )?;
+    }
+    fs::write(package.join("index.js"), index)?;
+    Ok(())
+}
+
+fn fetch_github(cache: &Path, project: &Project, repo: &Repo, rev: &Rev) -> Result<PathBuf> {
     let id = format!("{}-{}", project.name.replace('/', "-"), rev.as_str());
     let dir = cache.join("inputs").join(&id);
     if dir.is_dir() {
