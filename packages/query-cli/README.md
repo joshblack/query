@@ -1673,8 +1673,9 @@ query style selectors .root --contains --page 2 --per-page 1
 ```
 
 Each selector in a comma-separated list is its own row. `conditions` lists
-any enclosing `@media`, `@supports`, `@container`, or `@layer` rules, and
-Sass `@include` rules with a content block. Each declaration's `value` leaves
+any enclosing `@media`, `@supports`, `@container`, `@layer`, or `@keyframes`
+rules, and Sass `@include` rules with a content block. Each `@keyframes` step,
+such as `from` or `50%`, is its own row. Each declaration's `value` leaves
 out `!important`, and `important` reports whether it was there. Rows sort by
 path, then by position in the file, with a rule before the rules nested in
 it. The search skips `node_modules` unless `--path` points into it.
@@ -1710,6 +1711,42 @@ query style selectors --page 1 --per-page 1
     }
   ],
   "totalRows": 4,
+  "page": 1,
+  "pageSize": 1
+}
+```
+
+<!-- fixture: style-selectors-keyframes -->
+
+```bash
+query style selectors 50%
+```
+
+```json
+{
+  "rows": [
+    {
+      "path": "animations.css",
+      "selector": "50%",
+      "conditions": ["@keyframes pulse"],
+      "span": {
+        "start": { "line": 6, "column": 3 },
+        "end": { "line": 6, "column": 6 }
+      },
+      "declarations": [
+        {
+          "property": "opacity",
+          "value": "var(--pulse-opacity, 0.5)",
+          "important": false,
+          "span": {
+            "start": { "line": 7, "column": 5 },
+            "end": { "line": 7, "column": 39 }
+          }
+        }
+      ]
+    }
+  ],
+  "totalRows": 1,
   "page": 1,
   "pageSize": 1
 }
