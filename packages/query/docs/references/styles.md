@@ -65,8 +65,10 @@ nested `@media`, `@supports`, `@container`, or `@layer` rule, or a Sass
 that condition added. This applies to CSS nesting in `.css` files too.
 
 Each step in a `@keyframes` block is a rule, and each selector in a step
-list, such as `from, to`, is its own row. `conditions` ends with the
-`@keyframes` rule, so you can tell steps apart from other rules. `selector`
+list, such as `from, to`, is its own row. `conditions` includes the
+`@keyframes` rule, so you can tell steps apart from other rules. A Sass
+`@include` with a content block inside a step adds its own condition after
+it, such as `["@keyframes fade", "@include tokens"]`. `selector`
 and `contains` match the step as written, such as `50%`:
 
 ```css
