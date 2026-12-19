@@ -7,14 +7,14 @@ use crate::{
     insights::UsageGraph,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PropAttribute {
     Named(String, PropValue),
     Spread(BTreeSet<String>),
     UnknownSpread,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PropValue {
     String(String),
     NonString,
@@ -156,12 +156,14 @@ struct Hop<'a> {
     span: Span,
     steps: Vec<Step<'a>>,
     next: Option<usize>,
+    outside: bool,
 }
 
 pub(crate) fn impact_rows(
     project: &Project,
     graph: &UsageGraph,
     targets: &BTreeSet<ValueOrigin>,
+    member: Option<&str>,
     prop: &str,
     value: &str,
 ) -> Vec<ComponentImpact> {
@@ -194,12 +196,24 @@ pub(crate) fn impact_rows(
         let Some(usage) = graph.get(&target) else {
             continue;
         };
+        // Props on `<ActionList.Item>` belong to the member, not `ActionList`.
+        let member = if targets.contains(&target) {
+            member
+        } else {
+            None
+        };
         for ((path, binding), sites) in &usage.consumers {
             let caller = ValueOrigin::Module(path.clone(), binding.clone());
             if targets.contains(&caller) {
                 continue;
             }
-            for site in &sites.uses {
+            // Outside sites are direct only, so they are not followed past a target.
+            let direct = targets.contains(&target);
+            for site in sites
+                .uses
+                .iter()
+                .filter(|site| site.member() == member && (direct || !site.outside))
+            {
                 let Transfer {
                     demand: next,
                     steps,
@@ -213,9 +227,10 @@ pub(crate) fn impact_rows(
                 hops.push(Hop {
                     path,
                     binding,
-                    span: site.span,
+                    span: site.span(),
                     steps,
                     next: trace,
+                    outside: site.outside,
                 });
             }
         }
@@ -225,6 +240,7 @@ pub(crate) fn impact_rows(
         let ValueOrigin::Module(path, binding) = target else {
             continue;
         };
+        let outside = trace.is_some_and(|index| hops[index].outside);
         let mut prop_trace = Vec::with_capacity(degree);
         while let Some(index) = trace {
             let hop = &hops[index];
@@ -248,10 +264,11 @@ pub(crate) fn impact_rows(
             path,
             binding,
             degree,
-            evidence: if outcome == Outcome::Match {
-                ImpactEvidence::PropValueMatch
-            } else {
-                ImpactEvidence::PossiblePropValue
+            evidence: match (outside, outcome == Outcome::Match) {
+                (true, true) => ImpactEvidence::OutsideComponent,
+                (true, false) => ImpactEvidence::PossibleOutsideComponent,
+                (false, true) => ImpactEvidence::PropValueMatch,
+                (false, false) => ImpactEvidence::PossiblePropValue,
             },
             prop_trace: Some(prop_trace),
         });

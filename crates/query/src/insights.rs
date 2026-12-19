@@ -6,12 +6,12 @@ use serde::Serialize;
 
 use crate::{
     ComponentId, ListPage, ModuleId, PackageDependent, Pagination, Project, Span,
-    components::{ComponentReference, ModuleJsxUsage, StyleUse},
+    components::{ComponentReference, JsxUse, ModuleJsxUsage, StyleUse},
     exports::{ExportReader, ValueOrigin},
     package_usage::UsageMode,
     packages::parent,
     project::ModuleReader,
-    prop_flow::{self, PropAttribute, PropTraceStep},
+    prop_flow::{self, PropTraceStep},
     render::SiteAttribute,
     syntax::InvalidModule,
 };
@@ -127,6 +127,8 @@ pub struct ComponentImpactSite {
     pub path: String,
     pub binding: String,
     pub local_name: String,
+    /// The JSX tag as written, such as `ActionList.Item` or `UI.Button`.
+    pub tag_name: String,
     pub degree: usize,
     pub evidence: ImpactEvidence,
     pub span: Span,
@@ -155,6 +157,12 @@ pub enum ImpactEvidence {
     PossibleDownstream,
     PropValueMatch,
     PossiblePropValue,
+    /// A JSX site outside every detected component, such as module-level JSX
+    /// or JSX in a callback stored in data.
+    OutsideComponent,
+    /// A JSX site outside every detected component that may pass the prop
+    /// through a spread.
+    PossibleOutsideComponent,
 }
 
 #[derive(Default)]
@@ -162,44 +170,75 @@ pub(crate) struct Sites {
     pub uses: Vec<SiteUse>,
 }
 
-pub(crate) struct SiteUse {
-    props: Vec<String>,
-    spread: bool,
-    pub attributes: Vec<PropAttribute>,
-    jsx_attributes: Vec<SiteAttribute>,
-    local_name: String,
-    local_binding: String,
-    imported: Option<String>,
-    pub span: Span,
+pub(crate) type SiteUse = JsxUse;
+
+impl SiteUse {
+    /// The export name for an imported target.
+    fn imported(&self) -> Option<&str> {
+        match &*self.target {
+            ComponentReference::Imported { name, .. } => Some(name.as_str()),
+            ComponentReference::Local(_) => None,
+        }
+    }
+
+    /// Whether this site renders `member` of the target, or the target itself
+    /// when `member` is `None`. Without a prop, a member site such as
+    /// `<ActionList.Item>` also counts as a use of `ActionList`.
+    fn selects(&self, member: Option<&str>, prop: Option<&str>) -> bool {
+        match member {
+            Some(member) => self.member() == Some(member),
+            None => prop.is_none() || self.member().is_none(),
+        }
+    }
 }
 
 impl Sites {
     /// Returns the first site that passes `prop`, falling back to the first
-    /// spread site; without a prop, any site qualifies.
-    fn evidence(&self, prop: Option<&str>) -> Option<(Span, bool)> {
+    /// spread site; without a prop, any site qualifies. Sites inside
+    /// components come before outside sites.
+    fn evidence(&self, member: Option<&str>, prop: Option<&str>) -> Option<(&SiteUse, bool)> {
+        let uses = self.uses.iter().filter(|site| site.selects(member, prop));
         let Some(prop) = prop else {
-            return self.uses.first().map(|site| (site.span, false));
+            return uses
+                .min_by_key(|site| site.outside)
+                .map(|site| (site, false));
         };
-        self.uses
-            .iter()
-            .find(|site| site.props.iter().any(|name| name == prop))
-            .map(|site| (site.span, false))
-            .or_else(|| {
-                self.uses
-                    .iter()
-                    .find(|site| site.spread)
-                    .map(|site| (site.span, true))
-            })
+        let mut spread = None;
+        for site in uses.filter(|site| !site.outside).chain(
+            self.uses
+                .iter()
+                .filter(|site| site.outside && site.selects(member, Some(prop))),
+        ) {
+            if site.props.iter().any(|name| &**name == prop) {
+                return Some((site, false));
+            }
+            if spread.is_none() && site.spread {
+                spread = Some((site, true));
+            }
+        }
+        spread
     }
 
-    fn matching(&self, prop: Option<&str>) -> Vec<&SiteUse> {
-        let Some(prop) = prop else {
-            return self.uses.iter().collect();
-        };
+    /// Sites inside components, which are the only ones followed downstream.
+    fn downstream(&self) -> impl Iterator<Item = &SiteUse> {
+        self.uses.iter().filter(|site| !site.outside)
+    }
+
+    fn matching(&self, member: Option<&str>, prop: Option<&str>) -> Vec<&SiteUse> {
         self.uses
             .iter()
-            .filter(|site| site.spread || site.props.iter().any(|name| name == prop))
+            .filter(|site| site.selects(member, prop))
+            .filter(|site| {
+                prop.is_none_or(|prop| site.spread || site.props.iter().any(|name| &**name == prop))
+            })
             .collect()
+    }
+
+    /// Sites that render the target itself inside a component.
+    pub(crate) fn component_roots(&self) -> impl Iterator<Item = &SiteUse> {
+        self.uses
+            .iter()
+            .filter(|site| !site.outside && site.member().is_none())
     }
 }
 
@@ -274,7 +313,7 @@ impl Project {
     pub fn component_impact_session(&self) -> Result<ComponentImpactSession<'_>> {
         let ComponentIndex {
             graph, diagnostics, ..
-        } = self.component_index_with_prop_flow(false, true, false)?;
+        } = self.component_index_with_prop_flow(false, true, false, true)?;
         Ok(ComponentImpactSession {
             project: self,
             graph,
@@ -293,6 +332,12 @@ impl Project {
         } = self.component_index(false)?;
         let mut rows: Vec<_> = graph
             .into_iter()
+            .filter(|(_, usage)| {
+                usage
+                    .consumers
+                    .values()
+                    .any(|sites| sites.component_roots().next().is_some())
+            })
             .map(|(target, usage)| {
                 let (binding, package, path, module_id) = match target {
                     ValueOrigin::Module(path, binding) => {
@@ -307,8 +352,16 @@ impl Project {
                     binding,
                     path,
                     package,
-                    consumers: usage.consumers.len(),
-                    render_sites: usage.consumers.values().map(|sites| sites.uses.len()).sum(),
+                    consumers: usage
+                        .consumers
+                        .values()
+                        .filter(|sites| sites.component_roots().next().is_some())
+                        .count(),
+                    render_sites: usage
+                        .consumers
+                        .values()
+                        .map(|sites| sites.component_roots().count())
+                        .sum(),
                 }
             })
             .collect();
@@ -381,6 +434,7 @@ impl Project {
             false,
             filter.is_some_and(ComponentPropFilter::traces_values),
             false,
+            true,
         )?;
         Ok(ComponentAnalysis {
             page: self
@@ -430,6 +484,7 @@ impl Project {
             false,
             filter.is_some_and(ComponentPropFilter::traces_values),
             false,
+            true,
         )?;
         let pages = components
             .iter()
@@ -457,6 +512,11 @@ impl Project {
         pagination: Pagination,
     ) -> ListPage<ComponentImpact> {
         let id = component.parse::<ComponentId>().ok();
+        let (component, member) = if id.is_some() {
+            (component, None)
+        } else {
+            split_member(component)
+        };
         let targets: BTreeSet<_> = graph
             .iter()
             .filter_map(|(target, usage)| {
@@ -490,7 +550,7 @@ impl Project {
         let prop = match filter {
             Some(ComponentPropFilter::Value { prop, value }) => {
                 return impact_page(
-                    prop_flow::impact_rows(self, graph, &targets, prop, value),
+                    prop_flow::impact_rows(self, graph, &targets, member, prop, value),
                     pagination,
                 );
             }
@@ -500,54 +560,50 @@ impl Project {
         let mut pending = VecDeque::new();
         for target in &targets {
             for ((path, binding), sites) in &graph[target].consumers {
-                let Some((span, possible)) = sites.evidence(prop) else {
+                let Some((site, possible)) = sites.evidence(member, prop) else {
                     continue;
                 };
                 pending.push_back((
                     ValueOrigin::Module(path.clone(), binding.clone()),
                     possible,
                     1,
-                    span,
+                    site.span(),
+                    site.outside,
                 ));
             }
         }
         let mut reached = BTreeMap::new();
-        while let Some((target, possible, degree, span)) = pending.pop_front() {
+        while let Some((target, possible, degree, span, outside)) = pending.pop_front() {
             if targets.contains(&target)
                 || reached
                     .get(&target)
-                    .is_some_and(|&(existing, _)| existing <= (degree, possible))
+                    .is_some_and(|&(existing, _, _)| existing <= (degree, possible))
             {
                 continue;
             }
-            reached.insert(target.clone(), ((degree, possible), span));
+            reached.insert(target.clone(), ((degree, possible), span, outside));
             if transitive && let Some(usage) = graph.get(&target) {
                 for ((path, binding), sites) in &usage.consumers {
-                    let Some((span, _)) = sites.evidence(None) else {
+                    let Some(site) = sites.downstream().next() else {
                         continue;
                     };
                     pending.push_back((
                         ValueOrigin::Module(path.clone(), binding.clone()),
                         possible,
                         degree + 1,
-                        span,
+                        site.span(),
+                        false,
                     ));
                 }
             }
         }
         let mut rows = Vec::new();
-        for (target, ((degree, possible), span)) in reached {
+        for (target, ((degree, possible), span, outside)) in reached {
             let ValueOrigin::Module(path, binding) = target else {
                 continue;
             };
             let module_id = self.module_id(&path);
-            let evidence = match (degree, possible, prop) {
-                (1, _, None) => ImpactEvidence::DirectRender,
-                (1, false, Some(_)) => ImpactEvidence::ExplicitProp,
-                (1, true, Some(_)) => ImpactEvidence::PossibleSpread,
-                (_, false, _) => ImpactEvidence::Downstream,
-                (_, true, _) => ImpactEvidence::PossibleDownstream,
-            };
+            let evidence = impact_evidence(degree, possible, prop, outside);
             rows.push(ComponentImpact {
                 id: ComponentId::new(module_id, &binding),
                 module_id,
@@ -621,7 +677,7 @@ impl Project {
             skipped: component_skips,
             files_scanned: component_files_scanned,
             ..
-        } = self.component_index_with_prop_flow(false, false, true)?;
+        } = self.component_index_with_prop_flow(false, false, true, true)?;
 
         let mut skipped = BTreeMap::new();
         for file in package_analysis.skipped.into_iter().chain(component_skips) {
@@ -660,11 +716,11 @@ impl Project {
         for target in &targets {
             if let Some(usage) = graph.get(target) {
                 for ((path, binding), sites) in &usage.consumers {
-                    for site in sites.matching(prop) {
-                        if !site.imported.as_deref().is_some_and(|imported| {
+                    for site in sites.matching(None, prop) {
+                        if !site.imported().is_some_and(|imported| {
                             allowed_bindings.contains(&(
                                 path.as_str(),
-                                site.local_binding.as_str(),
+                                site.local_binding(),
                                 imported,
                             ))
                         }) {
@@ -672,11 +728,13 @@ impl Project {
                         }
                         pending.push_back((
                             ValueOrigin::Module(path.clone(), binding.clone()),
-                            prop.is_some_and(|prop| !site.props.iter().any(|name| name == prop)),
+                            prop.is_some_and(|prop| !site.props.iter().any(|name| &**name == prop)),
                             1,
-                            site.span,
-                            &site.jsx_attributes,
-                            site.local_name.clone(),
+                            site.span(),
+                            site.jsx_attributes.clone(),
+                            site.label().to_owned(),
+                            site.tag_name.to_string(),
+                            site.outside,
                             Vec::new(),
                         ));
                     }
@@ -687,8 +745,17 @@ impl Project {
         let mut seen = BTreeMap::<(String, String), (usize, bool)>::new();
         let mut component_rows = BTreeMap::new();
         let mut site_rows = BTreeMap::new();
-        while let Some((target, possible, degree, span, attributes, local_name, trace)) =
-            pending.pop_front()
+        while let Some((
+            target,
+            possible,
+            degree,
+            span,
+            attributes,
+            local_name,
+            tag_name,
+            outside,
+            trace,
+        )) = pending.pop_front()
         {
             let ValueOrigin::Module(path, binding) = target else {
                 continue;
@@ -700,7 +767,7 @@ impl Project {
                 seen.insert(key.clone(), current);
             }
             let module_id = self.module_id(&path);
-            let evidence = impact_evidence(degree, possible, prop);
+            let evidence = impact_evidence(degree, possible, prop, outside);
             let mut site_trace = trace;
             site_trace.push(ImpactTraceStep {
                 path: path.clone(),
@@ -735,10 +802,11 @@ impl Project {
                 path: path.clone(),
                 binding: binding.clone(),
                 local_name,
+                tag_name,
                 degree,
                 evidence,
                 span,
-                attributes: attributes.clone(),
+                attributes: attributes.to_vec(),
                 trace: site_trace.clone(),
             };
             match site_rows.entry(site_key) {
@@ -752,14 +820,16 @@ impl Project {
             }
             if is_best && let Some(usage) = graph.get(&ValueOrigin::Module(path, binding)) {
                 for ((consumer_path, consumer_binding), sites) in &usage.consumers {
-                    for site in sites.matching(None) {
+                    for site in sites.downstream() {
                         pending.push_back((
                             ValueOrigin::Module(consumer_path.clone(), consumer_binding.clone()),
                             possible,
                             degree + 1,
-                            site.span,
-                            &site.jsx_attributes,
-                            site.local_name.clone(),
+                            site.span(),
+                            site.jsx_attributes.clone(),
+                            site.label().to_owned(),
+                            site.tag_name.to_string(),
+                            false,
                             site_trace.clone(),
                         ));
                     }
@@ -809,7 +879,7 @@ impl Project {
     }
 
     pub(crate) fn component_index(&self, include_styles: bool) -> Result<ComponentIndex> {
-        self.component_index_with_prop_flow(include_styles, false, false)
+        self.component_index_with_prop_flow(include_styles, false, false, false)
     }
 
     fn component_index_with_prop_flow(
@@ -817,6 +887,7 @@ impl Project {
         include_styles: bool,
         include_prop_flow: bool,
         include_attributes: bool,
+        include_outside: bool,
     ) -> Result<ComponentIndex> {
         let packages: BTreeSet<_> = self
             .list_packages(Pagination::default())?
@@ -837,6 +908,7 @@ impl Project {
                     include_styles,
                     include_prop_flow,
                     include_attributes,
+                    include_outside,
                 )
             })
             .collect();
@@ -866,15 +938,25 @@ impl Project {
         let mut installed_origins = BTreeMap::<_, Option<ValueOrigin>>::new();
         let mut installed = BTreeMap::<String, Option<ModuleJsxUsage>>::new();
         let mut graph = UsageGraph::new();
+        // Outside sites outnumber component sites, so move them into the graph.
+        let mut outside_sites: BTreeMap<_, _> = modules
+            .iter_mut()
+            .map(|(&path, module)| (path, std::mem::take(&mut module.outside)))
+            .collect();
         for (&path, module) in &modules {
-            for (binding, sites) in &module.definitions {
+            let owners = module
+                .definitions
+                .iter()
+                .map(|(binding, sites)| (binding.clone(), sites.clone()))
+                .chain(outside_sites.remove(path).unwrap_or_default());
+            for (binding, sites) in owners {
                 for site in sites {
-                    let target = match &site.target {
+                    let target = match &*site.target {
                         ComponentReference::Local(name) => {
                             Some(ValueOrigin::Module(path.into(), name.clone()))
                         }
                         ComponentReference::Imported { source, name } => {
-                            let key = (parent(path), source.as_str(), name.as_str());
+                            let key = (parent(path), site.target.clone());
                             match origins.entry(key) {
                                 Entry::Occupied(entry) => entry.get().clone(),
                                 Entry::Vacant(entry) => {
@@ -894,12 +976,16 @@ impl Project {
                         }
                     };
                     let Some(mut target) = target else { continue };
+                    // Only component roots carry styles, so other sites keep
+                    // their package edge.
                     if include_styles
-                        && let ComponentReference::Imported { source, name } = &site.target
+                        && !site.outside
+                        && site.member().is_none()
+                        && let ComponentReference::Imported { source, name } = &*site.target
                         && !matches!(&target, ValueOrigin::Module(target_path, _)
                             if modules.contains_key(target_path.as_str()))
                     {
-                        let key = (parent(path), source.as_str(), name.as_str());
+                        let key = (parent(path), site.target.clone());
                         let origin = installed_origins
                             .entry(key)
                             .or_insert_with(|| {
@@ -918,6 +1004,7 @@ impl Project {
                                     &reader,
                                     installed_path,
                                     true,
+                                    false,
                                     false,
                                     false,
                                 )
@@ -942,32 +1029,26 @@ impl Project {
                             name.clone_from(local);
                         }
                         if !module.definitions.contains_key(name)
-                            || (target_path == path && name == binding)
+                            || (target_path == path && *name == binding)
                         {
                             continue;
                         }
                     }
                     let use_sites = graph.entry(target).or_default();
-                    use_sites.labels.insert(site.label.clone());
+                    use_sites.labels.insert(site.label().to_owned());
                     let edge = use_sites
                         .consumers
                         .entry((path.to_owned(), binding.clone()))
                         .or_default();
-                    edge.uses.push(SiteUse {
-                        props: site.props.clone(),
-                        spread: site.spread,
-                        attributes: site.attributes.clone(),
-                        jsx_attributes: site.jsx_attributes.clone(),
-                        local_name: site.label.clone(),
-                        local_binding: site.local_binding.clone(),
-                        imported: match &site.target {
-                            ComponentReference::Imported { name, .. } => Some(name.clone()),
-                            ComponentReference::Local(_) => None,
-                        },
-                        span: site.span,
-                    });
+                    edge.uses.push(site);
                 }
             }
+        }
+        for sites in graph
+            .values_mut()
+            .flat_map(|usage| usage.consumers.values_mut())
+        {
+            sites.uses.shrink_to_fit();
         }
         let styles = modules
             .into_iter()
@@ -1004,13 +1085,35 @@ fn impact_page(
     pagination.collect(rows.into_iter())
 }
 
-fn impact_evidence(degree: usize, possible: bool, prop: Option<&str>) -> ImpactEvidence {
+fn impact_evidence(
+    degree: usize,
+    possible: bool,
+    prop: Option<&str>,
+    outside: bool,
+) -> ImpactEvidence {
+    if outside {
+        return if possible {
+            ImpactEvidence::PossibleOutsideComponent
+        } else {
+            ImpactEvidence::OutsideComponent
+        };
+    }
     match (degree, possible, prop) {
         (1, _, None) => ImpactEvidence::DirectRender,
         (1, false, Some(_)) => ImpactEvidence::ExplicitProp,
         (1, true, Some(_)) => ImpactEvidence::PossibleSpread,
         (_, false, _) => ImpactEvidence::Downstream,
         (_, true, _) => ImpactEvidence::PossibleDownstream,
+    }
+}
+
+/// Splits a member selector such as `ActionList.Item` or `./a.tsx#List.Item`
+/// into the component selector and its member path.
+fn split_member(selector: &str) -> (&str, Option<&str>) {
+    let start = selector.rfind('#').map_or(0, |index| index + 1);
+    match selector[start..].find('.') {
+        Some(dot) => (&selector[..start + dot], Some(&selector[start + dot + 1..])),
+        None => (selector, None),
     }
 }
 

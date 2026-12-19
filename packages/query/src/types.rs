@@ -579,6 +579,8 @@ pub enum ImpactEvidence {
     PossibleDownstream,
     PropValueMatch,
     PossiblePropValue,
+    OutsideComponent,
+    PossibleOutsideComponent,
 }
 
 impl From<query::ImpactEvidence> for ImpactEvidence {
@@ -591,6 +593,8 @@ impl From<query::ImpactEvidence> for ImpactEvidence {
             query::ImpactEvidence::PossibleDownstream => Self::PossibleDownstream,
             query::ImpactEvidence::PropValueMatch => Self::PropValueMatch,
             query::ImpactEvidence::PossiblePropValue => Self::PossiblePropValue,
+            query::ImpactEvidence::OutsideComponent => Self::OutsideComponent,
+            query::ImpactEvidence::PossibleOutsideComponent => Self::PossibleOutsideComponent,
         }
     }
 }
@@ -850,6 +854,8 @@ pub struct ComponentImpactSite {
     pub path: String,
     pub binding: String,
     pub local_name: String,
+    /// The JSX tag as written, such as `ActionList.Item` or `UI.Button`.
+    pub tag_name: String,
     pub degree: u32,
     pub evidence: ImpactEvidence,
     pub span: Span,
@@ -866,6 +872,7 @@ impl From<query::ComponentImpactSite> for ComponentImpactSite {
             path: site.path,
             binding: site.binding,
             local_name: site.local_name,
+            tag_name: site.tag_name,
             degree: int(site.degree),
             evidence: site.evidence.into(),
             span: site.span.into(),

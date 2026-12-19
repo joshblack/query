@@ -152,6 +152,8 @@ export interface ComponentImpactSite {
   path: string;
   binding: string;
   localName: string;
+  /** The JSX tag as written, such as `ActionList.Item` or `UI.Button`. */
+  tagName: string;
   degree: number;
   evidence: ImpactEvidence;
   span: Span;
@@ -340,7 +342,9 @@ export type ImpactEvidence =
   | "downstream"
   | "possible-downstream"
   | "prop-value-match"
-  | "possible-prop-value";
+  | "possible-prop-value"
+  | "outside-component"
+  | "possible-outside-component";
 
 export interface ImpactTraceStep {
   path: string;

@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    sync::Arc,
+};
 
 use anyhow::{Context, Result, ensure};
 use oxc_allocator::Allocator;
@@ -427,6 +430,7 @@ impl Project {
         include_styles: bool,
         include_prop_flow: bool,
         include_attributes: bool,
+        include_outside: bool,
     ) -> Result<ModuleJsxUsage> {
         let source = &reader.read(path)?;
         let allocator = Allocator::default();
@@ -442,7 +446,8 @@ impl Project {
         }
         with_component_program(program, source, |components, program, source| {
             let imports = components.imports(program);
-            let positions = include_attributes.then(|| SourceIndex::new(source));
+            let positions = SourceIndex::new(source);
+            let mut cache = SiteCache::default();
             let mut definitions = BTreeMap::new();
             let mut styles = BTreeMap::new();
             for (&key, definition) in &components.definitions {
@@ -452,7 +457,10 @@ impl Project {
                         components,
                         imports: &imports,
                         source,
-                        positions: positions.as_ref(),
+                        positions: &positions,
+                        cache: &mut cache,
+                        outside: false,
+                        include_attributes,
                         sites: Vec::new(),
                         inputs: include_prop_flow.then(|| {
                             implementation
@@ -461,12 +469,17 @@ impl Project {
                                 .unwrap_or_default()
                         }),
                     };
+                    // Parameter defaults run when the component renders.
+                    if let Value::Function(function) = definition.value {
+                        visitor.visit_formal_parameters(&function.params);
+                    }
                     definition.value.visit_references(&mut visitor);
                     // A wrapper such as `memo(Impl)` renders the JSX in `Impl`.
                     match implementation {
                         Some(Implementation::Function(function))
                             if !definition.span.contains_inclusive(function.span) =>
                         {
+                            visitor.visit_formal_parameters(&function.params);
                             if let Some(body) = &function.body {
                                 visitor.visit_function_body(body);
                             }
@@ -503,6 +516,63 @@ impl Project {
                     }
                 }
             }
+            let mut outside = BTreeMap::<String, Vec<JsxUse>>::new();
+            if include_outside {
+                let mut visitor = JsxUses {
+                    components,
+                    imports: &imports,
+                    source,
+                    positions: &positions,
+                    cache: &mut cache,
+                    outside: true,
+                    include_attributes,
+                    sites: Vec::new(),
+                    inputs: include_prop_flow.then(PropBindings::default),
+                };
+                let mut collect = |owner: &str, visitor: &mut JsxUses<'_, '_>| {
+                    // Only components can be impacted, so drop local targets
+                    // that are not one.
+                    let sites = visitor.sites.drain(..).filter(|site| {
+                        !matches!(&*site.target, ComponentReference::Local(name)
+                            if !definitions.contains_key(name))
+                    });
+                    let mut sites = sites.peekable();
+                    if sites.peek().is_some() {
+                        outside.entry(owner.to_owned()).or_default().extend(sites);
+                    }
+                };
+                for statement in &program.body {
+                    match statement {
+                        Statement::ExportDeclaration(node) => {
+                            visit_owned_declaration(&node.declaration, &mut visitor, &mut collect);
+                        }
+                        Statement::ExportDefaultDeclaration(node) => {
+                            let owner = match &node.declaration {
+                                ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
+                                    function.id.as_ref().map(|id| id.name.as_str())
+                                }
+                                ExportDefaultDeclarationKind::ClassDeclaration(class) => {
+                                    class.id.as_ref().map(|id| id.name.as_str())
+                                }
+                                _ => None,
+                            };
+                            visitor.visit_export_default_declaration(node);
+                            collect(owner.unwrap_or("default"), &mut visitor);
+                        }
+                        _ => {
+                            if let Some(declaration) = statement.as_declaration() {
+                                visit_owned_declaration(declaration, &mut visitor, &mut collect);
+                            } else {
+                                visitor.visit_statement(statement);
+                                collect(MODULE_NODE, &mut visitor);
+                            }
+                        }
+                    }
+                }
+            }
+            for sites in outside.values_mut() {
+                sites.shrink_to_fit();
+            }
             let default_binding = components
                 .exports
                 .get("default")
@@ -510,6 +580,7 @@ impl Project {
                 .map(|definition| definition.binding.to_owned());
             Ok(ModuleJsxUsage {
                 definitions,
+                outside,
                 default_binding,
                 styles,
             })
@@ -522,6 +593,52 @@ impl Project {
         query: impl for<'a> FnOnce(&Components<'a>, &'a Program<'a>, &'a str) -> Result<T>,
     ) -> Result<T> {
         with_components(path, &self.read_module(path)?, query)
+    }
+}
+
+/// Visits a top-level declaration and collects its JSX sites under the
+/// binding it declares, or the module for patterns without one binding.
+fn visit_owned_declaration<'a>(
+    declaration: &Declaration<'a>,
+    visitor: &mut JsxUses<'a, '_>,
+    collect: &mut impl FnMut(&str, &mut JsxUses<'a, '_>),
+) {
+    match declaration {
+        Declaration::VariableDeclaration(node) => {
+            for declarator in &node.declarations {
+                visitor.visit_variable_declarator(declarator);
+                let owner = match &declarator.id {
+                    BindingPattern::BindingIdentifier(id) => id.name.as_str(),
+                    _ => MODULE_NODE,
+                };
+                collect(owner, visitor);
+            }
+        }
+        Declaration::FunctionDeclaration(function) => {
+            visitor.visit_function(function, ScopeFlags::Function);
+            collect(
+                function
+                    .id
+                    .as_ref()
+                    .map_or(MODULE_NODE, |id| id.name.as_str()),
+                visitor,
+            );
+        }
+        Declaration::ClassDeclaration(class) => {
+            visitor.visit_class(class);
+            collect(
+                class.id.as_ref().map_or(MODULE_NODE, |id| id.name.as_str()),
+                visitor,
+            );
+        }
+        Declaration::TSNamespaceDeclaration(namespace) => {
+            visitor.visit_ts_namespace_declaration(namespace);
+            collect(namespace.id.name.as_str(), visitor);
+        }
+        _ => {
+            visitor.visit_declaration(declaration);
+            collect(MODULE_NODE, visitor);
+        }
     }
 }
 
@@ -1322,7 +1439,7 @@ impl<'a> Value<'a> {
 /// The graph node for a module's top-level statements. Its exports are added
 /// while traversing, so re-exports resolve. An empty name cannot collide with a
 /// binding.
-const MODULE_NODE: &str = "";
+pub(crate) const MODULE_NODE: &str = "";
 
 struct ComponentGraph {
     definitions: HashMap<String, GraphNode>,
@@ -1336,7 +1453,7 @@ struct GraphNode {
     references: Vec<ComponentReference>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum ComponentReference {
     Local(String),
     Imported { source: String, name: String },
@@ -1504,6 +1621,9 @@ impl ComponentDependencyContext<'_> {
 #[derive(Default)]
 pub(crate) struct ModuleJsxUsage {
     pub definitions: BTreeMap<String, Vec<JsxUse>>,
+    /// JSX sites outside every component, keyed by the top-level binding that
+    /// contains them, or [`MODULE_NODE`] for top-level statements.
+    pub outside: BTreeMap<String, Vec<JsxUse>>,
     pub default_binding: Option<String>,
     pub styles: BTreeMap<String, Vec<StyleUse>>,
 }
@@ -2188,23 +2308,136 @@ impl<'a> Visit<'a> for PropObjectUses<'a, '_> {
     }
 }
 
+/// A JSX render of a component. A project can have many sites and few
+/// distinct names, so names are shared across a module's sites and the
+/// rest of the tag is derived from `tag_name`.
+#[derive(Clone)]
 pub(crate) struct JsxUse {
-    pub target: ComponentReference,
-    pub label: String,
-    pub local_binding: String,
-    pub props: Vec<String>,
-    pub spread: bool,
-    pub attributes: Vec<PropAttribute>,
+    pub target: Arc<ComponentReference>,
+    /// The tag as written, such as `ActionList.Item`.
+    pub tag_name: Arc<str>,
+    pub props: Arc<[Arc<str>]>,
+    pub attributes: Arc<[PropAttribute]>,
     /// Attributes in source order, collected only when requested.
-    pub jsx_attributes: Vec<SiteAttribute>,
-    pub span: Span,
+    pub jsx_attributes: Arc<[SiteAttribute]>,
+    /// Start and end line and column of the opening element.
+    position: [u32; 4],
+    /// Length of the tag that names the target, such as `ActionList` in
+    /// `ActionList.Item` or `UI.Button` in `UI.Button.Icon`.
+    target_len: u32,
+    pub spread: bool,
+    /// Whether the site is outside every detected component.
+    pub outside: bool,
+}
+
+impl JsxUse {
+    /// The local name of the tag's root, such as `UI` in `<UI.Button>`.
+    pub fn local_binding(&self) -> &str {
+        self.tag_name
+            .split_once('.')
+            .map_or(&*self.tag_name, |(root, _)| root)
+    }
+
+    /// The target's name in the tag: the export for a namespace member such
+    /// as `Button` in `<UI.Button>`, otherwise the local name.
+    pub fn label(&self) -> &str {
+        let target = &self.tag_name[..self.target_len as usize];
+        target.split_once('.').map_or(target, |(_, export)| export)
+    }
+
+    /// Members read from the target in the tag, such as `Item` in
+    /// `<ActionList.Item>`.
+    pub fn member(&self) -> Option<&str> {
+        self.tag_name.get(self.target_len as usize + 1..)
+    }
+
+    pub fn span(&self) -> Span {
+        let [start_line, start_column, end_line, end_column] =
+            self.position.map(|value| value as usize);
+        Span {
+            start: crate::Position {
+                line: start_line,
+                column: start_column,
+            },
+            end: crate::Position {
+                line: end_line,
+                column: end_column,
+            },
+        }
+    }
+}
+
+/// State shared by the JSX visitors of one module.
+#[derive(Default)]
+struct SiteCache {
+    /// Opening element offsets already recorded, so the outside pass skips
+    /// them before building a site.
+    seen: HashSet<u32>,
+    names: HashSet<Arc<str>>,
+    targets: HashSet<Arc<ComponentReference>>,
+    props: HashSet<Arc<[Arc<str>]>>,
+    attributes: HashSet<Arc<[PropAttribute]>>,
+    no_site_attributes: Option<Arc<[SiteAttribute]>>,
+}
+
+impl SiteCache {
+    fn name(&mut self, name: &str) -> Arc<str> {
+        if let Some(name) = self.names.get(name) {
+            return name.clone();
+        }
+        let name: Arc<str> = name.into();
+        self.names.insert(name.clone());
+        name
+    }
+
+    fn target(&mut self, target: ComponentReference) -> Arc<ComponentReference> {
+        if let Some(target) = self.targets.get(&target) {
+            return target.clone();
+        }
+        let target = Arc::new(target);
+        self.targets.insert(target.clone());
+        target
+    }
+
+    fn props(&mut self, props: Vec<Arc<str>>) -> Arc<[Arc<str>]> {
+        if let Some(props) = self.props.get(props.as_slice()) {
+            return props.clone();
+        }
+        let props: Arc<[Arc<str>]> = props.into();
+        self.props.insert(props.clone());
+        props
+    }
+
+    fn attributes(&mut self, attributes: Vec<PropAttribute>) -> Arc<[PropAttribute]> {
+        if let Some(attributes) = self.attributes.get(attributes.as_slice()) {
+            return attributes.clone();
+        }
+        let attributes: Arc<[PropAttribute]> = attributes.into();
+        self.attributes.insert(attributes.clone());
+        attributes
+    }
+
+    fn site_attributes(&mut self, attributes: Vec<SiteAttribute>) -> Arc<[SiteAttribute]> {
+        if attributes.is_empty() {
+            return self
+                .no_site_attributes
+                .get_or_insert_with(|| Arc::from([]))
+                .clone();
+        }
+        attributes.into()
+    }
 }
 
 struct JsxUses<'a, 'b> {
     components: &'b Components<'a>,
     imports: &'b HashMap<SymbolId, ComponentReference>,
     source: &'a str,
-    positions: Option<&'b SourceIndex>,
+    positions: &'b SourceIndex,
+    cache: &'b mut SiteCache,
+    /// Skips elements in `seen` instead of recording them again.
+    outside: bool,
+    /// Collects attributes in source order.
+    include_attributes: bool,
     sites: Vec<JsxUse>,
     inputs: Option<PropBindings>,
 }
@@ -2276,7 +2509,7 @@ impl<'a> JsxUses<'a, '_> {
         Some(first)
     }
 
-    fn target(&self, name: &JSXElementName<'a>) -> Option<(ComponentReference, String, String)> {
+    fn target(&self, name: &JSXElementName<'a>) -> Option<JsxTarget> {
         match name {
             JSXElementName::IdentifierReference(reference) => {
                 let symbol = self.components.symbol(reference)?;
@@ -2287,47 +2520,79 @@ impl<'a> JsxUses<'a, '_> {
                 } else {
                     self.imports.get(&symbol)?.clone()
                 };
-                Some((
+                Some(JsxTarget {
                     target,
-                    reference.name.to_string(),
-                    reference.name.to_string(),
-                ))
+                    tag_name: reference.name.to_string(),
+                    members_len: 0,
+                })
             }
             JSXElementName::MemberExpression(member) => {
-                let JSXMemberExpressionObject::IdentifierReference(reference) = &member.object
-                else {
+                let mut properties = vec![member.property.name.as_str()];
+                let mut object = &member.object;
+                while let JSXMemberExpressionObject::MemberExpression(member) = object {
+                    properties.push(member.property.name.as_str());
+                    object = &member.object;
+                }
+                let JSXMemberExpressionObject::IdentifierReference(reference) = object else {
                     return None;
                 };
+                properties.reverse();
                 let symbol = self.components.symbol(reference)?;
                 let ComponentReference::Imported { source, name } = self.imports.get(&symbol)?
                 else {
                     return None;
                 };
-                if name != "*" {
-                    return None;
+                // A namespace import reads the export first, as in `<UI.Button.Icon>`.
+                let (name, members) = if name == "*" {
+                    let (export, members) = properties.split_first()?;
+                    ((*export).to_owned(), members)
+                } else {
+                    (name.clone(), properties.as_slice())
+                };
+                let mut tag_name = reference.name.to_string();
+                for property in &properties {
+                    tag_name.push('.');
+                    tag_name.push_str(property);
                 }
-                let name = member.property.name.to_string();
-                Some((
-                    ComponentReference::Imported {
+                Some(JsxTarget {
+                    target: ComponentReference::Imported {
                         source: source.clone(),
-                        name: name.clone(),
+                        name,
                     },
-                    name,
-                    reference.name.to_string(),
-                ))
+                    tag_name,
+                    members_len: members.iter().map(|member| member.len() + 1).sum(),
+                })
             }
             _ => None,
         }
     }
 }
 
+struct JsxTarget {
+    target: ComponentReference,
+    tag_name: String,
+    /// Length of the members after the target, including their dots.
+    members_len: usize,
+}
+
 impl<'a> Visit<'a> for JsxUses<'a, '_> {
     fn visit_jsx_element(&mut self, node: &JSXElement<'a>) {
-        if let Some((target, label, local_binding)) = self.target(&node.opening_element.name) {
+        let offset = node.opening_element.span.start;
+        if self.outside && self.cache.seen.contains(&offset) {
+            walk::walk_jsx_element(self, node);
+            return;
+        }
+        if let Some(JsxTarget {
+            target,
+            tag_name,
+            members_len,
+        }) = self.target(&node.opening_element.name)
+        {
             let mut props = Vec::new();
             let mut spread = false;
             let mut attributes = Vec::new();
-            let jsx_attributes = self.positions.map_or_else(Vec::new, |positions| {
+            let positions = self.positions;
+            let jsx_attributes = if self.include_attributes {
                 node.opening_element
                     .attributes
                     .iter()
@@ -2339,12 +2604,14 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
                         }
                     })
                     .collect()
-            });
+            } else {
+                Vec::new()
+            };
             for attribute in &node.opening_element.attributes {
                 match attribute {
                     JSXAttributeItem::Attribute(attribute) => {
                         if let JSXAttributeName::Identifier(name) = &attribute.name {
-                            props.push(name.name.to_string());
+                            props.push(self.cache.name(&name.name));
                             if let Some(inputs) = &self.inputs {
                                 let value = match &attribute.value {
                                     Some(JSXAttributeValue::StringLiteral(literal)) => {
@@ -2389,23 +2656,36 @@ impl<'a> Visit<'a> for JsxUses<'a, '_> {
                 }
                 _ => true,
             }) {
-                props.push("children".into());
+                props.push(self.cache.name("children"));
             }
             if let Some(inputs) = &self.inputs
                 && let Some(value) = self.children_value(inputs, &node.children)
             {
                 attributes.push(PropAttribute::Named("children".into(), value));
             }
+            let span = self.positions.span(
+                node.opening_element.span.start as usize,
+                node.opening_element.span.end as usize,
+            );
+            let position = [
+                span.start.line,
+                span.start.column,
+                span.end.line,
+                span.end.column,
+            ]
+            .map(|value| u32::try_from(value).unwrap_or(u32::MAX));
             self.sites.push(JsxUse {
-                target,
-                label,
-                local_binding,
-                props,
+                target: self.cache.target(target),
+                target_len: u32::try_from(tag_name.len() - members_len).unwrap_or(u32::MAX),
+                tag_name: self.cache.name(&tag_name),
+                props: self.cache.props(props),
                 spread,
-                attributes,
-                jsx_attributes,
-                span: span_at(self.source, node.opening_element.span),
+                attributes: self.cache.attributes(attributes),
+                jsx_attributes: self.cache.site_attributes(jsx_attributes),
+                position,
+                outside: self.outside,
             });
+            self.cache.seen.insert(offset);
         }
         walk::walk_jsx_element(self, node);
     }

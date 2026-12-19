@@ -1437,7 +1437,7 @@ query component impact list Button --package @fixture/ui --prop size --page 1 --
 }
 ```
 
-`degree` is 1 for direct consumers and higher for downstream consumers. `evidence` tells how the consumer was matched, such as `explicit-prop` or `possible-spread`.
+`degree` is 1 for direct consumers and higher for downstream consumers. `evidence` tells how the consumer was matched, such as `explicit-prop`, `possible-spread`, or `outside-component` for JSX outside detected components. Pass a member such as `ActionList.Item` to match compound component members.
 
 #### `query component lookup list`
 
@@ -1983,7 +1983,10 @@ query package export impact list [OPTIONS] <PACKAGE> <VERSION> <SUBPATH> <IMPORT
 
 The report keeps the exact target and scan coverage with four paginated
 collections: `dependents`, `traceSites`, concise `components`, and every JSX
-`sites` row with the attributes passed at that site. An empty result is not complete when `coverage.complete` is false.
+`sites` row with the attributes passed at that site. Each site has the full
+JSX tag in `tagName`, such as `ActionList.Item` for a compound member of
+`ActionList`. Sites outside detected components use `outside-component`
+evidence. An empty result is not complete when `coverage.complete` is false.
 The scan follows referenced local re-exports even outside normal discovery.
 Packages without an `exports` map also support legacy root and deep imports.
 The command fails for a package version linked to a workspace.
@@ -2085,6 +2088,7 @@ query package export impact list @fixture/ui 1.0.0 ./controls Button --page 1 --
         "path": "packages/v1/base.tsx",
         "binding": "Wrapper",
         "localName": "LocalButton",
+        "tagName": "LocalButton",
         "degree": 1,
         "evidence": "direct-render",
         "span": {
@@ -2355,6 +2359,7 @@ query batch export impact list batch.json --page 1 --per-page 1
             "path": "packages/v1/base.tsx",
             "binding": "Wrapper",
             "localName": "LocalButton",
+            "tagName": "LocalButton",
             "degree": 1,
             "evidence": "direct-render",
             "span": {

@@ -504,6 +504,13 @@ The component argument can be:
 - A bare binding name (`Button`). It matches project components and package
   components with that name.
 - A component ID or `<path>#<binding>` for one project component.
+- A compound component member (`ActionList.Item`). It matches JSX such as
+  `<ActionList.Item>` and `<UI.ActionList.Item>` where `ActionList` is an
+  imported component.
+
+Without `prop`, member sites such as `<ActionList.Item>` also count as renders
+of `ActionList`. With `prop`, a site only counts when its tag matches the
+selector, because props on a member belong to that member.
 
 | Option    | Effect                                                                                                    |
 | :-------- | :-------------------------------------------------------------------------------------------------------- |
@@ -511,15 +518,17 @@ The component argument can be:
 | `prop`    | Only follow first-hop render sites that pass the prop explicitly or spread props                          |
 | `value`   | Trace an exact string value through JSX callers and wrappers. Requires `prop`.                             |
 
-| `evidence`            | Meaning                                                               |
-| :-------------------- | :-------------------------------------------------------------------- |
-| `direct-render`       | Renders the target (no `prop` set)                                    |
-| `explicit-prop`       | Renders the target and passes `prop`                                  |
-| `possible-spread`     | Renders the target with spread props, which may include `prop`        |
-| `downstream`          | Renders a component that is affected                                  |
-| `possible-downstream` | Renders a component that is only affected through a spread            |
-| `prop-value-match`    | A static JSX path supplies the requested string value                 |
-| `possible-prop-value` | An expression or spread leaves the value unresolved                  |
+| `evidence`                   | Meaning                                                                    |
+| :--------------------------- | :------------------------------------------------------------------------- |
+| `direct-render`              | Renders the target (no `prop` set)                                         |
+| `explicit-prop`              | Renders the target and passes `prop`                                       |
+| `possible-spread`            | Renders the target with spread props, which may include `prop`             |
+| `downstream`                 | Renders a component that is affected                                       |
+| `possible-downstream`        | Renders a component that is only affected through a spread                 |
+| `prop-value-match`           | A static JSX path supplies the requested string value                      |
+| `possible-prop-value`        | An expression or spread leaves the value unresolved                        |
+| `outside-component`          | JSX outside every detected component renders the target                    |
+| `possible-outside-component` | Like `outside-component`, but only through a spread or an unresolved value |
 
 - `degree` is `1` for direct renders and grows by one for each component in
   between. Without `value`, each component appears once at its shortest `degree`.
@@ -567,6 +576,32 @@ needs no input because a site closer to the target already supplies the value.
 A wrapper that only forwards a prop does not itself supply a match. The
 query reports static JSX evidence, not whether a branch runs or whether a
 component is a framework route.
+
+### JSX outside components
+
+Impact queries also report JSX that is not inside a detected component, such
+as module-level JSX, JSX in a callback stored in data, or JSX inside `useMemo`
+in a function that returns a variable instead of JSX. These rows use
+`outside-component` evidence, so you can filter them out:
+
+```tsx
+const el = <Button />; // binding: "el"
+const items = [{ icon: () => <Avatar /> }]; // binding: "items"
+export function List() {
+  const content = useMemo(() => <Button />, []); // binding: "List"
+  return content;
+}
+render(<Button />); // binding: ""
+```
+
+- `binding` is the top-level declaration that contains the JSX, such as a
+  variable, function, class, or namespace. JSX in other top-level statements
+  uses an empty `binding`.
+- `id` is built from that binding, but it does not identify a component, so
+  component queries such as `props` do not accept it.
+- These rows always have `degree` 1. Renders of the containing binding are not
+  followed, because it is not a detected component. JSX outside components
+  that renders an affected component, not the target, is not reported.
 
 ## `listComponentImpacts`
 
