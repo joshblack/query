@@ -67,8 +67,8 @@ TypeScript checker. See [Components](components.md).
 
 Packages are direct external dependencies from every workspace manifest
 (`dependencies`, `devDependencies`, `optionalDependencies`, and
-`peerDependencies`). Versions come from the npm or pnpm lockfile when there is
-one, and from the manifest range otherwise. Workspace links (`workspace:` and
+`peerDependencies`). Versions come from the npm, pnpm, or yarn (v1 or berry)
+lockfile when there is one, and from the manifest range otherwise. Workspace links (`workspace:` and
 `link:`) are not packages. See [Packages](packages.md).
 
 ## IDs

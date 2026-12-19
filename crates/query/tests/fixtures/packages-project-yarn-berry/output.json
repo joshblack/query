@@ -1,0 +1,26 @@
+[
+  {
+    "name": "@primer/react",
+    "version": "37.3.0"
+  },
+  {
+    "name": "app-local",
+    "version": "0.4.0"
+  },
+  {
+    "name": "local-mod",
+    "version": "1.0.0"
+  },
+  {
+    "name": "mod",
+    "version": "1.2.0"
+  },
+  {
+    "name": "mod",
+    "version": "2.3.0"
+  },
+  {
+    "name": "tar-mod",
+    "version": "3.1.0"
+  }
+]

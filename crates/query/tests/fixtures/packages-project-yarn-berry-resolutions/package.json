@@ -1,0 +1,18 @@
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "left": "^1.0.0",
+    "mod": "^1.0.0",
+    "scoped": "^3.0.0"
+  },
+  "resolutions": {
+    "app/scoped": "3.1.4",
+    "left@^2.0.0": "2.5.0",
+    "mod": "1.2.0",
+    "over-file": "file:./over-file.tgz"
+  }
+}

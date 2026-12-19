@@ -76,7 +76,7 @@ To learn more, check out the [docs](./docs/AGENTS.md):
   [modules](./docs/references/modules.md),
   [components](./docs/references/components.md), and
   [packages](./docs/references/packages.md), including dependencies resolved
-  from npm and pnpm lockfiles
+  from npm, pnpm, and yarn lockfiles
 - [Styles](./docs/references/styles.md), including the SCSS that Query reads,
   supported CSS Modules class uses, and how to read possible overrides
 

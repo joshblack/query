@@ -1,0 +1,9 @@
+{
+  "name": "app",
+  "dependencies": {
+    "@primer/react": "^37.1.0",
+    "app-local": "file:./app-local.tgz",
+    "mod": "^2.0.0",
+    "shared": "workspace:^"
+  }
+}

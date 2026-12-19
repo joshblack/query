@@ -73,14 +73,31 @@ const data = await listPackages({
 ```
 
 - Rows sort by name, then version, and identical rows appear once.
-- `version` is the resolved version from the declaring workspace's npm or pnpm
+- `version` is the resolved version from the project's npm, pnpm, or yarn
   lockfile. Without a resolution, it is the manifest range as written (such as
   `~1.0.0` above). In a two-document pnpm lockfile, Query uses the project
   dependency document, not the boot document.
+- Query reads yarn v1 and yarn berry (v2 and later) lockfiles. It matches the
+  manifest range against each range in a lockfile entry, so
+  `"mod@npm:^1.0.0, mod@npm:^1.1.0"` resolves both ranges. Yarn v1 lockfiles
+  don't record workspace links, so a yarn v1 dependency on another workspace
+  that uses a version range is listed with that range.
+- Query applies the root `package.json` `resolutions` field to yarn berry
+  lookups, since berry locks an overridden dependency under the override. For
+  example, with `"resolutions": { "mod": "1.2.0" }`, a dependency on
+  `mod@^1.0.0` resolves through the `mod@npm:1.2.0` entry. Patterns can name
+  the dependency (`mod`), a range (`mod@^1.0.0`), or a declaring workspace
+  (`app/mod`). Like yarn, Query uses the first matching pattern in declaration
+  order. Yarn v1 lockfiles keep the declared range, so `resolutions` only apply
+  to berry.
+- Yarn berry `file:` and `patch:` dependencies, such as `file:./mod.tgz`,
+  resolve through the entry berry binds to the declaring workspace.
+- In a yarn berry workspace without a `name`, `file:` and `patch:`
+  dependencies are listed with the manifest specifier.
 - `dependencies`, `devDependencies`, `optionalDependencies`, and
   `peerDependencies` all count.
 - Transitive packages and local links (`workspace:` and `link:` specifiers, or
-  lockfile links) are not listed. Use
+  lockfile links such as yarn berry `workspace:` resolutions) are not listed. Use
   [`listWorkspaceDependencies`](workspaces.md#listworkspacedependencies) to see
   those.
 

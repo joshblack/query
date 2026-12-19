@@ -1,0 +1,13 @@
+{
+  "name": "root",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "dependencies": {
+    "@primer/react": "^37.0.0",
+    "local-mod": "file:./local-mod.tgz",
+    "mod": "^1.0.0",
+    "tar-mod": "https://example.com/tar-mod.tgz?targets=a,b"
+  }
+}
