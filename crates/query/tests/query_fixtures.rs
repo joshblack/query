@@ -1586,3 +1586,26 @@ fn package_entrypoint_queries_report_unresolvable_items() -> Result<()> {
     assert!(result.diagnostics[0].contains("\"missing\""));
     Ok(())
 }
+
+#[test]
+fn pnpm_dependency_ids_round_trip_across_projects() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/package-entrypoint-exports-pnpm");
+    let project = query::Project::open(&root)?;
+    let entrypoint =
+        project.list_package_entrypoints("@fixture/ui", "1.2.0", Pagination::default())?;
+    let entrypoint = &entrypoint.page.rows[0];
+    let dependencies =
+        project.list_dependencies(&entrypoint.module_id, None, Pagination::default())?;
+    let dependency = dependencies
+        .rows
+        .iter()
+        .find(|row| row.path.contains("@fixture/dep"))
+        .context("expected the pnpm dependency")?;
+    assert!(dependency.path.starts_with("node_modules/.pnpm/"));
+
+    let fresh = query::Project::open(&root)?;
+    let source = fresh.module_source(&dependency.id)?;
+    assert_eq!(source.path, dependency.path);
+    Ok(())
+}
