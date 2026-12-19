@@ -481,9 +481,20 @@ The report keeps the target and analysis coverage beside paginated evidence:
 `resolution` is `resolved` only when the installed package version contains
 that public value export. `missing-export` and `not-installed` are distinct
 from a resolved export with no consumers. `traceSites` identifies import and
-re-export source spans; `sites` provides each JSX site, its local tag name,
-evidence, attributes, and component-wrapper trace. Each collection shares `page` and
-`pageSize`, and reports its own `totalRows`.
+re-export source spans; `sites` provides each JSX site, its local name, the
+full tag (`tagName`), evidence, attributes, and component-wrapper trace. Each
+collection shares `page` and `pageSize`, and reports its own `totalRows`.
+
+`sites` includes compound component members. For `imported: "ActionList"`,
+`<ActionList>`, `<ActionList.Item>`, and `<UI.ActionList.Item>` (from
+`import * as UI`) are all sites. `localName` is `ActionList` for each, and
+`tagName` is the tag as written. With `prop`, only sites that render the
+export itself count, because props on `<ActionList.Item>` belong to the member.
+
+`sites` also includes JSX outside detected components, with `outside-component`
+evidence (or `possible-outside-component` for a spread under `prop`). See
+[JSX outside components](./components.md#jsx-outside-components) for how these
+sites are attributed.
 
 Each site's `attributes` lists the JSX attributes passed at that site in
 source order, with the same shape as

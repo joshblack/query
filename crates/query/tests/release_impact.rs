@@ -675,3 +675,436 @@ export function Page() {
     );
     Ok(())
 }
+
+fn jsx_site_project(root: &Path) -> Result<Project> {
+    fs::create_dir(root.join(".git"))?;
+    write_files(
+        root,
+        &[
+            (
+                "package.json",
+                r#"{"dependencies":{"@fixture/ui":"1.0.0"}}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/package.json",
+                r#"{"version":"1.0.0","exports":"./index.js"}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/index.js",
+                "export function ActionList() { return null; }\n\
+                 ActionList.Item = function Item() { return null; };\n\
+                 export function Avatar() { return null; }\n\
+                 export function Button() { return null; }\n",
+            ),
+            (
+                "compound.tsx",
+                r#"import { ActionList } from "@fixture/ui";
+import * as UI from "@fixture/ui";
+
+export function A() {
+  return (
+    <ActionList>
+      <ActionList.Item variant="danger" />
+      <UI.ActionList.Item />
+    </ActionList>
+  );
+}
+"#,
+            ),
+            (
+                "outside.tsx",
+                r#"import { useMemo } from "react";
+import { Avatar, Button } from "@fixture/ui";
+
+const el = <Button variant="invisible" />;
+
+const items = [{ leadingVisual: () => <Avatar src="a.png" /> }];
+
+export function List() {
+  const content = useMemo(() => <Button>Hi</Button>, []);
+  return content;
+}
+
+console.log(<Button />);
+
+export function Card() {
+  return <Button />;
+}
+"#,
+            ),
+        ],
+    )?;
+    Project::open(root)
+}
+
+fn export_impact(
+    project: &Project,
+    imported: &str,
+    prop: Option<&str>,
+) -> Result<query::PackageExportImpactAnalysis> {
+    project.list_package_export_impact(
+        "@fixture/ui",
+        "1.0.0",
+        ".",
+        imported,
+        prop,
+        false,
+        Pagination::default(),
+    )
+}
+
+#[test]
+fn export_impact_reports_compound_member_sites() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let project = jsx_site_project(root.path())?;
+
+    let report = export_impact(&project, "ActionList", None)?;
+    let sites: Vec<_> = report
+        .sites
+        .rows
+        .iter()
+        .map(|site| {
+            (
+                site.local_name.as_str(),
+                site.tag_name.as_str(),
+                site.span.start.line,
+                site.span.start.column,
+            )
+        })
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("ActionList", "ActionList", 6, 5),
+            ("ActionList", "ActionList.Item", 7, 7),
+            ("ActionList", "UI.ActionList.Item", 8, 7),
+        ]
+    );
+    assert!(
+        report
+            .sites
+            .rows
+            .iter()
+            .all(|site| matches!(site.evidence, query::ImpactEvidence::DirectRender))
+    );
+
+    // Props on a member belong to the member, not the export.
+    let report = export_impact(&project, "ActionList", Some("variant"))?;
+    assert_eq!(report.sites.total_rows, 0);
+
+    let members = project.list_component_impact(
+        "ActionList.Item",
+        Some("@fixture/ui"),
+        None,
+        Pagination::default(),
+    )?;
+    assert_eq!(members.page.total_rows, 1);
+    let row = &members.page.rows[0];
+    assert_eq!((row.binding.as_str(), row.span.start.line), ("A", 7));
+    assert!(matches!(row.evidence, query::ImpactEvidence::DirectRender));
+
+    let members = project.list_component_impact(
+        "ActionList.Item",
+        Some("@fixture/ui"),
+        Some("variant"),
+        Pagination::default(),
+    )?;
+    assert_eq!(members.page.total_rows, 1);
+    assert!(matches!(
+        members.page.rows[0].evidence,
+        query::ImpactEvidence::ExplicitProp
+    ));
+    Ok(())
+}
+
+#[test]
+fn export_impact_reports_sites_outside_components() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let project = jsx_site_project(root.path())?;
+
+    let report = export_impact(&project, "Button", None)?;
+    let mut sites: Vec<_> = report
+        .sites
+        .rows
+        .iter()
+        .map(|site| {
+            (
+                site.binding.as_str(),
+                site.span.start.line,
+                site.span.start.column,
+                matches!(site.evidence, query::ImpactEvidence::OutsideComponent),
+            )
+        })
+        .collect();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            ("", 13, 13, true),
+            ("Card", 16, 10, false),
+            ("List", 9, 33, true),
+            ("el", 4, 12, true),
+        ]
+    );
+
+    let report = export_impact(&project, "Avatar", None)?;
+    assert_eq!(report.sites.total_rows, 1);
+    let site = &report.sites.rows[0];
+    assert_eq!(
+        (
+            site.binding.as_str(),
+            site.span.start.line,
+            site.span.start.column
+        ),
+        ("items", 6, 39)
+    );
+    assert!(matches!(
+        site.evidence,
+        query::ImpactEvidence::OutsideComponent
+    ));
+
+    let impact = project.list_component_impact(
+        "Button",
+        Some("@fixture/ui"),
+        Some("variant"),
+        Pagination::default(),
+    )?;
+    assert_eq!(impact.page.total_rows, 1);
+    let row = &impact.page.rows[0];
+    assert_eq!(row.binding, "el");
+    assert!(matches!(
+        row.evidence,
+        query::ImpactEvidence::OutsideComponent
+    ));
+    Ok(())
+}
+
+fn impact_rows(project: &Project, component: &str) -> Result<Vec<(String, usize, usize, bool)>> {
+    let impact = project.list_component_impact(
+        component,
+        Some("@fixture/ui"),
+        None,
+        Pagination::default(),
+    )?;
+    Ok(impact
+        .page
+        .rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.binding,
+                row.degree,
+                row.span.start.line,
+                matches!(row.evidence, query::ImpactEvidence::OutsideComponent),
+            )
+        })
+        .collect())
+}
+
+#[test]
+fn outside_sites_stay_direct_and_per_site() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let project = jsx_site_project(root.path())?;
+    write_files(
+        root.path(),
+        &[(
+            "edge.tsx",
+            r#"import { Avatar } from "@fixture/ui";
+
+namespace Stories {
+  export const example = <Avatar />;
+}
+
+export function Panel({ icon = <Avatar size="small" /> }) {
+  return <Avatar />;
+}
+
+const panel = <Panel />;
+"#,
+        )],
+    )?;
+
+    // `panel` renders `Panel` outside a component, so it is not followed.
+    assert_eq!(
+        impact_rows(&project, "Avatar")?,
+        [
+            ("Panel".to_owned(), 1, 7, false),
+            ("Stories".to_owned(), 1, 4, true),
+            ("items".to_owned(), 1, 6, true),
+        ]
+    );
+
+    let report = export_impact(&project, "Avatar", None)?;
+    let mut sites: Vec<_> = report
+        .sites
+        .rows
+        .iter()
+        .map(|site| {
+            (
+                site.binding.as_str(),
+                site.degree,
+                site.span.start.line,
+                matches!(site.evidence, query::ImpactEvidence::OutsideComponent),
+            )
+        })
+        .collect();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            ("Panel", 1, 7, false),
+            ("Panel", 1, 8, false),
+            ("Stories", 1, 4, true),
+            ("items", 1, 6, true),
+        ]
+    );
+
+    let traced = project.list_component_impact_with_filter(
+        "Avatar",
+        Some("@fixture/ui"),
+        Some(query::ComponentPropFilter::Value {
+            prop: "size",
+            value: "small",
+        }),
+        Pagination::default(),
+    )?;
+    let bindings: Vec<_> = traced
+        .page
+        .rows
+        .iter()
+        .map(|row| (row.binding.as_str(), row.degree))
+        .collect();
+    assert_eq!(bindings, [("Panel", 1)]);
+    Ok(())
+}
+
+#[test]
+fn outside_sites_do_not_expand_through_merged_namespaces() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let project = jsx_site_project(root.path())?;
+    write_files(
+        root.path(),
+        &[(
+            "edge.tsx",
+            r#"import { Avatar } from "@fixture/ui";
+
+export function Box() {
+  return <div />;
+}
+
+namespace Box {
+  export const example = <Avatar size="small" />;
+}
+
+export function App() {
+  return <Box />;
+}
+"#,
+        )],
+    )?;
+
+    // `Box` only renders `Avatar` outside its body, so `App` is not affected.
+    assert_eq!(
+        impact_rows(&project, "Avatar")?,
+        [
+            ("Box".to_owned(), 1, 8, true),
+            ("items".to_owned(), 1, 6, true),
+        ]
+    );
+
+    let report = export_impact(&project, "Avatar", None)?;
+    let mut sites: Vec<_> = report
+        .sites
+        .rows
+        .iter()
+        .map(|site| (site.binding.as_str(), site.degree, site.span.start.line))
+        .collect();
+    sites.sort_unstable();
+    assert_eq!(sites, [("Box", 1, 8), ("items", 1, 6)]);
+
+    let traced = project.list_component_impact_with_filter(
+        "Avatar",
+        Some("@fixture/ui"),
+        Some(query::ComponentPropFilter::Value {
+            prop: "size",
+            value: "small",
+        }),
+        Pagination::default(),
+    )?;
+    let bindings: Vec<_> = traced
+        .page
+        .rows
+        .iter()
+        .map(|row| (row.binding.as_str(), row.degree))
+        .collect();
+    assert_eq!(bindings, [("Box", 1)]);
+    Ok(())
+}
+
+#[test]
+fn member_sites_do_not_load_installed_root_styles() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    fs::create_dir(root.path().join(".git"))?;
+    write_files(
+        root.path(),
+        &[
+            (
+                "package.json",
+                r#"{"dependencies":{"@fixture/ui":"1.0.0"}}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/package.json",
+                r#"{"version":"1.0.0","type":"module","exports":"./index.js"}"#,
+            ),
+            (
+                "node_modules/@fixture/ui/index.js",
+                r#"export { ActionList } from "./ActionList.jsx";"#,
+            ),
+            (
+                "node_modules/@fixture/ui/ActionList.jsx",
+                r#"import styles from "./ActionList.module.css";
+
+export function ActionList({ className }) {
+  return <ul className={`${styles.root} ${className}`} />;
+}
+ActionList.Item = function Item() { return <li />; };
+"#,
+            ),
+            (
+                "node_modules/@fixture/ui/ActionList.module.css",
+                ".root { color: red; }\n",
+            ),
+            (
+                "App.tsx",
+                r#"import { ActionList } from "@fixture/ui";
+
+export function App() {
+  return <ActionList.Item />;
+}
+"#,
+            ),
+        ],
+    )?;
+    let project = Project::open(root.path())?;
+    let analysis = project.list_style_impact(
+        "node_modules/@fixture/ui/ActionList.module.css",
+        ".root",
+        None,
+        Pagination::default(),
+    )?;
+    assert_eq!(analysis.page.total_rows, 0);
+
+    fs::write(
+        root.path().join("App.tsx"),
+        "import { ActionList } from \"@fixture/ui\";\n\nexport function App() {\n  return <ActionList />;\n}\n",
+    )?;
+    let project = Project::open(root.path())?;
+    let analysis = project.list_style_impact(
+        "node_modules/@fixture/ui/ActionList.module.css",
+        ".root",
+        None,
+        Pagination::default(),
+    )?;
+    assert_ne!(analysis.page.total_rows, 0);
+    Ok(())
+}

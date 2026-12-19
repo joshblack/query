@@ -321,7 +321,10 @@ impl Project {
                         continue;
                     };
                     for site in sites.iter().filter(|site| {
-                        !site.intrinsic && edges.uses.iter().any(|edge| same_site(site, edge.span))
+                        !site.intrinsic
+                            && edges
+                                .component_roots()
+                                .any(|edge| same_site(site, edge.span()))
                     }) {
                         let forwarded_classes = if element.forwards_class_name {
                             site.classes.clone()
@@ -414,13 +417,13 @@ impl Project {
             };
             for (caller, sites) in &usage.consumers {
                 if let Entry::Vacant(entry) = evidence.entry(caller.clone())
-                    && let Some(site) = sites.uses.first()
+                    && let Some(site) = sites.component_roots().next()
                 {
                     entry.insert(Evidence {
                         degree: degree + 1,
                         via: Some(StyleLocation {
                             path: caller.0.clone(),
-                            span: site.span,
+                            span: site.span(),
                         }),
                         ..Evidence::default()
                     });

@@ -7,14 +7,14 @@ use crate::{
     insights::UsageGraph,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PropAttribute {
     Named(String, PropValue),
     Spread(BTreeSet<String>),
     UnknownSpread,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PropValue {
     String(String),
     NonString,
@@ -156,19 +156,21 @@ struct Hop<'a> {
     span: Span,
     steps: Vec<Step<'a>>,
     next: Option<usize>,
+    outside: bool,
 }
 
 pub(crate) fn impact_rows(
     project: &Project,
     graph: &UsageGraph,
     targets: &BTreeSet<ValueOrigin>,
+    member: Option<&str>,
     prop: &str,
     value: &str,
 ) -> Vec<ComponentImpact> {
     let mut pending = VecDeque::new();
     let mut seen = BTreeSet::new();
     let mut best = BTreeMap::new();
-    let mut hops = Vec::new();
+    let mut hops = Vec::<Hop<'_>>::new();
     for target in targets {
         let demand = Demand {
             inputs: vec![prop],
@@ -184,28 +186,46 @@ pub(crate) fn impact_rows(
             demand.fallback.max(Outcome::Possible)
         };
         if trace.is_some() && outcome != Outcome::Excluded {
-            let score = (outcome, degree);
+            let outside = trace.is_some_and(|index: usize| hops[index].outside);
+            let score = (outcome, degree, outside);
             let candidate = (score, trace, demand.inputs.len());
             let entry = best.entry(target.clone()).or_insert(candidate);
             if score < entry.0 {
                 *entry = candidate;
             }
         }
+        // Outside sites are direct only, even when the owner shares a name
+        // with a component.
+        if trace.is_some_and(|index| hops[index].outside) {
+            continue;
+        }
         let Some(usage) = graph.get(&target) else {
             continue;
+        };
+        // Props on `<ActionList.Item>` belong to the member, not `ActionList`.
+        let member = if targets.contains(&target) {
+            member
+        } else {
+            None
         };
         for ((path, binding), sites) in &usage.consumers {
             let caller = ValueOrigin::Module(path.clone(), binding.clone());
             if targets.contains(&caller) {
                 continue;
             }
-            for site in &sites.uses {
+            // Outside sites are direct only, so they are not followed past a target.
+            let direct = targets.contains(&target);
+            for site in sites
+                .uses
+                .iter()
+                .filter(|site| site.member() == member && (direct || !site.outside))
+            {
                 let Transfer {
                     demand: next,
                     steps,
                 } = transfer(&demand, &site.attributes, value);
                 if (next.inputs.is_empty() && next.fallback == Outcome::Excluded)
-                    || !seen.insert((caller.clone(), next.clone()))
+                    || !seen.insert((caller.clone(), next.clone(), site.outside))
                 {
                     continue;
                 }
@@ -213,15 +233,16 @@ pub(crate) fn impact_rows(
                 hops.push(Hop {
                     path,
                     binding,
-                    span: site.span,
+                    span: site.span(),
                     steps,
                     next: trace,
+                    outside: site.outside,
                 });
             }
         }
     }
     let mut rows = Vec::new();
-    for (target, ((outcome, degree), mut trace, mut choice)) in best {
+    for (target, ((outcome, degree, outside), mut trace, mut choice)) in best {
         let ValueOrigin::Module(path, binding) = target else {
             continue;
         };
@@ -248,10 +269,11 @@ pub(crate) fn impact_rows(
             path,
             binding,
             degree,
-            evidence: if outcome == Outcome::Match {
-                ImpactEvidence::PropValueMatch
-            } else {
-                ImpactEvidence::PossiblePropValue
+            evidence: match (outside, outcome == Outcome::Match) {
+                (true, true) => ImpactEvidence::OutsideComponent,
+                (true, false) => ImpactEvidence::PossibleOutsideComponent,
+                (false, true) => ImpactEvidence::PropValueMatch,
+                (false, false) => ImpactEvidence::PossiblePropValue,
             },
             prop_trace: Some(prop_trace),
         });
