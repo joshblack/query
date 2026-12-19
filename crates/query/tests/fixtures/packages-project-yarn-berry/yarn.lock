@@ -50,3 +50,24 @@ __metadata:
   resolution: "shared@workspace:packages/shared"
   languageName: unknown
   linkType: soft
+
+"app-local@file:./app-local.tgz::locator=app%40workspace%3Apackages%2Fapp":
+  version: 0.4.0
+  resolution: "app-local@file:./app-local.tgz#./app-local.tgz::hash=000000&locator=app%40workspace%3Apackages%2Fapp"
+  checksum: 10c0/0000
+  languageName: node
+  linkType: hard
+
+"local-mod@file:./local-mod.tgz::locator=root%40workspace%3A.":
+  version: 1.0.0
+  resolution: "local-mod@file:./local-mod.tgz#./local-mod.tgz::hash=000000&locator=root%40workspace%3A."
+  checksum: 10c0/0000
+  languageName: node
+  linkType: hard
+
+"tar-mod@https://example.com/tar-mod.tgz?targets=a,b":
+  version: 3.1.0
+  resolution: "tar-mod@https://example.com/tar-mod.tgz?targets=a,b"
+  checksum: 10c0/0000
+  languageName: node
+  linkType: hard

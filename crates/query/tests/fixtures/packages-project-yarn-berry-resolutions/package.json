@@ -12,6 +12,7 @@
   "resolutions": {
     "app/scoped": "3.1.4",
     "left@^2.0.0": "2.5.0",
-    "mod": "1.2.0"
+    "mod": "1.2.0",
+    "over-file": "file:./over-file.tgz"
   }
 }

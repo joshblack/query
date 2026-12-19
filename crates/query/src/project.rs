@@ -185,7 +185,8 @@ pub(crate) struct Manifest {
     dev_dependencies: BTreeMap<String, String>,
     optional_dependencies: BTreeMap<String, String>,
     peer_dependencies: BTreeMap<String, String>,
-    resolutions: BTreeMap<String, String>,
+    /// Kept in declaration order, since yarn uses the first matching entry.
+    resolutions: serde_json::Map<String, Value>,
     #[serde(deserialize_with = "crate::entrypoints::deserialize_exports")]
     pub(crate) exports: Option<Value>,
     pub(crate) module: Option<String>,
@@ -886,12 +887,7 @@ impl Project {
         let mut yarn = YarnLockfile::parse(BufReader::new(file), |name| names.contains(name))
             .with_context(|| format!("parse {}", path.display()))?;
         if let Some(root) = read_optional(&self.root.join("package.json"), json::<Manifest>)? {
-            yarn.overrides = root
-                .resolutions
-                .iter()
-                .filter_map(|(pattern, reference)| YarnOverride::parse(pattern, reference))
-                .filter(|resolution| names.contains(resolution.name.as_str()))
-                .collect();
+            yarn.apply_root(root, |name| names.contains(name));
         }
         Ok(Lockfile::Yarn(yarn))
     }
@@ -1186,6 +1182,8 @@ struct YarnLockfile {
     /// Root manifest `resolutions`, which change the descriptor a dependency
     /// is locked under.
     overrides: Vec<YarnOverride>,
+    /// The root workspace's package name, which berry uses for its locator.
+    root: String,
 }
 
 /// A root `resolutions` entry such as `mod`, `mod@^1.0.0`, or `app/mod`.
@@ -1263,6 +1261,8 @@ impl YarnLockfile {
             descriptors: HashMap::new(),
             packages: Vec::new(),
             overrides: Vec::new(),
+            // Berry's name for an unnamed root workspace.
+            root: "root-workspace-0b6124".to_owned(),
         };
         let mut entry = false;
         let mut berry = false;
@@ -1319,33 +1319,100 @@ impl YarnLockfile {
         Ok(lockfile)
     }
 
+    /// Reads the root workspace name and `resolutions` for `wanted` packages.
+    fn apply_root(&mut self, root: Manifest, wanted: impl Fn(&str) -> bool) {
+        if let Some(name) = root.name {
+            self.root = name;
+        }
+        self.overrides = root
+            .resolutions
+            .iter()
+            .filter_map(|(pattern, reference)| YarnOverride::parse(pattern, reference.as_str()?))
+            .filter(|resolution| wanted(&resolution.name))
+            .collect();
+    }
+
     /// Finds the package for a dependency declared by `dependent`, a
     /// workspace's package name and path.
     fn package(
         &self,
-        dependent: Option<(&str, &str)>,
+        path: &str,
+        dependent: Option<&str>,
         name: &str,
         specifier: &str,
     ) -> Option<&YarnPackage> {
-        // Berry locks an overridden dependency under the override's range.
+        let workspace = if path == "." {
+            Some(self.root.as_str())
+        } else {
+            dependent
+        };
+        // Berry locks an overridden dependency under the override's range,
+        // bound to the root workspace.
         let overridden = self
             .overrides
             .iter()
-            .find(|resolution| resolution.applies(dependent, name, specifier))
-            .map(|resolution| resolution.reference.as_str());
+            .find(|resolution| {
+                resolution.applies(
+                    dependent.map(|dependent| (dependent, path)),
+                    name,
+                    specifier,
+                )
+            })
+            .map(|resolution| {
+                (
+                    resolution.reference.as_str(),
+                    Some((self.root.as_str(), ".")),
+                )
+            });
         overridden
             .into_iter()
-            .chain([specifier])
-            .find_map(|specifier| {
+            .chain([(specifier, workspace.map(|workspace| (workspace, path)))])
+            .find_map(|(specifier, locator)| {
                 self.descriptors
                     .get(&format!("{name}@{specifier}"))
                     // Berry writes registry ranges with an explicit `npm:`
                     // protocol.
                     .or_else(|| self.descriptors.get(&format!("{name}@npm:{specifier}")))
+                    .or_else(|| {
+                        let range = bind_file_range(specifier, locator?)?;
+                        self.descriptors.get(&format!("{name}@{range}"))
+                    })
             })
             .map(|&index| &self.packages[index])
             .filter(|package| !package.version.is_empty() || package.workspace.is_some())
     }
+}
+
+/// Berry binds `file:` ranges, including bare relative paths, to the
+/// workspace that declares them, such as
+/// `file:./mod.tgz::locator=root%40workspace%3A.`.
+fn bind_file_range(range: &str, (workspace, path): (&str, &str)) -> Option<String> {
+    let range = if range.starts_with("file:") {
+        range.to_owned()
+    } else if ["./", "../", "/"]
+        .iter()
+        .any(|prefix| range.starts_with(prefix))
+    {
+        format!("file:{range}")
+    } else {
+        return None;
+    };
+    let locator = encode_component(&format!("{workspace}@workspace:{path}"));
+    Some(format!("{range}::locator={locator}"))
+}
+
+/// Percent-encodes like JavaScript's `encodeURIComponent`, which berry uses
+/// for range parameters.
+fn encode_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 /// Splits a lockfile key into descriptors. Yarn v1 quotes each descriptor
@@ -1371,7 +1438,7 @@ fn descriptors(key: &str, berry: bool) -> Vec<&str> {
         .map(|descriptor| unquote(descriptor.trim()))
         .flat_map(|descriptor| {
             let parts: Vec<&str> = if berry {
-                descriptor.split(',').map(str::trim).collect()
+                descriptor.split(", ").collect()
             } else {
                 vec![descriptor]
             };
@@ -1454,10 +1521,9 @@ impl Lockfile {
         kind: &str,
         specifier: &str,
     ) -> Resolution<'_> {
-        let dependent = dependent.map(|dependent| (dependent, path));
         match self {
             Self::None => Resolution::Missing,
-            Self::Yarn(lockfile) => match lockfile.package(dependent, name, specifier) {
+            Self::Yarn(lockfile) => match lockfile.package(path, dependent, name, specifier) {
                 Some(YarnPackage {
                     workspace: Some(target),
                     ..
@@ -1713,6 +1779,10 @@ __metadata:
             descriptors(r#""a@npm:^1.0.0, a@npm:^1.1.0""#, true),
             ["a@npm:^1.0.0", "a@npm:^1.1.0"]
         );
+        assert_eq!(
+            descriptors(r#""a@https://x.test/a.tgz?t=1,2, a@npm:^1.0.0""#, true),
+            ["a@https://x.test/a.tgz?t=1,2", "a@npm:^1.0.0"]
+        );
     }
 
     #[test]
@@ -1749,6 +1819,34 @@ __metadata:
             "^1.0.0"
         ));
         assert!(YarnOverride::parse("**/mod", "1.0.0").is_none());
+    }
+
+    #[test]
+    fn yarn_resolutions_use_the_first_match_in_declaration_order() -> Result<()> {
+        let source = r#"__metadata:
+  version: 8
+
+"mod@npm:1.2.0":
+  version: 1.2.0
+
+"mod@npm:2.0.0":
+  version: 2.0.0
+"#;
+        let mut yarn = YarnLockfile::parse(source.as_bytes(), |_| true)?;
+        yarn.apply_root(
+            serde_json::from_str(r#"{"resolutions":{"mod@^1.0.0":"1.2.0","mod":"2.0.0"}}"#)?,
+            |_| true,
+        );
+        let lockfile = Lockfile::Yarn(yarn);
+        assert!(matches!(
+            lockfile.resolve(".", None, "mod", "dependencies", "^1.0.0"),
+            Resolution::Version("1.2.0")
+        ));
+        assert!(matches!(
+            lockfile.resolve(".", None, "mod", "dependencies", "^3.0.0"),
+            Resolution::Version("2.0.0")
+        ));
+        Ok(())
     }
 
     #[cfg(unix)]

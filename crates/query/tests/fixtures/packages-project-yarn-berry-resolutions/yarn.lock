@@ -51,3 +51,10 @@ __metadata:
   checksum: 10c0/0000
   languageName: node
   linkType: hard
+
+"over-file@file:./over-file.tgz::locator=root%40workspace%3A.":
+  version: 1.5.0
+  resolution: "over-file@file:./over-file.tgz#./over-file.tgz::hash=000000&locator=root%40workspace%3A."
+  checksum: 10c0/0000
+  languageName: node
+  linkType: hard
