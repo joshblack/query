@@ -82,6 +82,12 @@ const data = await listPackages({
   `"mod@npm:^1.0.0, mod@npm:^1.1.0"` resolves both ranges. Yarn v1 lockfiles
   don't record workspace links, so a yarn v1 dependency on another workspace
   that uses a version range is listed with that range.
+- Query applies the root `package.json` `resolutions` field to yarn berry
+  lookups, since berry locks an overridden dependency under the override. For
+  example, with `"resolutions": { "mod": "1.2.0" }`, a dependency on
+  `mod@^1.0.0` resolves through the `mod@npm:1.2.0` entry. Patterns can name
+  the dependency (`mod`), a range (`mod@^1.0.0`), or a declaring workspace
+  (`app/mod`).
 - `dependencies`, `devDependencies`, `optionalDependencies`, and
   `peerDependencies` all count.
 - Transitive packages and local links (`workspace:` and `link:` specifiers, or

@@ -185,6 +185,7 @@ pub(crate) struct Manifest {
     dev_dependencies: BTreeMap<String, String>,
     optional_dependencies: BTreeMap<String, String>,
     peer_dependencies: BTreeMap<String, String>,
+    resolutions: BTreeMap<String, String>,
     #[serde(deserialize_with = "crate::entrypoints::deserialize_exports")]
     pub(crate) exports: Option<Value>,
     pub(crate) module: Option<String>,
@@ -686,7 +687,8 @@ impl Project {
         let lockfile = self.lockfile(&manifest.dependency_names())?;
         let mut rows = Vec::new();
         for (name, kind, specifier) in manifest.dependencies() {
-            let resolution = lockfile.resolve(path, name, kind, specifier);
+            let resolution =
+                lockfile.resolve(path, manifest.name.as_deref(), name, kind, specifier);
             rows.push(WorkspaceDependency {
                 name: name.into(),
                 kind,
@@ -780,7 +782,8 @@ impl Project {
         manifest
             .dependencies()
             .filter_map(move |(name, kind, specifier)| {
-                let resolution = lockfile.resolve(path, name, kind, specifier);
+                let resolution =
+                    lockfile.resolve(path, manifest.name.as_deref(), name, kind, specifier);
                 if matches!(resolution, Resolution::Link(_)) || is_local(specifier) {
                     return None;
                 }
@@ -880,8 +883,16 @@ impl Project {
             }
             Err(error) => return Err(error).with_context(|| format!("read {}", path.display())),
         };
-        let yarn = YarnLockfile::parse(BufReader::new(file), |name| names.contains(name))
+        let mut yarn = YarnLockfile::parse(BufReader::new(file), |name| names.contains(name))
             .with_context(|| format!("parse {}", path.display()))?;
+        if let Some(root) = read_optional(&self.root.join("package.json"), json::<Manifest>)? {
+            yarn.overrides = root
+                .resolutions
+                .iter()
+                .filter_map(|(pattern, reference)| YarnOverride::parse(pattern, reference))
+                .filter(|resolution| names.contains(resolution.name.as_str()))
+                .collect();
+        }
         Ok(Lockfile::Yarn(yarn))
     }
 }
@@ -1172,6 +1183,68 @@ struct PnpmDependency {
 struct YarnLockfile {
     descriptors: HashMap<String, usize>,
     packages: Vec<YarnPackage>,
+    /// Root manifest `resolutions`, which change the descriptor a dependency
+    /// is locked under.
+    overrides: Vec<YarnOverride>,
+}
+
+/// A root `resolutions` entry such as `mod`, `mod@^1.0.0`, or `app/mod`.
+struct YarnOverride {
+    /// The dependent package name, for `from/name` patterns.
+    from: Option<String>,
+    /// The dependent package range, for `from@range/name` patterns.
+    from_range: Option<String>,
+    name: String,
+    range: Option<String>,
+    reference: String,
+}
+
+impl YarnOverride {
+    /// Parses a pattern with the `[from[@range]/]name[@range]` grammar yarn
+    /// uses. Glob patterns such as `**/name` are not valid and are skipped.
+    fn parse(pattern: &str, reference: &str) -> Option<Self> {
+        let (first, rest) = specifier(pattern)?;
+        let (from, (name, range)) = match rest.strip_prefix('/') {
+            Some(rest) => {
+                let (descriptor, rest) = specifier(rest)?;
+                if !rest.is_empty() {
+                    return None;
+                }
+                (Some(first), descriptor)
+            }
+            None if rest.is_empty() => (None, first),
+            None => return None,
+        };
+        let (from, from_range) = from.unzip();
+        Some(Self {
+            from: from.map(str::to_owned),
+            from_range: from_range.flatten().map(str::to_owned),
+            name: name.to_owned(),
+            range: range.map(str::to_owned),
+            reference: reference.to_owned(),
+        })
+    }
+
+    fn applies(&self, dependent: Option<(&str, &str)>, name: &str, specifier: &str) -> bool {
+        if self.name != name {
+            return false;
+        }
+        if let Some(range) = &self.range
+            && normalize_range(range) != normalize_range(specifier)
+        {
+            return false;
+        }
+        let Some(from) = &self.from else {
+            return true;
+        };
+        dependent.is_some_and(|(dependent, path)| {
+            dependent == from
+                && self
+                    .from_range
+                    .as_ref()
+                    .is_none_or(|range| *range == format!("workspace:{path}"))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -1189,8 +1262,10 @@ impl YarnLockfile {
         let mut lockfile = Self {
             descriptors: HashMap::new(),
             packages: Vec::new(),
+            overrides: Vec::new(),
         };
         let mut entry = false;
+        let mut berry = false;
         for line in source.lines() {
             let line = line?;
             let line = line.as_str();
@@ -1203,9 +1278,8 @@ impl YarnLockfile {
                     .with_context(|| format!("expected a yarn lockfile entry, found {line:?}"))?;
                 let index = lockfile.packages.len();
                 entry = false;
-                // Berry quotes the whole key; v1 quotes each descriptor.
-                for descriptor in key.split(',') {
-                    let descriptor = descriptor.trim().trim_matches('"');
+                berry |= key == "__metadata";
+                for descriptor in descriptors(key, berry) {
                     if descriptor_name(descriptor).is_some_and(&wanted) {
                         lockfile.descriptors.insert(descriptor.to_owned(), index);
                         entry = true;
@@ -1245,13 +1319,103 @@ impl YarnLockfile {
         Ok(lockfile)
     }
 
-    fn package(&self, name: &str, specifier: &str) -> Option<&YarnPackage> {
-        self.descriptors
-            .get(&format!("{name}@{specifier}"))
-            // Berry writes registry ranges with an explicit `npm:` protocol.
-            .or_else(|| self.descriptors.get(&format!("{name}@npm:{specifier}")))
+    /// Finds the package for a dependency declared by `dependent`, a
+    /// workspace's package name and path.
+    fn package(
+        &self,
+        dependent: Option<(&str, &str)>,
+        name: &str,
+        specifier: &str,
+    ) -> Option<&YarnPackage> {
+        // Berry locks an overridden dependency under the override's range.
+        let overridden = self
+            .overrides
+            .iter()
+            .find(|resolution| resolution.applies(dependent, name, specifier))
+            .map(|resolution| resolution.reference.as_str());
+        overridden
+            .into_iter()
+            .chain([specifier])
+            .find_map(|specifier| {
+                self.descriptors
+                    .get(&format!("{name}@{specifier}"))
+                    // Berry writes registry ranges with an explicit `npm:`
+                    // protocol.
+                    .or_else(|| self.descriptors.get(&format!("{name}@npm:{specifier}")))
+            })
             .map(|&index| &self.packages[index])
             .filter(|package| !package.version.is_empty() || package.workspace.is_some())
+    }
+}
+
+/// Splits a lockfile key into descriptors. Yarn v1 quotes each descriptor
+/// that needs it, so a quoted descriptor may contain commas, such as a
+/// tarball URL. Berry quotes the whole key and joins descriptors with `, `.
+fn descriptors(key: &str, berry: bool) -> Vec<&str> {
+    let mut descriptors = Vec::new();
+    let mut quoted = false;
+    let mut start = 0;
+    for (index, character) in key.char_indices() {
+        match character {
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                descriptors.push(&key[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    descriptors.push(&key[start..]);
+    descriptors
+        .into_iter()
+        .map(|descriptor| unquote(descriptor.trim()))
+        .flat_map(|descriptor| {
+            let parts: Vec<&str> = if berry {
+                descriptor.split(',').map(str::trim).collect()
+            } else {
+                vec![descriptor]
+            };
+            parts
+        })
+        .collect()
+}
+
+/// Reads one `name[@range]` specifier of a resolution pattern and returns
+/// the rest of the pattern.
+fn specifier(pattern: &str) -> Option<((&str, Option<&str>), &str)> {
+    let name_end = if let Some(scoped) = pattern.strip_prefix('@') {
+        let slash = scoped.find('/')? + 2;
+        slash
+            + pattern[slash..]
+                .find(['/', '@'])
+                .unwrap_or(pattern.len() - slash)
+    } else {
+        pattern.find(['/', '@']).unwrap_or(pattern.len())
+    };
+    let name = &pattern[..name_end];
+    if name.is_empty() || name.ends_with('/') || name.contains('*') {
+        return None;
+    }
+    let rest = &pattern[name_end..];
+    let Some(range) = rest.strip_prefix('@') else {
+        return Some(((name, None), rest));
+    };
+    let range_end = range.find('/').unwrap_or(range.len());
+    if range_end == 0 {
+        return None;
+    }
+    Some(((name, Some(&range[..range_end])), &range[range_end..]))
+}
+
+/// Adds the `npm:` protocol yarn gives registry ranges and tags.
+fn normalize_range(range: &str) -> std::borrow::Cow<'_, str> {
+    let path = ["./", "../", "/", "~/"]
+        .iter()
+        .any(|prefix| range.starts_with(prefix));
+    if path || range.contains(':') {
+        range.into()
+    } else {
+        format!("npm:{range}").into()
     }
 }
 
@@ -1280,10 +1444,20 @@ enum Resolution<'a> {
 }
 
 impl Lockfile {
-    fn resolve(&self, path: &str, name: &str, kind: &str, specifier: &str) -> Resolution<'_> {
+    /// Resolves a dependency of the workspace at `path`. `dependent` is the
+    /// workspace's package name, which yarn `resolutions` may match.
+    fn resolve(
+        &self,
+        path: &str,
+        dependent: Option<&str>,
+        name: &str,
+        kind: &str,
+        specifier: &str,
+    ) -> Resolution<'_> {
+        let dependent = dependent.map(|dependent| (dependent, path));
         match self {
             Self::None => Resolution::Missing,
-            Self::Yarn(lockfile) => match lockfile.package(name, specifier) {
+            Self::Yarn(lockfile) => match lockfile.package(dependent, name, specifier) {
                 Some(YarnPackage {
                     workspace: Some(target),
                     ..
@@ -1440,15 +1614,15 @@ importers:
 ";
         let lockfile = Lockfile::Pnpm(PnpmLockfile::parse(source)?);
         assert!(matches!(
-            lockfile.resolve(".", "react", "dependencies", "^19.0.0"),
+            lockfile.resolve(".", None, "react", "dependencies", "^19.0.0"),
             Resolution::Version("19.2.0")
         ));
         assert!(matches!(
-            lockfile.resolve(".", "shared", "dependencies", "workspace:*"),
+            lockfile.resolve(".", None, "shared", "dependencies", "workspace:*"),
             Resolution::Link(Link::Relative("packages/shared"))
         ));
         assert!(matches!(
-            lockfile.resolve(".", "pnpm", "dependencies", "12.26.0"),
+            lockfile.resolve(".", None, "pnpm", "dependencies", "12.26.0"),
             Resolution::Missing
         ));
         assert!(PnpmLockfile::parse(&format!("{source}---\n{{}}\n")).is_err());
@@ -1473,16 +1647,16 @@ react@^19.0.0:
         let lockfile = Lockfile::Yarn(YarnLockfile::parse(source.as_bytes(), |_| true)?);
         for range in ["^37.0.0", "^37.1.0"] {
             assert!(matches!(
-                lockfile.resolve(".", "@primer/react", "dependencies", range),
+                lockfile.resolve(".", None, "@primer/react", "dependencies", range),
                 Resolution::Version("37.2.0")
             ));
         }
         assert!(matches!(
-            lockfile.resolve(".", "react", "dependencies", "^19.0.0"),
+            lockfile.resolve(".", None, "react", "dependencies", "^19.0.0"),
             Resolution::Version("19.2.0")
         ));
         assert!(matches!(
-            lockfile.resolve(".", "react", "dependencies", "^18.0.0"),
+            lockfile.resolve(".", None, "react", "dependencies", "^18.0.0"),
             Resolution::Missing
         ));
         Ok(())
@@ -1512,15 +1686,69 @@ __metadata:
         let lockfile = Lockfile::Yarn(YarnLockfile::parse(source.as_bytes(), |_| true)?);
         for range in ["^37.0.0", "^37.1.0", "npm:^37.0.0"] {
             assert!(matches!(
-                lockfile.resolve(".", "@primer/react", "dependencies", range),
+                lockfile.resolve(".", None, "@primer/react", "dependencies", range),
                 Resolution::Version("37.3.0")
             ));
         }
         assert!(matches!(
-            lockfile.resolve("packages/app", "shared", "dependencies", "workspace:^"),
+            lockfile.resolve(
+                "packages/app",
+                None,
+                "shared",
+                "dependencies",
+                "workspace:^"
+            ),
             Resolution::Link(Link::Root("packages/shared"))
         ));
         Ok(())
+    }
+
+    #[test]
+    fn yarn_lockfile_keys_keep_commas_inside_quoted_descriptors() {
+        assert_eq!(
+            descriptors(r#""a@https://x.test/a.tgz?t=1,2", a@^1.0.0"#, false),
+            ["a@https://x.test/a.tgz?t=1,2", "a@^1.0.0"]
+        );
+        assert_eq!(
+            descriptors(r#""a@npm:^1.0.0, a@npm:^1.1.0""#, true),
+            ["a@npm:^1.0.0", "a@npm:^1.1.0"]
+        );
+    }
+
+    #[test]
+    fn yarn_resolutions_match_berry_patterns() {
+        let applies = |pattern: &str, dependent, name, specifier| {
+            YarnOverride::parse(pattern, "1.0.0")
+                .is_some_and(|resolution| resolution.applies(dependent, name, specifier))
+        };
+        assert!(applies("@scope/mod", None, "@scope/mod", "^1.0.0"));
+        assert!(applies(
+            "@scope/mod@^1.0.0",
+            None,
+            "@scope/mod",
+            "npm:^1.0.0"
+        ));
+        assert!(!applies("@scope/mod@^2.0.0", None, "@scope/mod", "^1.0.0"));
+        assert!(applies(
+            "@scope/app/mod",
+            Some(("@scope/app", "app")),
+            "mod",
+            "^1.0.0"
+        ));
+        assert!(!applies(
+            "@scope/app/mod",
+            Some(("other", "other")),
+            "mod",
+            "^1.0.0"
+        ));
+        assert!(!applies("@scope/app/mod", None, "mod", "^1.0.0"));
+        assert!(applies(
+            "root@workspace:./mod",
+            Some(("root", ".")),
+            "mod",
+            "^1.0.0"
+        ));
+        assert!(YarnOverride::parse("**/mod", "1.0.0").is_none());
     }
 
     #[cfg(unix)]

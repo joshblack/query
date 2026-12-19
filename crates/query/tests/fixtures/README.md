@@ -257,10 +257,10 @@ Package specs cover direct external dependencies and public entrypoints:
   and all workspaces. `list_workspace_packages` takes `args.workspace` and
   includes only that workspace's declarations. Both return `{ name, version }`
   rows sorted by name and then version. Identical rows appear once. Versions
-  come from the declaring workspace's npm or pnpm lockfile resolution, or from
-  the manifest's semver range when no resolution is available. Transitive
-  packages and local links (`workspace:` and `link:` specifiers, or lockfile
-  links) are not listed.
+  come from the declaring workspace's npm, pnpm, or yarn lockfile resolution,
+  or from the manifest's semver range when no resolution is available.
+  Transitive packages and local links (`workspace:` and `link:` specifiers, or
+  lockfile links) are not listed.
 - `list_package_entrypoints` takes `args.package` and `args.version`, and
   returns `{ subpath, moduleId }` rows in subpath order.
   Non-module targets are skipped and unresolvable ones are omitted.

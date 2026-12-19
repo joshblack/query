@@ -3,7 +3,8 @@
   "private": true,
   "dependencies": {
     "@primer/react": "^37.0.0",
-    "mod": "^1.0.0"
+    "mod": "^1.0.0",
+    "tar-mod": "https://example.com/tar-mod.tgz?targets=a,b"
   },
   "devDependencies": {
     "mod-test": "~4.0.0"

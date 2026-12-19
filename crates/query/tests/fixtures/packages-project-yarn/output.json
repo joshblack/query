@@ -10,5 +10,9 @@
   {
     "name": "mod-test",
     "version": "4.0.1"
+  },
+  {
+    "name": "tar-mod",
+    "version": "3.1.0"
   }
 ]
