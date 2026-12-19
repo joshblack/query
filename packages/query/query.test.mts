@@ -345,6 +345,28 @@ test("lists unresolved module and workspace entrypoint exports as rows", async (
   }
 });
 
+test("lists every SCSS rule with nested selectors and !important", async () => {
+  const result = await listStyleSelectors({
+    root: fixture("style-selectors-scss"),
+  });
+  expect(result.rows.map((row) => row.selector)).toStrictEqual([
+    ".wrap",
+    ".wrap [data-component='Button']",
+    ".wrap:hover",
+    ".wrap",
+  ]);
+  expect(result.rows[1]?.declarations).toMatchObject([
+    {
+      property: "color",
+      value: "red",
+      important: true,
+    },
+  ]);
+  expect(result.diagnostics).toStrictEqual([
+    "Stylesheet styles.scss:20: skipped @mixin block (Sass mixins and control flow are not expanded)",
+  ]);
+});
+
 test("links a used package export to its transitive component consumers", async () => {
   const root = fixture("package-export-dependents");
   const entrypoints = await listUsedPackageEntrypoints({

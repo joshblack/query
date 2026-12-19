@@ -260,7 +260,9 @@ export type CssClassUseKind = "element" | "component-prop";
 
 export interface CssDeclaration {
   property: string;
+  /** The value as written, without `!important`. */
   value: string;
+  important: boolean;
   span: Span;
 }
 
@@ -519,7 +521,7 @@ export declare function listProjectComponents(
 /** Trace a CSS Modules selector to JSX and find possible declaration overrides. */
 export declare function listStyleImpact(options: StyleImpactOptions): Promise<StyleImpactPage>;
 
-/** Find selectors in project `.css` and `.module.css` files. */
+/** Find rules in project `.css` and `.scss` files, or list every rule. */
 export declare function listStyleSelectors(options: StyleSelectorOptions): Promise<CssSelectorPage>;
 
 /** Lists the entrypoints of a package version that the project imports. */
@@ -1018,8 +1020,8 @@ export interface StyleOverride {
 export interface StyleSelectorOptions {
   /** The project directory, absolute or relative to the current working directory. */
   root: string;
-  /** Selector text as written in the stylesheet. */
-  selector: string;
+  /** Selector text as written in the stylesheet, with nested selectors resolved. Omit it to list every rule. */
+  selector?: string;
   /** Match selectors that contain the text instead of the exact selector. */
   contains?: boolean;
   /** Only search this project-relative directory. */

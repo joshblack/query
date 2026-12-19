@@ -1,0 +1,24 @@
+$gap: 4px;
+
+// Buttons inside a wrapper
+.wrap {
+  padding: $gap;
+
+  [data-component='Button'] {
+    color: red !important;
+  }
+
+  &:hover {
+    color: blue;
+  }
+
+  @include breakpoint(md) {
+    display: none;
+  }
+}
+
+@mixin focus-ring {
+  &:focus {
+    outline: none;
+  }
+}

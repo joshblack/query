@@ -77,8 +77,8 @@ To learn more, check out the [docs](./docs/AGENTS.md):
   [components](./docs/references/components.md), and
   [packages](./docs/references/packages.md), including dependencies resolved
   from npm and pnpm lockfiles
-- [CSS Modules](./docs/references/styles.md), including supported class uses
-  and how to read possible overrides
+- [Styles](./docs/references/styles.md), including the SCSS that Query reads,
+  supported CSS Modules class uses, and how to read possible overrides
 
 ### Find what to test after changing components
 
@@ -111,6 +111,25 @@ const { rows } = await listWorkspaceEntrypointExportDependents({
   imported: "limit",
 });
 ```
+
+### Find CSS and SCSS rules
+
+List rules in `.css` and `.scss` files by selector, or omit `selector` to list
+every rule. Nested rules match by their full selector.
+
+```ts
+import { listStyleSelectors } from "@joshblack/query";
+
+const { rows, diagnostics } = await listStyleSelectors({
+  root: "/path/to/project",
+  selector: "[data-component='Button']",
+  contains: true,
+});
+```
+
+Each row has the selector's declarations, including whether each one is
+`!important`. `diagnostics` lists the stylesheets and Sass blocks that Query
+skipped.
 
 ### Trace a CSS Modules selector
 
