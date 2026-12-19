@@ -170,7 +170,7 @@ pub(crate) fn impact_rows(
     let mut pending = VecDeque::new();
     let mut seen = BTreeSet::new();
     let mut best = BTreeMap::new();
-    let mut hops = Vec::new();
+    let mut hops = Vec::<Hop<'_>>::new();
     for target in targets {
         let demand = Demand {
             inputs: vec![prop],
@@ -186,12 +186,18 @@ pub(crate) fn impact_rows(
             demand.fallback.max(Outcome::Possible)
         };
         if trace.is_some() && outcome != Outcome::Excluded {
-            let score = (outcome, degree);
+            let outside = trace.is_some_and(|index: usize| hops[index].outside);
+            let score = (outcome, degree, outside);
             let candidate = (score, trace, demand.inputs.len());
             let entry = best.entry(target.clone()).or_insert(candidate);
             if score < entry.0 {
                 *entry = candidate;
             }
+        }
+        // Outside sites are direct only, even when the owner shares a name
+        // with a component.
+        if trace.is_some_and(|index| hops[index].outside) {
+            continue;
         }
         let Some(usage) = graph.get(&target) else {
             continue;
@@ -219,7 +225,7 @@ pub(crate) fn impact_rows(
                     steps,
                 } = transfer(&demand, &site.attributes, value);
                 if (next.inputs.is_empty() && next.fallback == Outcome::Excluded)
-                    || !seen.insert((caller.clone(), next.clone()))
+                    || !seen.insert((caller.clone(), next.clone(), site.outside))
                 {
                     continue;
                 }
@@ -236,11 +242,10 @@ pub(crate) fn impact_rows(
         }
     }
     let mut rows = Vec::new();
-    for (target, ((outcome, degree), mut trace, mut choice)) in best {
+    for (target, ((outcome, degree, outside), mut trace, mut choice)) in best {
         let ValueOrigin::Module(path, binding) = target else {
             continue;
         };
-        let outside = trace.is_some_and(|index| hops[index].outside);
         let mut prop_trace = Vec::with_capacity(degree);
         while let Some(index) = trace {
             let hop = &hops[index];

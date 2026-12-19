@@ -979,6 +979,69 @@ const panel = <Panel />;
 }
 
 #[test]
+fn outside_sites_do_not_expand_through_merged_namespaces() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let project = jsx_site_project(root.path())?;
+    write_files(
+        root.path(),
+        &[(
+            "edge.tsx",
+            r#"import { Avatar } from "@fixture/ui";
+
+export function Box() {
+  return <div />;
+}
+
+namespace Box {
+  export const example = <Avatar size="small" />;
+}
+
+export function App() {
+  return <Box />;
+}
+"#,
+        )],
+    )?;
+
+    // `Box` only renders `Avatar` outside its body, so `App` is not affected.
+    assert_eq!(
+        impact_rows(&project, "Avatar")?,
+        [
+            ("Box".to_owned(), 1, 8, true),
+            ("items".to_owned(), 1, 6, true),
+        ]
+    );
+
+    let report = export_impact(&project, "Avatar", None)?;
+    let mut sites: Vec<_> = report
+        .sites
+        .rows
+        .iter()
+        .map(|site| (site.binding.as_str(), site.degree, site.span.start.line))
+        .collect();
+    sites.sort_unstable();
+    assert_eq!(sites, [("Box", 1, 8), ("items", 1, 6)]);
+
+    let traced = project.list_component_impact_with_filter(
+        "Avatar",
+        Some("@fixture/ui"),
+        Some(query::ComponentPropFilter::Value {
+            prop: "size",
+            value: "small",
+        }),
+        Pagination::default(),
+    )?;
+    let bindings: Vec<_> = traced
+        .page
+        .rows
+        .iter()
+        .map(|row| (row.binding.as_str(), row.degree))
+        .collect();
+    assert_eq!(bindings, [("Box", 1)]);
+    Ok(())
+}
+
+#[test]
 fn member_sites_do_not_load_installed_root_styles() -> Result<()> {
     let root = tempfile::tempdir()?;
     fs::create_dir(root.path().join(".git"))?;

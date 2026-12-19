@@ -600,7 +600,8 @@ render(<Button />); // binding: ""
 - `id` is built from that binding, but it does not identify a component, so
   component queries such as `props` do not accept it.
 - These rows always have `degree` 1. Renders of the containing binding are not
-  followed, because it is not a detected component. JSX outside components
+  followed, even when a component has the same name (such as a namespace
+  merged with a component). JSX outside components
   that renders an affected component, not the target, is not reported.
 
 ## `listComponentImpacts`

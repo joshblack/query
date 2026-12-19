@@ -577,12 +577,19 @@ impl Project {
             if targets.contains(&target)
                 || reached
                     .get(&target)
-                    .is_some_and(|&(existing, _, _)| existing <= (degree, possible))
+                    .is_some_and(|&(existing, _, was_outside)| {
+                        (existing, was_outside) <= ((degree, possible), outside)
+                    })
             {
                 continue;
             }
             reached.insert(target.clone(), ((degree, possible), span, outside));
-            if transitive && let Some(usage) = graph.get(&target) {
+            // Outside sites are direct only, even when the owner shares a
+            // name with a component.
+            if transitive
+                && !outside
+                && let Some(usage) = graph.get(&target)
+            {
                 for ((path, binding), sites) in &usage.consumers {
                     let Some(site) = sites.downstream().next() else {
                         continue;
@@ -742,7 +749,7 @@ impl Project {
             }
         }
 
-        let mut seen = BTreeMap::<(String, String), (usize, bool)>::new();
+        let mut seen = BTreeMap::<(String, String), (usize, bool, bool)>::new();
         let mut component_rows = BTreeMap::new();
         let mut site_rows = BTreeMap::new();
         while let Some((
@@ -761,7 +768,7 @@ impl Project {
                 continue;
             };
             let key = (path.clone(), binding.clone());
-            let current = (degree, possible);
+            let current = (degree, possible, outside);
             let is_best = seen.get(&key).is_none_or(|&existing| current < existing);
             if is_best {
                 seen.insert(key.clone(), current);
@@ -818,7 +825,10 @@ impl Project {
                 }
                 _ => {}
             }
-            if is_best && let Some(usage) = graph.get(&ValueOrigin::Module(path, binding)) {
+            if is_best
+                && !outside
+                && let Some(usage) = graph.get(&ValueOrigin::Module(path, binding))
+            {
                 for ((consumer_path, consumer_binding), sites) in &usage.consumers {
                     for site in sites.downstream() {
                         pending.push_back((
