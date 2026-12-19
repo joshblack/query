@@ -187,6 +187,7 @@ const workspaces = JSON.parse(
 | [`query package export list`](#query-package-export-list)                           | List package exports detected in project usage                                          |
 | [`query package export dependent list`](#query-package-export-dependent-list)       | List workspaces, modules, and components that use an export, following local re-exports |
 | [`query package export impact list`](#query-package-export-impact-list)             | Report exact-export dependents, JSX impact, sites, and scan coverage                    |
+| [`query package usage list`](#query-package-usage-list)                             | List every import binding and JSX site of packages that match names or globs            |
 | [`query package dependent list`](#query-package-dependent-list)                     | List workspaces and modules that depend on a package                                    |
 | [`query package import-dependent list`](#query-package-import-dependent-list)       | List modules and components that reference a package export                             |
 | [`query batch export impact list`](#query-batch-export-impact-list)                   | Run exact-export impact reports across repositories                                     |
@@ -2294,6 +2295,253 @@ query package export impact list @fixture/ui 1.0.0 ./controls Button --page 1 --
     "page": 1,
     "pageSize": 1
   }
+}
+```
+
+#### `query package usage list`
+
+List every import binding and JSX site of the packages that match names or glob
+patterns, using one project analysis.
+
+```text
+query package usage list [OPTIONS] <PACKAGES>...
+```
+
+| Argument or option | Description                                                              |
+| :----------------- | :----------------------------------------------------------------------- |
+| `<PACKAGES>...`    | Package names or glob patterns, such as `@primer/react` or `'@primer/*'` |
+
+The output has two arrays. `imports` has one row per import binding, with the
+package, version, public subpath, imported name, local name, `importKind`
+(`value` or `type`, including inline `type` bindings), and the binding's span.
+`sites` has every JSX site that renders a value imported from a matching
+package, with the full tag in `tagName`, its attributes, and `direct-render` or
+`outside-component` evidence.
+
+Patterns match package names, so `'@primer/*'` matches `@primer/react` but not
+a deep import's subpath. Quote patterns so the shell does not expand them. The
+version is the one installed nearest to the module, or otherwise the version
+its workspace resolves from the lockfile. A workspace package has its
+`package.json` version. The version is `null` when none of these is known.
+Only static import declarations count, and sites must render the imported
+binding directly. Use
+[`query package export impact list`](#query-package-export-impact-list) to
+follow local re-exports and wrappers for one export.
+
+<!-- fixture: package-usage -->
+
+```bash
+query package usage list @fixture/ui @fixture/icons
+```
+
+```json
+{
+  "imports": [
+    {
+      "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+      "path": "packages/app/menu.tsx",
+      "package": "@fixture/ui",
+      "version": "1.2.0",
+      "subpath": ".",
+      "imported": "ActionList",
+      "localName": "ActionList",
+      "importKind": "value",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 10
+        },
+        "end": {
+          "line": 1,
+          "column": 20
+        }
+      }
+    },
+    {
+      "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+      "path": "packages/app/menu.tsx",
+      "package": "@fixture/ui",
+      "version": "1.2.0",
+      "subpath": ".",
+      "imported": "Button",
+      "localName": "PrimaryButton",
+      "importKind": "value",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 22
+        },
+        "end": {
+          "line": 1,
+          "column": 45
+        }
+      }
+    },
+    {
+      "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+      "path": "packages/app/menu.tsx",
+      "package": "@fixture/ui",
+      "version": "1.2.0",
+      "subpath": ".",
+      "imported": "ButtonProps",
+      "localName": "ButtonProps",
+      "importKind": "type",
+      "span": {
+        "start": {
+          "line": 1,
+          "column": 47
+        },
+        "end": {
+          "line": 1,
+          "column": 63
+        }
+      }
+    },
+    {
+      "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+      "path": "packages/app/menu.tsx",
+      "package": "@fixture/icons",
+      "version": "3.0.1",
+      "subpath": ".",
+      "imported": "*",
+      "localName": "Icons",
+      "importKind": "value",
+      "span": {
+        "start": {
+          "line": 2,
+          "column": 8
+        },
+        "end": {
+          "line": 2,
+          "column": 18
+        }
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "c_dvDqfnvgy4MhVVj5C11lj0bBedj6k6Ca4",
+      "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+      "path": "packages/app/menu.tsx",
+      "binding": "Menu",
+      "package": "@fixture/ui",
+      "version": "1.2.0",
+      "subpath": ".",
+      "imported": "ActionList",
+      "localName": "ActionList",
+      "tagName": "ActionList.Item",
+      "evidence": "direct-render",
+      "span": {
+        "start": {
+          "line": 7,
+          "column": 7
+        },
+        "end": {
+          "line": 7,
+          "column": 35
+        }
+      },
+      "attributes": [
+        {
+          "name": "disabled",
+          "value": true,
+          "span": {
+            "start": {
+              "line": 7,
+              "column": 24
+            },
+            "end": {
+              "line": 7,
+              "column": 32
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "c_dvDqfnvgy4MhVVj5C11lj0bBedj6k6Ca4",
+      "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+      "path": "packages/app/menu.tsx",
+      "binding": "Menu",
+      "package": "@fixture/ui",
+      "version": "1.2.0",
+      "subpath": ".",
+      "imported": "Button",
+      "localName": "PrimaryButton",
+      "tagName": "PrimaryButton",
+      "evidence": "direct-render",
+      "span": {
+        "start": {
+          "line": 8,
+          "column": 7
+        },
+        "end": {
+          "line": 8,
+          "column": 35
+        }
+      },
+      "attributes": [
+        {
+          "spread": "props",
+          "span": {
+            "start": {
+              "line": 8,
+              "column": 22
+            },
+            "end": {
+              "line": 8,
+              "column": 32
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "c_dvDqfnvgy4MhVVj5C11lj0twpmNOYL10Q",
+      "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+      "path": "packages/app/menu.tsx",
+      "binding": "icon",
+      "package": "@fixture/icons",
+      "version": "3.0.1",
+      "subpath": ".",
+      "imported": "CheckIcon",
+      "localName": "CheckIcon",
+      "tagName": "Icons.CheckIcon",
+      "evidence": "outside-component",
+      "span": {
+        "start": {
+          "line": 13,
+          "column": 21
+        },
+        "end": {
+          "line": 13,
+          "column": 50
+        }
+      },
+      "attributes": [
+        {
+          "name": "size",
+          "value": {
+            "expression": "16",
+            "literal": {
+              "kind": "number",
+              "value": 16
+            }
+          },
+          "span": {
+            "start": {
+              "line": 13,
+              "column": 38
+            },
+            "end": {
+              "line": 13,
+              "column": 47
+            }
+          }
+        }
+      ]
+    }
+  ]
 }
 ```
 

@@ -23,6 +23,7 @@ not a prerequisite for every operation.
 | Find what to test after changing several components                | [Component impact](references/components.md#listcomponentimpacts)                      |
 | Find CSS selectors, trace CSS Modules class use, or find possible `className` and `style` overrides | [Styles](references/styles.md)                    |
 | Find package versions and exports, or trace exact export impact    | [Packages](references/packages.md)                                                      |
+| List every import and JSX site of a set of packages in one call    | [Package usage](references/packages.md#listpackageusage)                                |
 | Interpret an error or a `diagnostics` entry                        | [Queries](references/queries.md#errors-and-diagnostics)                                 |
 
 ## Execution rules

@@ -20,6 +20,7 @@ the project declares.
 | Which modules import one export directly?                   | [`listPackageImportDependents`](#listpackageimportdependents)            |
 | Which entrypoints and exports does the project actually use? | [`listUsedPackageEntrypoints`](#listusedpackageentrypoints), [`listUsedPackageExports`](#listusedpackageexports) |
 | What uses an export, including through local re-exports?    | [`listPackageExportDependents`](#listpackageexportdependents)            |
+| Where is every export of one or more packages imported and rendered? | [`listPackageUsage`](#listpackageusage)                         |
 
 ## How versions match
 
@@ -568,3 +569,66 @@ Use strict mode in automation when a partial scan must not pass silently.
 
 Packages without an `exports` map also support legacy root and deep imports.
 The query throws for a package version linked to a workspace.
+
+## `listPackageUsage`
+
+Lists every import binding and JSX site of the packages that match `packages`,
+using one project analysis. Use it to index all the usage of a package family,
+instead of calling `listPackageExportImpact` once for each export.
+
+```ts
+const { imports, sites, diagnostics } = await listPackageUsage({
+  root,
+  packages: ["@primer/*", "@github-ui/*"],
+});
+```
+
+`packages` contains package names or glob patterns. `*` matches within one
+path segment, so `@primer/*` matches `@primer/react` and `@primer/octicons-react`.
+The result is not paginated.
+
+`imports` has one row for each import binding:
+
+```json
+{
+  "moduleId": "m_dvDqfnvgy4MhVVj5C11lj0",
+  "path": "packages/app/menu.tsx",
+  "package": "@fixture/ui",
+  "version": "1.2.0",
+  "subpath": ".",
+  "imported": "Button",
+  "localName": "PrimaryButton",
+  "importKind": "value",
+  "span": { "start": { "line": 1, "column": 22 }, "end": { "line": 1, "column": 45 } }
+}
+```
+
+- `imported` is the exported name, `default`, or `*` for a namespace import.
+- `importKind` is `type` for `import type { X }` and for an inline
+  `import { type X }` binding.
+- `span` covers the binding (`Button as PrimaryButton`), not the whole
+  declaration.
+
+`sites` has one row for each JSX element that renders a value binding from a
+matching package. It has the same `tagName`, `evidence`, and `attributes` as
+[`listPackageExportImpact`](#listpackageexportimpact) sites:
+
+- `<ActionList.Item>` has `tagName: "ActionList.Item"` and `imported: "ActionList"`.
+- `<Icons.CheckIcon>` (from `import * as Icons`) has `imported: "CheckIcon"`.
+- `evidence` is `direct-render` inside a component, or `outside-component`.
+
+`version` is the version that the module resolves: the nearest installed copy,
+otherwise the version that the module's workspace declares (pinned from the
+lockfile when there is one). A workspace package uses its `package.json`
+version. `version` is `null` when it is unknown.
+
+Limits:
+
+- Only static `import` declarations count. Side-effect imports, `export ... from`,
+  dynamic `import()`, and `require()` do not.
+- Sites must render an imported binding directly. Local re-exports and
+  wrappers are not followed. Use
+  [`listPackageExportImpact`](#listpackageexportimpact) to trace one export
+  through them.
+- `diagnostics` lists modules that the query skipped, such as files with
+  syntax errors.
