@@ -352,6 +352,11 @@ fn resolves_unlocked_workspace_dependencies_to_the_workspace_version() -> Result
                 r#"{"name":"protocol","dependencies":{"@fixture/shared":"workspace:*"}}"#,
             ),
             (
+                "packages/other/package.json",
+                r#"{"name":"other","dependencies":{"@fixture/shared":"^2.0.0"}}"#,
+            ),
+            ("packages/other/c.ts", "import {c} from '@fixture/shared'"),
+            (
                 "packages/star/a.ts",
                 "import {a} from '@fixture/shared'\nimport {e} from '@fixture/ext'",
             ),
@@ -376,6 +381,7 @@ fn resolves_unlocked_workspace_dependencies_to_the_workspace_version() -> Result
     assert_eq!(
         versions,
         [
+            ("packages/other/c.ts", "@fixture/shared", Some("^2.0.0")),
             ("packages/protocol/b.ts", "@fixture/shared", Some("0.4.0")),
             ("packages/star/a.ts", "@fixture/shared", Some("0.4.0")),
             ("packages/star/a.ts", "@fixture/ext", Some("^2.0.0")),

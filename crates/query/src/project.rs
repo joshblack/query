@@ -897,15 +897,23 @@ impl Project {
 
     /// The manifest version of the workspace named `name`, for a dependency
     /// that the lockfile does not resolve. Package managers link a workspace
-    /// for a range such as `*`, so its version is a better answer than the
-    /// range. Aliases (`npm:other@1`) name a different package.
+    /// whose version satisfies the declared range, such as `*`, so its
+    /// version is a better answer than the range. A range that the workspace
+    /// does not satisfy, or an alias (`npm:other@1`), refers to another copy.
     fn unlocked_workspace_version(&self, name: &str, specifier: &str) -> Result<Option<String>> {
-        if specifier.starts_with("npm:") {
-            return Ok(None);
-        }
-        Ok(self
+        let Some(version) = self
             .workspace_named(name)?
-            .and_then(|(_, manifest)| manifest.version.clone()))
+            .and_then(|(_, manifest)| manifest.version.clone())
+        else {
+            return Ok(None);
+        };
+        let range = specifier.trim();
+        let satisfied = matches!(range, "" | "*")
+            || nodejs_semver::Range::parse(range)
+                .ok()
+                .zip(nodejs_semver::Version::parse(&version).ok())
+                .is_some_and(|(range, version)| range.satisfies_with_prerelease(&version, true));
+        Ok(satisfied.then_some(version))
     }
 
     /// The workspace whose manifest declares `name`.

@@ -620,7 +620,7 @@ matching package. It has the same `tagName`, `evidence`, and `attributes` as
 `version` is the version that the module resolves: the nearest installed copy,
 otherwise the version that the module's workspace declares (pinned from the
 lockfile when there is one). A workspace package uses its `package.json`
-version, even when a workspace declares it with a range such as `*`. `version`
+version when the declared range, such as `*`, includes that version. `version`
 is `null` when it is unknown.
 
 Limits:

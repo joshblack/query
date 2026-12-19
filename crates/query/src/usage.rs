@@ -384,6 +384,7 @@ impl Versions<'_> {
                 break version.clone();
             }
             if let Some((_, manifest)) = self.project.package_in(current, package)? {
+                pending.push(key);
                 break manifest.version;
             }
             pending.push(key);
@@ -396,5 +397,42 @@ impl Versions<'_> {
             self.installed.insert(key, found.clone());
         }
         Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn caches_the_directory_that_has_the_installed_package() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::write(root.path().join("package.json"), "{}")?;
+        let package = root.path().join("node_modules/@fixture/ui");
+        fs::create_dir_all(&package)?;
+        fs::write(
+            package.join("package.json"),
+            r#"{"name":"@fixture/ui","version":"1.0.0"}"#,
+        )?;
+        let project = Project::open(root.path())?;
+        let mut versions = Versions {
+            project: &project,
+            declared: HashMap::new(),
+            installed: HashMap::new(),
+            workspaces: None,
+        };
+        assert_eq!(
+            versions.version("a.tsx", "@fixture/ui")?.as_deref(),
+            Some("1.0.0")
+        );
+        assert_eq!(
+            versions
+                .installed
+                .get(&(".".to_owned(), "@fixture/ui".to_owned())),
+            Some(&Some("1.0.0".to_owned()))
+        );
+        Ok(())
     }
 }
