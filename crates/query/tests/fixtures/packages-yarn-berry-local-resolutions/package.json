@@ -1,0 +1,9 @@
+{
+  "name": "root",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "resolutions": {
+    "via-portal": "portal:./vendor/portal",
+    "via-link": "link:./vendor/link"
+  }
+}

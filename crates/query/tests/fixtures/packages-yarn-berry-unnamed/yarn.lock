@@ -1,0 +1,22 @@
+__metadata:
+  version: 8
+
+"root-workspace-0b6124@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "root-workspace-0b6124@workspace:."
+
+"app-alias@workspace:packages/app, app-7f127f@workspace:packages/app":
+  version: 0.0.0-use.local
+  resolution: "app-7f127f@workspace:packages/app"
+
+"root-file@file:./root.tgz::locator=root-workspace-0b6124%40workspace%3A.":
+  version: 1.0.0
+  resolution: "root-file@file:./root.tgz"
+
+"local-file@file:./local.tgz::locator=app-7f127f%40workspace%3Apackages%2Fapp":
+  version: 2.0.0
+  resolution: "local-file@file:./local.tgz"
+
+"patched@patch:patched@npm%3A1.0.0#./fix.patch::locator=app-7f127f%40workspace%3Apackages%2Fapp":
+  version: 1.0.1
+  resolution: "patched@patch:patched@npm%3A1.0.0#./fix.patch"

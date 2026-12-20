@@ -1,0 +1,7 @@
+# yarn lockfile v1
+
+other@^2.0.0:
+  version "2.3.0"
+
+shared@^2.0.0:
+  version "2.4.0"

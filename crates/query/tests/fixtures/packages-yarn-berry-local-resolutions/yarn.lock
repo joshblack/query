@@ -1,0 +1,18 @@
+__metadata:
+  version: 8
+
+"root@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "root@workspace:."
+
+"app@workspace:packages/app":
+  version: 0.0.0-use.local
+  resolution: "app@workspace:packages/app"
+
+"via-portal@portal:./vendor/portal::locator=root%40workspace%3A.":
+  version: 1.2.3
+  resolution: "via-portal@portal:./vendor/portal::locator=root%40workspace%3A."
+
+"via-link@link:./vendor/link::locator=root%40workspace%3A.":
+  version: 0.0.0
+  resolution: "via-link@link:./vendor/link::locator=root%40workspace%3A."

@@ -409,6 +409,11 @@ project = "fluent-ui"
 args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]
 
 [[workload]]
+name = "fluent-ui/package-list"
+project = "fluent-ui"
+args = ["package", "list", "--page", "1"]
+
+[[workload]]
 name = "kibana/component-reuse"
 project = "kibana"
 args = ["component", "reuse", "list", "--page", "1", "--per-page", "25"]

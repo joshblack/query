@@ -1,0 +1,14 @@
+[
+  {
+    "name": "local-file",
+    "version": "2.0.0"
+  },
+  {
+    "name": "patched",
+    "version": "1.0.1"
+  },
+  {
+    "name": "root-file",
+    "version": "1.0.0"
+  }
+]

@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "workspaces": ["packages/*"],
+  "dependencies": {
+    "shared": "^1.0.0",
+    "other": "^2.0.0"
+  }
+}

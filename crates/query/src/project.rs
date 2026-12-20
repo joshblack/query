@@ -974,6 +974,18 @@ impl Project {
         if let Some(root) = read_optional(&self.root.join("package.json"), json::<Manifest>)? {
             yarn.apply_root(root, |name| names.contains(name));
         }
+        if !yarn.berry {
+            for workspace in self.manifests() {
+                let (_, manifest) = workspace?;
+                if let (Some(name), Some(version)) = (&manifest.name, &manifest.version)
+                    && names.contains(name.as_str())
+                {
+                    yarn.workspace_versions
+                        .entry(name.clone())
+                        .or_insert_with(|| version.clone());
+                }
+            }
+        }
         Ok(Lockfile::Yarn(yarn))
     }
 }
@@ -1264,6 +1276,8 @@ struct PnpmDependency {
 struct YarnLockfile {
     descriptors: HashMap<String, usize>,
     packages: Vec<YarnPackage>,
+    workspace_names: HashMap<String, String>,
+    workspace_versions: HashMap<String, String>,
     /// Root manifest `resolutions`, which change the descriptor a dependency
     /// is locked under.
     overrides: Vec<YarnOverride>,
@@ -1348,12 +1362,15 @@ impl YarnLockfile {
         let mut lockfile = Self {
             descriptors: HashMap::new(),
             packages: Vec::new(),
+            workspace_names: HashMap::new(),
+            workspace_versions: HashMap::new(),
             overrides: Vec::new(),
             // Berry's name for an unnamed root workspace.
             root: "root-workspace-0b6124".to_owned(),
             berry: false,
         };
         let mut entry = false;
+        let mut workspace_entry = false;
         let mut berry = false;
         for line in source.lines() {
             let line = line?;
@@ -1367,9 +1384,15 @@ impl YarnLockfile {
                     .with_context(|| format!("expected a yarn lockfile entry, found {line:?}"))?;
                 let index = lockfile.packages.len();
                 entry = false;
+                workspace_entry = false;
                 berry |= key == "__metadata";
                 for descriptor in descriptors(key, berry) {
-                    if descriptor_name(descriptor).is_some_and(&wanted) {
+                    let name = descriptor_name(descriptor);
+                    workspace_entry |= berry
+                        && name.is_some_and(|name| {
+                            descriptor[name.len()..].starts_with("@workspace:")
+                        });
+                    if name.is_some_and(&wanted) {
                         lockfile.descriptors.insert(descriptor.to_owned(), index);
                         entry = true;
                     }
@@ -1379,9 +1402,9 @@ impl YarnLockfile {
                 }
                 continue;
             }
-            let Some(package) = lockfile.packages.last_mut().filter(|_| entry) else {
+            if !entry && !workspace_entry {
                 continue;
-            };
+            }
             // Entry fields use two spaces; nested fields, such as an entry's
             // dependencies, use more.
             let Some(field) = line
@@ -1395,6 +1418,17 @@ impl YarnLockfile {
                 None => field.split_once(' ').unwrap_or((field, "")),
             };
             let value = unquote(value.trim());
+            if workspace_entry
+                && name == "resolution"
+                && let Some((workspace, path)) = value.split_once("@workspace:")
+            {
+                lockfile
+                    .workspace_names
+                    .insert(path.to_owned(), workspace.to_owned());
+            }
+            let Some(package) = lockfile.packages.last_mut().filter(|_| entry) else {
+                continue;
+            };
             match name {
                 "version" => value.clone_into(&mut package.version),
                 "resolution" => {
@@ -1437,9 +1471,13 @@ impl YarnLockfile {
         specifier: &str,
     ) -> Option<&YarnPackage> {
         let workspace = if path == "." {
-            Some(self.root.as_str())
+            Some(
+                self.workspace_names
+                    .get(path)
+                    .map_or(self.root.as_str(), String::as_str),
+            )
         } else {
-            dependent
+            dependent.or_else(|| self.workspace_names.get(path).map(String::as_str))
         };
         // Berry locks an overridden dependency under the override's range,
         // bound to the root workspace.
@@ -1456,7 +1494,12 @@ impl YarnLockfile {
             .map(|resolution| {
                 (
                     resolution.reference.as_str(),
-                    Some((self.root.as_str(), ".")),
+                    Some((
+                        self.workspace_names
+                            .get(".")
+                            .map_or(self.root.as_str(), String::as_str),
+                        ".",
+                    )),
                 )
             });
         overridden
@@ -1478,11 +1521,14 @@ impl YarnLockfile {
     }
 }
 
-/// Berry binds `file:` ranges, including bare relative paths, and `patch:`
-/// ranges to the workspace that declares them, such as
+/// Berry binds `file:`, `patch:`, `portal:` and `link:` ranges, including bare
+/// relative paths, to the workspace that declares them, such as
 /// `file:./mod.tgz::locator=root%40workspace%3A.`.
 fn bind_range(range: &str, (workspace, path): (&str, &str)) -> Option<String> {
-    let range = if range.starts_with("file:") || range.starts_with("patch:") {
+    let range = if ["file:", "patch:", "portal:", "link:"]
+        .iter()
+        .any(|prefix| range.starts_with(prefix))
+    {
         range.to_owned()
     } else if ["./", "../", "/"]
         .iter()
@@ -1624,6 +1670,16 @@ impl Lockfile {
                     ..
                 }) => Resolution::Link(Link::Root(target)),
                 Some(package) => Resolution::Version(&package.version),
+                None if !lockfile.berry => lockfile
+                    .workspace_versions
+                    .get(name)
+                    .filter(|version| {
+                        nodejs_semver::Range::parse(specifier.trim())
+                            .ok()
+                            .zip(nodejs_semver::Version::parse(version).ok())
+                            .is_some_and(|(range, version)| range.satisfies(&version))
+                    })
+                    .map_or(Resolution::Missing, |version| Resolution::Version(version)),
                 None => Resolution::Missing,
             },
             Self::Npm(lockfile) => {
