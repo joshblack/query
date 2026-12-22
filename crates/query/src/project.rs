@@ -799,7 +799,7 @@ impl Project {
                         Resolution::Missing
                             if matches!(lockfile, Lockfile::Yarn(yarn) if !yarn.berry) =>
                         {
-                            self.unlocked_workspace_version(name, specifier)?
+                            self.unlocked_workspace_version(name, specifier, true)?
                                 .unwrap_or_else(|| specifier.to_owned())
                         }
                         _ => specifier.to_owned(),
@@ -893,7 +893,11 @@ impl Project {
                     }
                 } else if let Resolution::Version(version) = resolution {
                     Some(version.to_owned())
-                } else if let Some(version) = self.unlocked_workspace_version(name, specifier)? {
+                } else if let Some(version) = self.unlocked_workspace_version(
+                    name,
+                    specifier,
+                    matches!(&lockfile, Lockfile::Yarn(yarn) if !yarn.berry),
+                )? {
                     Some(version)
                 } else {
                     Some(specifier.to_owned())
@@ -914,7 +918,12 @@ impl Project {
     /// whose version satisfies the declared range, such as `*`, so its
     /// version is a better answer than the range. A range that the workspace
     /// does not satisfy, or an alias (`npm:other@1`), refers to another copy.
-    fn unlocked_workspace_version(&self, name: &str, specifier: &str) -> Result<Option<String>> {
+    fn unlocked_workspace_version(
+        &self,
+        name: &str,
+        specifier: &str,
+        yarn_v1: bool,
+    ) -> Result<Option<String>> {
         let Some(version) = self
             .workspace_named(name)?
             .and_then(|(_, manifest)| manifest.version.clone())
@@ -922,11 +931,15 @@ impl Project {
             return Ok(None);
         };
         let range = specifier.trim();
-        let satisfied = matches!(range, "" | "*")
-            || nodejs_semver::Range::parse(range)
-                .ok()
-                .zip(nodejs_semver::Version::parse(&version).ok())
-                .is_some_and(|(range, version)| range.satisfies(&version));
+        let satisfied = (!yarn_v1 && matches!(range, "" | "*"))
+            || nodejs_semver::Range::parse(if yarn_v1 && range.is_empty() {
+                "*"
+            } else {
+                range
+            })
+            .ok()
+            .zip(nodejs_semver::Version::parse(&version).ok())
+            .is_some_and(|(range, version)| range.satisfies(&version));
         Ok(satisfied.then_some(version))
     }
 
@@ -1999,6 +2012,82 @@ importers:
                 },
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_workspace_fallback_requires_semver_compatible_ranges() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "stable", "prerelease", "invalid"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"dependencies":{"stable":"*","prerelease":"*","invalid":"*"}}"#,
+        )?;
+        fs::write(
+            root.join("packages/stable/package.json"),
+            r#"{"name":"stable","version":"1.2.3"}"#,
+        )?;
+        fs::write(
+            root.join("packages/prerelease/package.json"),
+            r#"{"name":"prerelease","version":"1.2.3-beta.1"}"#,
+        )?;
+        fs::write(
+            root.join("packages/invalid/package.json"),
+            r#"{"name":"invalid","version":"not-a-version"}"#,
+        )?;
+        fs::write(root.join("yarn.lock"), "# yarn lockfile v1\n")?;
+        let project = Project::open(root)?;
+
+        for range in ["", "*"] {
+            assert_eq!(
+                project.unlocked_workspace_version("stable", range, true)?,
+                Some("1.2.3".to_owned())
+            );
+            assert_eq!(
+                project.unlocked_workspace_version("prerelease", range, true)?,
+                None
+            );
+            assert_eq!(
+                project.unlocked_workspace_version("invalid", range, true)?,
+                None
+            );
+        }
+        assert_eq!(
+            project.unlocked_workspace_version("prerelease", "^1.2.3-beta.1", true)?,
+            Some("1.2.3-beta.1".to_owned())
+        );
+        let packages = project.list_workspace_packages(
+            &WorkspaceId::from_path("packages/app"),
+            Pagination::default(),
+        )?;
+        assert_eq!(
+            packages.rows,
+            [
+                Package {
+                    name: "invalid".into(),
+                    version: "*".into(),
+                },
+                Package {
+                    name: "prerelease".into(),
+                    version: "*".into(),
+                },
+                Package {
+                    name: "stable".into(),
+                    version: "1.2.3".into(),
+                },
+            ]
+        );
+        let versions = project.dependency_versions(|_| true)?;
+        assert_eq!(versions["packages/app"]["stable"], "1.2.3");
+        assert_eq!(versions["packages/app"]["prerelease"], "*");
+        assert_eq!(versions["packages/app"]["invalid"], "*");
         Ok(())
     }
 
