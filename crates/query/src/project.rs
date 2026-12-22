@@ -712,7 +712,9 @@ impl Project {
         let mut packages = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
-            packages.extend(self.packages(path, manifest, &lockfile));
+            for package in self.packages(path, manifest, &lockfile) {
+                packages.insert(package?);
+            }
         }
         Ok(pagination.collect(packages.into_iter()))
     }
@@ -726,7 +728,7 @@ impl Project {
         let lockfile = self.lockfile(&manifest.dependency_names())?;
         let packages = self
             .packages(path, manifest, &lockfile)
-            .collect::<BTreeSet<_>>();
+            .collect::<Result<BTreeSet<_>>>()?;
         Ok(pagination.collect(packages.into_iter()))
     }
 
@@ -764,11 +766,12 @@ impl Project {
         let mut workspaces = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
-            if self
-                .packages(path, manifest, &lockfile)
-                .any(|p| p.name == name && p.version == version)
-            {
-                workspaces.insert(path.to_owned());
+            for package in self.packages(path, manifest, &lockfile) {
+                let package = package?;
+                if package.name == name && package.version == version {
+                    workspaces.insert(path.to_owned());
+                    break;
+                }
             }
         }
         Ok(workspaces)
@@ -779,23 +782,32 @@ impl Project {
         path: &'a str,
         manifest: &'a Manifest,
         lockfile: &'a Lockfile,
-    ) -> impl Iterator<Item = Package> + 'a {
+    ) -> impl Iterator<Item = Result<Package>> + 'a {
         manifest
             .dependencies()
             .filter_map(move |(name, kind, specifier)| {
-                let resolution =
-                    lockfile.resolve(path, manifest.name.as_deref(), name, kind, specifier);
-                if matches!(resolution, Resolution::Link(_)) || is_local(specifier) {
-                    return None;
-                }
-                let version = match resolution {
-                    Resolution::Version(version) => version,
-                    _ => specifier,
-                };
-                Some(Package {
-                    name: name.into(),
-                    version: version.into(),
-                })
+                (|| {
+                    let resolution =
+                        lockfile.resolve(path, manifest.name.as_deref(), name, kind, specifier);
+                    if matches!(resolution, Resolution::Link(_)) || is_local(specifier) {
+                        return Ok(None);
+                    }
+                    let version = match resolution {
+                        Resolution::Version(version) => version.to_owned(),
+                        Resolution::Missing
+                            if matches!(lockfile, Lockfile::Yarn(yarn) if !yarn.berry) =>
+                        {
+                            self.unlocked_workspace_version(name, specifier)?
+                                .unwrap_or_else(|| specifier.to_owned())
+                        }
+                        _ => specifier.to_owned(),
+                    };
+                    Ok(Some(Package {
+                        name: name.into(),
+                        version,
+                    }))
+                })()
+                .transpose()
             })
     }
 
@@ -973,18 +985,6 @@ impl Project {
             .with_context(|| format!("parse {}", path.display()))?;
         if let Some(root) = read_optional(&self.root.join("package.json"), json::<Manifest>)? {
             yarn.apply_root(root, |name| names.contains(name));
-        }
-        if !yarn.berry {
-            for workspace in self.manifests() {
-                let (_, manifest) = workspace?;
-                if let (Some(name), Some(version)) = (&manifest.name, &manifest.version)
-                    && names.contains(name.as_str())
-                {
-                    yarn.workspace_versions
-                        .entry(name.clone())
-                        .or_insert_with(|| version.clone());
-                }
-            }
         }
         Ok(Lockfile::Yarn(yarn))
     }
@@ -1277,7 +1277,6 @@ struct YarnLockfile {
     descriptors: HashMap<String, usize>,
     packages: Vec<YarnPackage>,
     workspace_names: HashMap<String, String>,
-    workspace_versions: HashMap<String, String>,
     /// Root manifest `resolutions`, which change the descriptor a dependency
     /// is locked under.
     overrides: Vec<YarnOverride>,
@@ -1363,7 +1362,6 @@ impl YarnLockfile {
             descriptors: HashMap::new(),
             packages: Vec::new(),
             workspace_names: HashMap::new(),
-            workspace_versions: HashMap::new(),
             overrides: Vec::new(),
             // Berry's name for an unnamed root workspace.
             root: "root-workspace-0b6124".to_owned(),
@@ -1670,16 +1668,6 @@ impl Lockfile {
                     ..
                 }) => Resolution::Link(Link::Root(target)),
                 Some(package) => Resolution::Version(&package.version),
-                None if !lockfile.berry => lockfile
-                    .workspace_versions
-                    .get(name)
-                    .filter(|version| {
-                        nodejs_semver::Range::parse(specifier.trim())
-                            .ok()
-                            .zip(nodejs_semver::Version::parse(version).ok())
-                            .is_some_and(|(range, version)| range.satisfies(&version))
-                    })
-                    .map_or(Resolution::Missing, |version| Resolution::Version(version)),
                 None => Resolution::Missing,
             },
             Self::Npm(lockfile) => {
@@ -1843,6 +1831,103 @@ importers:
             Resolution::Missing
         ));
         assert!(PnpmLockfile::parse(&format!("{source}---\n{{}}\n")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_scoped_queries_leave_unneeded_manifests_unread() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "empty", "broken"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"name":"app","dependencies":{"mod":"^1.0.0"}}"#,
+        )?;
+        fs::write(root.join("packages/empty/package.json"), "{}")?;
+        fs::write(root.join("packages/broken/package.json"), "{")?;
+        fs::write(
+            root.join("yarn.lock"),
+            "# yarn lockfile v1\nmod@^1.0.0:\n  version \"1.2.3\"\n",
+        )?;
+        let project = Project::open(root)?;
+
+        for (path, expected) in [
+            (
+                "packages/app",
+                vec![Package {
+                    name: "mod".into(),
+                    version: "1.2.3".into(),
+                }],
+            ),
+            ("packages/empty", vec![]),
+        ] {
+            let workspace = WorkspaceId::from_path(path);
+            let packages = project.list_workspace_packages(&workspace, Pagination::default())?;
+            assert_eq!(packages.rows, expected);
+            let dependencies =
+                project.list_workspace_dependencies(&workspace, Pagination::default())?;
+            assert_eq!(dependencies.rows.len(), expected.len());
+            assert!(
+                dependencies
+                    .rows
+                    .iter()
+                    .all(|row| row.workspace_id.is_none())
+            );
+        }
+        assert!(project.workspaces["packages/broken"].get().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_scoped_packages_load_workspace_versions_when_unresolved() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "shared"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"name":"app","dependencies":{"shared":"^1.0.0"}}"#,
+        )?;
+        fs::write(root.join("packages/shared/package.json"), "{")?;
+        fs::write(root.join("yarn.lock"), "# yarn lockfile v1\n")?;
+        let workspace = WorkspaceId::from_path("packages/app");
+        let project = Project::open(root)?;
+        assert_eq!(
+            project
+                .list_workspace_dependencies(&workspace, Pagination::default())?
+                .rows
+                .len(),
+            1
+        );
+        assert!(
+            project
+                .list_workspace_packages(&workspace, Pagination::default())
+                .is_err()
+        );
+
+        fs::write(
+            root.join("packages/shared/package.json"),
+            r#"{"name":"shared","version":"1.2.3"}"#,
+        )?;
+        let packages = project.list_workspace_packages(&workspace, Pagination::default())?;
+        assert_eq!(
+            packages.rows,
+            [Package {
+                name: "shared".into(),
+                version: "1.2.3".into(),
+            }]
+        );
         Ok(())
     }
 

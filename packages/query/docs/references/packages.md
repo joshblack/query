@@ -82,7 +82,9 @@ const data = await listPackages({
   manifest range against each range in a lockfile entry, so
   `"mod@npm:^1.0.0, mod@npm:^1.1.0"` resolves both ranges. When a yarn v1
   lockfile has no entry for a dependency, Query uses a matching workspace's
-  version if it satisfies the declared range.
+  version if it satisfies the declared range. Workspace manifests are read
+  for this fallback only when a dependency has no lockfile resolution; fully
+  locked or empty scoped queries do not read unrelated workspace manifests.
 - Query applies the root `package.json` `resolutions` field to yarn berry
   lookups, since berry locks an overridden dependency under the override. For
   example, with `"resolutions": { "mod": "1.2.0" }`, a dependency on
