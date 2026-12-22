@@ -712,7 +712,7 @@ impl Project {
         let mut packages = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
-            for package in self.packages(path, manifest, &lockfile) {
+            for package in self.packages(path, manifest, &lockfile, None) {
                 packages.insert(package?);
             }
         }
@@ -727,7 +727,7 @@ impl Project {
         let (path, manifest) = self.workspace(workspace)?;
         let lockfile = self.lockfile(&manifest.dependency_names())?;
         let packages = self
-            .packages(path, manifest, &lockfile)
+            .packages(path, manifest, &lockfile, None)
             .collect::<Result<BTreeSet<_>>>()?;
         Ok(pagination.collect(packages.into_iter()))
     }
@@ -766,7 +766,7 @@ impl Project {
         let mut workspaces = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
-            for package in self.packages(path, manifest, &lockfile) {
+            for package in self.packages(path, manifest, &lockfile, Some(name)) {
                 let package = package?;
                 if package.name == name && package.version == version {
                     workspaces.insert(path.to_owned());
@@ -782,9 +782,11 @@ impl Project {
         path: &'a str,
         manifest: &'a Manifest,
         lockfile: &'a Lockfile,
+        selected: Option<&'a str>,
     ) -> impl Iterator<Item = Result<Package>> + 'a {
         manifest
             .dependencies()
+            .filter(move |(name, _, _)| selected.is_none_or(|selected| *name == selected))
             .filter_map(move |(name, kind, specifier)| {
                 (|| {
                     let resolution =
@@ -1927,6 +1929,75 @@ importers:
                 name: "shared".into(),
                 version: "1.2.3".into(),
             }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_selected_packages_skip_unrelated_workspace_fallbacks() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "broken"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"dependencies":{"unrelated":"^1.0.0","target":"^2.0.0"}}"#,
+        )?;
+        fs::write(root.join("packages/broken/package.json"), "{")?;
+        fs::write(
+            root.join("yarn.lock"),
+            "# yarn lockfile v1\nunrelated@^1.0.0:\n  version \"1.1.0\"\ntarget@^2.0.0:\n  version \"2.2.0\"\n",
+        )?;
+        let project = Project::open(root)?;
+        let manifest = project.manifest("packages/app")?;
+        let lockfile = project.lockfile(&HashSet::from(["target"]))?;
+        let selected = project
+            .packages("packages/app", manifest, &lockfile, Some("target"))
+            .collect::<Result<Vec<_>>>()?;
+        assert_eq!(
+            selected,
+            [Package {
+                name: "target".into(),
+                version: "2.2.0".into(),
+            }]
+        );
+        assert!(project.workspaces["packages/broken"].get().is_none());
+        assert!(
+            project
+                .packages("packages/app", manifest, &lockfile, None)
+                .collect::<Result<Vec<_>>>()
+                .is_err()
+        );
+
+        fs::write(
+            root.join("packages/broken/package.json"),
+            r#"{"name":"unrelated","version":"1.0.0"}"#,
+        )?;
+        assert_eq!(
+            project.declaring_workspaces("target", "2.2.0")?,
+            BTreeSet::from(["packages/app".to_owned()])
+        );
+        let packages = project.list_workspace_packages(
+            &WorkspaceId::from_path("packages/app"),
+            Pagination::default(),
+        )?;
+        assert_eq!(
+            packages.rows,
+            [
+                Package {
+                    name: "target".into(),
+                    version: "2.2.0".into(),
+                },
+                Package {
+                    name: "unrelated".into(),
+                    version: "1.1.0".into(),
+                },
+            ]
         );
         Ok(())
     }
