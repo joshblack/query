@@ -1,7 +1,7 @@
 {
   "name": "app",
   "dependencies": {
-    "via-portal": "^1.0.0",
-    "via-link": "^2.0.0"
+    "via-link": "^2.0.0",
+    "via-portal": "^1.0.0"
   }
 }
