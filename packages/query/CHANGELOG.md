@@ -1,5 +1,11 @@
 # @joshblack/query
 
+## 0.5.1
+
+### Patch Changes
+
+- a9cd4d0: Resolve additional Yarn workspace dependencies and local resolution overrides.
+
 ## 0.5.0
 
 ### Minor Changes

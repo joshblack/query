@@ -1,6 +1,6 @@
 {
   "name": "@joshblack/query-cli-linux-arm64-gnu",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The linux-arm64-gnu executable for @joshblack/query-cli",
   "license": "MIT",
   "repository": {
