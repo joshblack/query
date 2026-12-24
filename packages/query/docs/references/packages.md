@@ -80,9 +80,11 @@ const data = await listPackages({
   dependency document, not the boot document.
 - Query reads yarn v1 and yarn berry (v2 and later) lockfiles. It matches the
   manifest range against each range in a lockfile entry, so
-  `"mod@npm:^1.0.0, mod@npm:^1.1.0"` resolves both ranges. Yarn v1 lockfiles
-  don't record workspace links, so a yarn v1 dependency on another workspace
-  that uses a version range is listed with that range.
+  `"mod@npm:^1.0.0, mod@npm:^1.1.0"` resolves both ranges. When a yarn v1
+  lockfile has no entry for a dependency, Query uses a matching workspace's
+  version if it satisfies the declared range. Workspace manifests are read
+  for this fallback only when a dependency has no lockfile resolution; fully
+  locked or empty scoped queries do not read unrelated workspace manifests.
 - Query applies the root `package.json` `resolutions` field to yarn berry
   lookups, since berry locks an overridden dependency under the override. For
   example, with `"resolutions": { "mod": "1.2.0" }`, a dependency on
@@ -92,9 +94,9 @@ const data = await listPackages({
   order. Yarn v1 lockfiles keep the declared range, so `resolutions` only apply
   to berry.
 - Yarn berry `file:` and `patch:` dependencies, such as `file:./mod.tgz`,
-  resolve through the entry berry binds to the declaring workspace.
-- In a yarn berry workspace without a `name`, `file:` and `patch:`
-  dependencies are listed with the manifest specifier.
+  resolve through the entry berry binds to the declaring workspace, including
+  workspaces without a `name`. Local `portal:` and `link:` overrides resolve
+  through the entry bound to the root workspace.
 - `dependencies`, `devDependencies`, `optionalDependencies`, and
   `peerDependencies` all count.
 - Transitive packages and local links (`workspace:` and `link:` specifiers, or

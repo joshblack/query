@@ -613,7 +613,7 @@ query workspace package list packages/app
 }
 ```
 
-`version` is the resolved version from the lockfile. Without one, it is the range from `package.json`. Local workspace links are not listed.
+`version` is the resolved version from the lockfile. If there is no lockfile resolution, Yarn v1 uses a matching workspace's version when it satisfies the declared range; otherwise, the range from `package.json` is used. Local workspace links are not listed.
 
 ### Module commands
 
@@ -1878,7 +1878,7 @@ query package list
 }
 ```
 
-Rows sort by name, then version. `version` is the resolved version from the lockfile, or the range from `package.json` when there is no lockfile entry. For two-document pnpm lockfiles, Query uses the project dependency document.
+Rows sort by name, then version. `version` is the resolved version from the lockfile. If there is no lockfile resolution, Yarn v1 uses a matching workspace's version when it satisfies the declared range; otherwise, the range from `package.json` is used. For two-document pnpm lockfiles, Query uses the project dependency document.
 
 #### `query package entrypoint list`
 

@@ -712,7 +712,9 @@ impl Project {
         let mut packages = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
-            packages.extend(self.packages(path, manifest, &lockfile));
+            for package in self.packages(path, manifest, &lockfile, None) {
+                packages.insert(package?);
+            }
         }
         Ok(pagination.collect(packages.into_iter()))
     }
@@ -725,8 +727,8 @@ impl Project {
         let (path, manifest) = self.workspace(workspace)?;
         let lockfile = self.lockfile(&manifest.dependency_names())?;
         let packages = self
-            .packages(path, manifest, &lockfile)
-            .collect::<BTreeSet<_>>();
+            .packages(path, manifest, &lockfile, None)
+            .collect::<Result<BTreeSet<_>>>()?;
         Ok(pagination.collect(packages.into_iter()))
     }
 
@@ -764,11 +766,12 @@ impl Project {
         let mut workspaces = BTreeSet::new();
         for workspace in self.manifests() {
             let (path, manifest) = workspace?;
-            if self
-                .packages(path, manifest, &lockfile)
-                .any(|p| p.name == name && p.version == version)
-            {
-                workspaces.insert(path.to_owned());
+            for package in self.packages(path, manifest, &lockfile, Some(name)) {
+                let package = package?;
+                if package.name == name && package.version == version {
+                    workspaces.insert(path.to_owned());
+                    break;
+                }
             }
         }
         Ok(workspaces)
@@ -779,23 +782,34 @@ impl Project {
         path: &'a str,
         manifest: &'a Manifest,
         lockfile: &'a Lockfile,
-    ) -> impl Iterator<Item = Package> + 'a {
+        selected: Option<&'a str>,
+    ) -> impl Iterator<Item = Result<Package>> + 'a {
         manifest
             .dependencies()
+            .filter(move |(name, _, _)| selected.is_none_or(|selected| *name == selected))
             .filter_map(move |(name, kind, specifier)| {
-                let resolution =
-                    lockfile.resolve(path, manifest.name.as_deref(), name, kind, specifier);
-                if matches!(resolution, Resolution::Link(_)) || is_local(specifier) {
-                    return None;
-                }
-                let version = match resolution {
-                    Resolution::Version(version) => version,
-                    _ => specifier,
-                };
-                Some(Package {
-                    name: name.into(),
-                    version: version.into(),
-                })
+                (|| {
+                    let resolution =
+                        lockfile.resolve(path, manifest.name.as_deref(), name, kind, specifier);
+                    if matches!(resolution, Resolution::Link(_)) || is_local(specifier) {
+                        return Ok(None);
+                    }
+                    let version = match resolution {
+                        Resolution::Version(version) => version.to_owned(),
+                        Resolution::Missing
+                            if matches!(lockfile, Lockfile::Yarn(yarn) if !yarn.berry) =>
+                        {
+                            self.unlocked_workspace_version(name, specifier, true)?
+                                .unwrap_or_else(|| specifier.to_owned())
+                        }
+                        _ => specifier.to_owned(),
+                    };
+                    Ok(Some(Package {
+                        name: name.into(),
+                        version,
+                    }))
+                })()
+                .transpose()
             })
     }
 
@@ -879,7 +893,11 @@ impl Project {
                     }
                 } else if let Resolution::Version(version) = resolution {
                     Some(version.to_owned())
-                } else if let Some(version) = self.unlocked_workspace_version(name, specifier)? {
+                } else if let Some(version) = self.unlocked_workspace_version(
+                    name,
+                    specifier,
+                    matches!(&lockfile, Lockfile::Yarn(yarn) if !yarn.berry),
+                )? {
                     Some(version)
                 } else {
                     Some(specifier.to_owned())
@@ -900,7 +918,12 @@ impl Project {
     /// whose version satisfies the declared range, such as `*`, so its
     /// version is a better answer than the range. A range that the workspace
     /// does not satisfy, or an alias (`npm:other@1`), refers to another copy.
-    fn unlocked_workspace_version(&self, name: &str, specifier: &str) -> Result<Option<String>> {
+    fn unlocked_workspace_version(
+        &self,
+        name: &str,
+        specifier: &str,
+        yarn_v1: bool,
+    ) -> Result<Option<String>> {
         let Some(version) = self
             .workspace_named(name)?
             .and_then(|(_, manifest)| manifest.version.clone())
@@ -908,11 +931,15 @@ impl Project {
             return Ok(None);
         };
         let range = specifier.trim();
-        let satisfied = matches!(range, "" | "*")
-            || nodejs_semver::Range::parse(range)
-                .ok()
-                .zip(nodejs_semver::Version::parse(&version).ok())
-                .is_some_and(|(range, version)| range.satisfies(&version));
+        let satisfied = (!yarn_v1 && matches!(range, "" | "*"))
+            || nodejs_semver::Range::parse(if yarn_v1 && range.is_empty() {
+                "*"
+            } else {
+                range
+            })
+            .ok()
+            .zip(nodejs_semver::Version::parse(&version).ok())
+            .is_some_and(|(range, version)| range.satisfies(&version));
         Ok(satisfied.then_some(version))
     }
 
@@ -1264,6 +1291,7 @@ struct PnpmDependency {
 struct YarnLockfile {
     descriptors: HashMap<String, usize>,
     packages: Vec<YarnPackage>,
+    workspace_names: HashMap<String, String>,
     /// Root manifest `resolutions`, which change the descriptor a dependency
     /// is locked under.
     overrides: Vec<YarnOverride>,
@@ -1348,12 +1376,14 @@ impl YarnLockfile {
         let mut lockfile = Self {
             descriptors: HashMap::new(),
             packages: Vec::new(),
+            workspace_names: HashMap::new(),
             overrides: Vec::new(),
             // Berry's name for an unnamed root workspace.
             root: "root-workspace-0b6124".to_owned(),
             berry: false,
         };
         let mut entry = false;
+        let mut workspace_entry = false;
         let mut berry = false;
         for line in source.lines() {
             let line = line?;
@@ -1367,9 +1397,15 @@ impl YarnLockfile {
                     .with_context(|| format!("expected a yarn lockfile entry, found {line:?}"))?;
                 let index = lockfile.packages.len();
                 entry = false;
+                workspace_entry = false;
                 berry |= key == "__metadata";
                 for descriptor in descriptors(key, berry) {
-                    if descriptor_name(descriptor).is_some_and(&wanted) {
+                    let name = descriptor_name(descriptor);
+                    workspace_entry |= berry
+                        && name.is_some_and(|name| {
+                            descriptor[name.len()..].starts_with("@workspace:")
+                        });
+                    if name.is_some_and(&wanted) {
                         lockfile.descriptors.insert(descriptor.to_owned(), index);
                         entry = true;
                     }
@@ -1379,9 +1415,9 @@ impl YarnLockfile {
                 }
                 continue;
             }
-            let Some(package) = lockfile.packages.last_mut().filter(|_| entry) else {
+            if !entry && !workspace_entry {
                 continue;
-            };
+            }
             // Entry fields use two spaces; nested fields, such as an entry's
             // dependencies, use more.
             let Some(field) = line
@@ -1395,6 +1431,17 @@ impl YarnLockfile {
                 None => field.split_once(' ').unwrap_or((field, "")),
             };
             let value = unquote(value.trim());
+            if workspace_entry
+                && name == "resolution"
+                && let Some((workspace, path)) = value.split_once("@workspace:")
+            {
+                lockfile
+                    .workspace_names
+                    .insert(path.to_owned(), workspace.to_owned());
+            }
+            let Some(package) = lockfile.packages.last_mut().filter(|_| entry) else {
+                continue;
+            };
             match name {
                 "version" => value.clone_into(&mut package.version),
                 "resolution" => {
@@ -1437,9 +1484,13 @@ impl YarnLockfile {
         specifier: &str,
     ) -> Option<&YarnPackage> {
         let workspace = if path == "." {
-            Some(self.root.as_str())
+            Some(
+                self.workspace_names
+                    .get(path)
+                    .map_or(self.root.as_str(), String::as_str),
+            )
         } else {
-            dependent
+            dependent.or_else(|| self.workspace_names.get(path).map(String::as_str))
         };
         // Berry locks an overridden dependency under the override's range,
         // bound to the root workspace.
@@ -1456,7 +1507,12 @@ impl YarnLockfile {
             .map(|resolution| {
                 (
                     resolution.reference.as_str(),
-                    Some((self.root.as_str(), ".")),
+                    Some((
+                        self.workspace_names
+                            .get(".")
+                            .map_or(self.root.as_str(), String::as_str),
+                        ".",
+                    )),
                 )
             });
         overridden
@@ -1478,11 +1534,14 @@ impl YarnLockfile {
     }
 }
 
-/// Berry binds `file:` ranges, including bare relative paths, and `patch:`
-/// ranges to the workspace that declares them, such as
+/// Berry binds `file:`, `patch:`, `portal:` and `link:` ranges, including bare
+/// relative paths, to the workspace that declares them, such as
 /// `file:./mod.tgz::locator=root%40workspace%3A.`.
 fn bind_range(range: &str, (workspace, path): (&str, &str)) -> Option<String> {
-    let range = if range.starts_with("file:") || range.starts_with("patch:") {
+    let range = if ["file:", "patch:", "portal:", "link:"]
+        .iter()
+        .any(|prefix| range.starts_with(prefix))
+    {
         range.to_owned()
     } else if ["./", "../", "/"]
         .iter()
@@ -1787,6 +1846,248 @@ importers:
             Resolution::Missing
         ));
         assert!(PnpmLockfile::parse(&format!("{source}---\n{{}}\n")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_scoped_queries_leave_unneeded_manifests_unread() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "empty", "broken"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"name":"app","dependencies":{"mod":"^1.0.0"}}"#,
+        )?;
+        fs::write(root.join("packages/empty/package.json"), "{}")?;
+        fs::write(root.join("packages/broken/package.json"), "{")?;
+        fs::write(
+            root.join("yarn.lock"),
+            "# yarn lockfile v1\nmod@^1.0.0:\n  version \"1.2.3\"\n",
+        )?;
+        let project = Project::open(root)?;
+
+        for (path, expected) in [
+            (
+                "packages/app",
+                vec![Package {
+                    name: "mod".into(),
+                    version: "1.2.3".into(),
+                }],
+            ),
+            ("packages/empty", vec![]),
+        ] {
+            let workspace = WorkspaceId::from_path(path);
+            let packages = project.list_workspace_packages(&workspace, Pagination::default())?;
+            assert_eq!(packages.rows, expected);
+            let dependencies =
+                project.list_workspace_dependencies(&workspace, Pagination::default())?;
+            assert_eq!(dependencies.rows.len(), expected.len());
+            assert!(
+                dependencies
+                    .rows
+                    .iter()
+                    .all(|row| row.workspace_id.is_none())
+            );
+        }
+        assert!(project.workspaces["packages/broken"].get().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_scoped_packages_load_workspace_versions_when_unresolved() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "shared"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"name":"app","dependencies":{"shared":"^1.0.0"}}"#,
+        )?;
+        fs::write(root.join("packages/shared/package.json"), "{")?;
+        fs::write(root.join("yarn.lock"), "# yarn lockfile v1\n")?;
+        let workspace = WorkspaceId::from_path("packages/app");
+        let project = Project::open(root)?;
+        assert_eq!(
+            project
+                .list_workspace_dependencies(&workspace, Pagination::default())?
+                .rows
+                .len(),
+            1
+        );
+        assert!(
+            project
+                .list_workspace_packages(&workspace, Pagination::default())
+                .is_err()
+        );
+
+        fs::write(
+            root.join("packages/shared/package.json"),
+            r#"{"name":"shared","version":"1.2.3"}"#,
+        )?;
+        let packages = project.list_workspace_packages(&workspace, Pagination::default())?;
+        assert_eq!(
+            packages.rows,
+            [Package {
+                name: "shared".into(),
+                version: "1.2.3".into(),
+            }]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_selected_packages_skip_unrelated_workspace_fallbacks() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "broken"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"dependencies":{"unrelated":"^1.0.0","target":"^2.0.0"}}"#,
+        )?;
+        fs::write(root.join("packages/broken/package.json"), "{")?;
+        fs::write(
+            root.join("yarn.lock"),
+            "# yarn lockfile v1\nunrelated@^1.0.0:\n  version \"1.1.0\"\ntarget@^2.0.0:\n  version \"2.2.0\"\n",
+        )?;
+        let project = Project::open(root)?;
+        let manifest = project.manifest("packages/app")?;
+        let lockfile = project.lockfile(&HashSet::from(["target"]))?;
+        let selected = project
+            .packages("packages/app", manifest, &lockfile, Some("target"))
+            .collect::<Result<Vec<_>>>()?;
+        assert_eq!(
+            selected,
+            [Package {
+                name: "target".into(),
+                version: "2.2.0".into(),
+            }]
+        );
+        assert!(project.workspaces["packages/broken"].get().is_none());
+        assert!(
+            project
+                .packages("packages/app", manifest, &lockfile, None)
+                .collect::<Result<Vec<_>>>()
+                .is_err()
+        );
+
+        fs::write(
+            root.join("packages/broken/package.json"),
+            r#"{"name":"unrelated","version":"1.0.0"}"#,
+        )?;
+        assert_eq!(
+            project.declaring_workspaces("target", "2.2.0")?,
+            BTreeSet::from(["packages/app".to_owned()])
+        );
+        let packages = project.list_workspace_packages(
+            &WorkspaceId::from_path("packages/app"),
+            Pagination::default(),
+        )?;
+        assert_eq!(
+            packages.rows,
+            [
+                Package {
+                    name: "target".into(),
+                    version: "2.2.0".into(),
+                },
+                Package {
+                    name: "unrelated".into(),
+                    version: "1.1.0".into(),
+                },
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn yarn_v1_workspace_fallback_requires_semver_compatible_ranges() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["packages/*"]}"#,
+        )?;
+        for workspace in ["app", "stable", "prerelease", "invalid"] {
+            fs::create_dir_all(root.join("packages").join(workspace))?;
+        }
+        fs::write(
+            root.join("packages/app/package.json"),
+            r#"{"dependencies":{"stable":"*","prerelease":"*","invalid":"*"}}"#,
+        )?;
+        fs::write(
+            root.join("packages/stable/package.json"),
+            r#"{"name":"stable","version":"1.2.3"}"#,
+        )?;
+        fs::write(
+            root.join("packages/prerelease/package.json"),
+            r#"{"name":"prerelease","version":"1.2.3-beta.1"}"#,
+        )?;
+        fs::write(
+            root.join("packages/invalid/package.json"),
+            r#"{"name":"invalid","version":"not-a-version"}"#,
+        )?;
+        fs::write(root.join("yarn.lock"), "# yarn lockfile v1\n")?;
+        let project = Project::open(root)?;
+
+        for range in ["", "*"] {
+            assert_eq!(
+                project.unlocked_workspace_version("stable", range, true)?,
+                Some("1.2.3".to_owned())
+            );
+            assert_eq!(
+                project.unlocked_workspace_version("prerelease", range, true)?,
+                None
+            );
+            assert_eq!(
+                project.unlocked_workspace_version("invalid", range, true)?,
+                None
+            );
+        }
+        assert_eq!(
+            project.unlocked_workspace_version("prerelease", "^1.2.3-beta.1", true)?,
+            Some("1.2.3-beta.1".to_owned())
+        );
+        let packages = project.list_workspace_packages(
+            &WorkspaceId::from_path("packages/app"),
+            Pagination::default(),
+        )?;
+        assert_eq!(
+            packages.rows,
+            [
+                Package {
+                    name: "invalid".into(),
+                    version: "*".into(),
+                },
+                Package {
+                    name: "prerelease".into(),
+                    version: "*".into(),
+                },
+                Package {
+                    name: "stable".into(),
+                    version: "1.2.3".into(),
+                },
+            ]
+        );
+        let versions = project.dependency_versions(|_| true)?;
+        assert_eq!(versions["packages/app"]["stable"], "1.2.3");
+        assert_eq!(versions["packages/app"]["prerelease"], "*");
+        assert_eq!(versions["packages/app"]["invalid"], "*");
         Ok(())
     }
 
