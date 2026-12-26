@@ -4,6 +4,7 @@ mod inputs;
 mod manifest;
 mod measure;
 mod results;
+mod trace;
 
 use std::{
     fs,
@@ -64,6 +65,10 @@ enum Command {
         /// above the baseline median.
         #[arg(long, default_value = "20")]
         threshold: f64,
+
+        /// Write measured process runs as a Chrome trace event file.
+        #[arg(long)]
+        trace: Option<PathBuf>,
     },
     /// Measure the working copy and append the results to the results log.
     Record {
@@ -78,6 +83,10 @@ enum Command {
         /// Path to the results log.
         #[arg(long, default_value_os_t = repo_root().join("benchmarks/results.jsonl"))]
         log: PathBuf,
+
+        /// Write measured process runs as a Chrome trace event file.
+        #[arg(long)]
+        trace: Option<PathBuf>,
     },
 }
 
@@ -140,6 +149,7 @@ fn run(cli: Cli) -> Result<Verdict> {
             only,
             runs,
             threshold,
+            trace,
         } => {
             ensure!(
                 threshold.is_finite() && threshold > 0.0,
@@ -147,13 +157,34 @@ fn run(cli: Cli) -> Result<Verdict> {
             );
             let manifest = load_manifest()?;
             let cases = select(&manifest, &only)?;
-            check(&manifest, &cases, &baseline, runs.get(), threshold)
+            let mut trace = trace.map(trace::Trace::new);
+            let result = check(
+                &manifest,
+                &cases,
+                &baseline,
+                runs.get(),
+                threshold,
+                trace.as_mut(),
+            );
+            if let Some(trace) = trace {
+                trace.write()?;
+            }
+            result
         }
-        Command::Record { only, runs, log } => {
+        Command::Record {
+            only,
+            runs,
+            log,
+            trace,
+        } => {
             let manifest = load_manifest()?;
             let cases = select(&manifest, &only)?;
-            record(&manifest, &cases, runs.get(), &log)?;
-            Ok(Verdict::Pass)
+            let mut trace = trace.map(trace::Trace::new);
+            let result = record(&manifest, &cases, runs.get(), &log, trace.as_mut());
+            if let Some(trace) = trace {
+                trace.write()?;
+            }
+            result.map(|()| Verdict::Pass)
         }
     }
 }
@@ -209,11 +240,29 @@ impl Runner {
         Ok(Self { logs })
     }
 
-    fn sample(&self, binary: &Binary, which: &str, case: &Case, dir: &Path) -> Result<Sample> {
+    fn sample(
+        &self,
+        binary: &Binary,
+        which: &str,
+        case: &Case,
+        dir: &Path,
+        trace: Option<&mut trace::Trace>,
+    ) -> Result<Sample> {
         let log = self
             .logs
             .join(format!("{}.{which}.stderr", slug(&case.name)));
-        measure::sample(&binary.path, dir, &case.steps, case.threads, &log)
+        measure::sample(
+            &binary.path,
+            dir,
+            &case.steps,
+            case.threads,
+            &log,
+            measure::TraceContext {
+                workload: &case.name,
+                category: which,
+                trace,
+            },
+        )
     }
 }
 
@@ -252,6 +301,7 @@ fn check(
     baseline: &str,
     runs: usize,
     threshold: f64,
+    mut trace: Option<&mut trace::Trace>,
 ) -> Result<Verdict> {
     let repo = repo_root();
     let dirs = fetch_inputs(manifest, cases)?;
@@ -278,14 +328,14 @@ fn check(
         // A baseline that cannot run this workload, for example because the
         // command does not exist yet, makes the workload new rather than
         // unmeasured.
-        let base_runs = match runner.sample(&base, "baseline", case, dir) {
+        let base_runs = match runner.sample(&base, "baseline", case, dir, trace.as_deref_mut()) {
             Ok(_) => true,
             Err(error) => {
                 eprintln!("query-bench: baseline cannot run {}: {error:#}", case.name);
                 false
             }
         };
-        runner.sample(&candidate, "candidate", case, dir)?;
+        runner.sample(&candidate, "candidate", case, dir, trace.as_deref_mut())?;
 
         let mut base_samples = Vec::with_capacity(runs);
         let mut candidate_samples = Vec::with_capacity(runs);
@@ -293,11 +343,29 @@ fn check(
         // both binaries evenly.
         for run in 0..runs {
             if base_runs && run % 2 == 0 {
-                base_samples.push(runner.sample(&base, "baseline", case, dir)?);
+                base_samples.push(runner.sample(
+                    &base,
+                    "baseline",
+                    case,
+                    dir,
+                    trace.as_deref_mut(),
+                )?);
             }
-            candidate_samples.push(runner.sample(&candidate, "candidate", case, dir)?);
+            candidate_samples.push(runner.sample(
+                &candidate,
+                "candidate",
+                case,
+                dir,
+                trace.as_deref_mut(),
+            )?);
             if base_runs && run % 2 == 1 {
-                base_samples.push(runner.sample(&base, "baseline", case, dir)?);
+                base_samples.push(runner.sample(
+                    &base,
+                    "baseline",
+                    case,
+                    dir,
+                    trace.as_deref_mut(),
+                )?);
             }
         }
 
@@ -351,7 +419,13 @@ fn check(
     }
 }
 
-fn record(manifest: &Manifest, cases: &[&Case], runs: usize, log: &Path) -> Result<()> {
+fn record(
+    manifest: &Manifest,
+    cases: &[&Case],
+    runs: usize,
+    log: &Path,
+    mut trace: Option<&mut trace::Trace>,
+) -> Result<()> {
     let repo = repo_root();
     let dirs = fetch_inputs(manifest, cases)?;
     let candidate = binaries::candidate(&repo)?;
@@ -364,9 +438,9 @@ fn record(manifest: &Manifest, cases: &[&Case], runs: usize, log: &Path) -> Resu
     for case in cases {
         eprintln!("query-bench: running {}", case.name);
         let dir = &dirs[case.project];
-        runner.sample(&candidate, "candidate", case, dir)?;
+        runner.sample(&candidate, "candidate", case, dir, trace.as_deref_mut())?;
         let samples = (0..runs)
-            .map(|_| runner.sample(&candidate, "candidate", case, dir))
+            .map(|_| runner.sample(&candidate, "candidate", case, dir, trace.as_deref_mut()))
             .collect::<Result<Vec<_>>>()?;
 
         print_case(manifest, case);

@@ -8,7 +8,25 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-use crate::manifest::Threads;
+use crate::{manifest::Threads, trace::Trace};
+
+pub struct TraceContext<'a> {
+    pub workload: &'a str,
+    pub category: &'a str,
+    pub trace: Option<&'a mut Trace>,
+}
+
+impl TraceContext<'_> {
+    fn elapsed(&self) -> Option<Duration> {
+        self.trace.as_ref().map(|trace| trace.elapsed())
+    }
+
+    fn record(&mut self, event: crate::trace::Event<'_>) {
+        if let Some(trace) = self.trace.as_deref_mut() {
+            trace.event(event);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Sample {
@@ -26,6 +44,7 @@ pub fn sample(
     steps: &[Vec<String>],
     threads: Threads,
     log: &Path,
+    mut trace: TraceContext<'_>,
 ) -> Result<Sample> {
     let log_file = File::create(log)?;
     let mut total = Sample {
@@ -33,7 +52,7 @@ pub fn sample(
         peak_rss: 0,
     };
     for args in steps {
-        let step = run(binary, cwd, args, threads, &log_file, log)?;
+        let step = run(binary, cwd, args, threads, &log_file, log, &mut trace)?;
         total.wall += step.wall;
         total.peak_rss = total.peak_rss.max(step.peak_rss);
     }
@@ -47,6 +66,7 @@ fn run(
     threads: Threads,
     log_file: &File,
     log: &Path,
+    trace: &mut TraceContext<'_>,
 ) -> Result<Sample> {
     let mut command = Command::new(binary);
     command
@@ -65,11 +85,27 @@ fn run(
     }
 
     let start = Instant::now();
+    let trace_start = trace.elapsed();
     let child = command
         .spawn()
         .with_context(|| format!("run {}", binary.display()))?;
-    let (status, peak_rss) = wait(child.id())?;
+    let pid = child.id();
+    let (status, peak_rss) = wait(pid)?;
     let wall = start.elapsed();
+    if let Some(start) = trace_start {
+        trace.record(crate::trace::Event {
+            name: &format!("query {}", args.join(" ")),
+            category: trace.category,
+            workload: trace.workload,
+            binary,
+            cwd,
+            command: args,
+            threads,
+            pid,
+            start,
+            duration: wall,
+        });
+    }
     ensure!(
         status.success(),
         "{} {} exited unsuccessfully; stderr is in {}",
@@ -107,5 +143,54 @@ fn peak_rss_bytes(usage: &libc::rusage) -> u64 {
         max_rss
     } else {
         max_rss * 1024
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        path::Path,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use super::{TraceContext, sample};
+    use crate::{manifest::Threads, trace::Trace};
+
+    #[test]
+    fn samples_query_runs_into_trace_events() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let trace_path = std::env::temp_dir().join(format!("query-bench-sample-{suffix}.json"));
+        let log_path = std::env::temp_dir().join(format!("query-bench-sample-{suffix}.log"));
+        let mut trace = Trace::new(trace_path.clone());
+        let measured = sample(
+            Path::new("/usr/bin/true"),
+            Path::new("/tmp"),
+            &[vec![]],
+            Threads::Default,
+            &log_path,
+            TraceContext {
+                workload: "test/workload",
+                category: "candidate",
+                trace: Some(&mut trace),
+            },
+        )
+        .unwrap();
+        trace.write().unwrap();
+
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&trace_path).unwrap()).unwrap();
+        let event = &json["traceEvents"][0];
+        assert_eq!(json["traceEvents"].as_array().unwrap().len(), 1);
+        assert_eq!(event["cat"], "candidate");
+        assert_eq!(event["args"]["workload"], "test/workload");
+        assert_eq!(event["args"]["rayon_threads"], "default");
+        assert!(event["dur"].as_f64().unwrap() >= measured.wall.as_secs_f64() * 1_000_000.0);
+
+        fs::remove_file(trace_path).unwrap();
+        fs::remove_file(log_path).unwrap();
     }
 }

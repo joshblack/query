@@ -22,8 +22,15 @@ mise run perf:check                              # every workload
 mise run perf:check --only primer-react          # one project
 mise run perf:check --only primer-react --runs 9 # more runs for a noisy result
 mise run perf:check --baseline <rev>             # compare against another revision
+mise run perf:check --only primer-react/component-render --trace /tmp/query-trace.json
 ```
 
+- `--trace <path>` writes the benchmark process runs to a Chrome trace event
+  file that can be opened in [Perfetto](https://ui.perfetto.dev/). Each Query
+  command is a duration event; the category distinguishes `baseline` from
+  `candidate`, and event arguments include the workload, command, binary,
+  working directory, and Rayon thread setting. Warmups and baseline commands
+  that exit unsuccessfully are included. `perf:record` also accepts `--trace`.
 - The candidate is the working copy, including uncommitted changes. The
   baseline defaults to `HEAD`, which is `@-` in a jj checkout. In a Git
   checkout, `HEAD` already contains committed work, so pass
